@@ -1,22 +1,22 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-i-runtime-exception
 // See RUNTIME-EXCEPTION for the additional permission for your programs.
 
-// What a client sees is the same in memory, where the clock of the test decides the time, and over the network with both
-// versions of HTTP.
+// What a client sees is the same in memory, where the clock of the test decides the time, and over the network with
+// both versions of HTTP.
 
 (
 	std/collections/arrays,
 	std/concurrency/coroutines,
-	(#Queue) = std/concurrency/queues,
+	std/concurrency/queues,
 	std/concurrency/scopes,
 	std/concurrency/tasks,
 	(if, not, show) = std/core,
-	bytes = (Bytes) = std/data/bytes,
+	(Bytes) = std/data/bytes,
 	std/data/encoding,
 	std/data/strings,
 	(catch, raise) = std/failures,
 	(#Network) = std/host,
-	(#Http, #Request, #Response, #Socket) = std/http,
+	(#Http, #Request, #Response) = std/http,
 	std/http/server,
 	(csharp) = std/languages,
 	(#None, #Some, Option) = std/options,
@@ -64,6 +64,12 @@
 	a_server_that_stops_cancels_what_takes_longer_than_its_grace,
 	procedures_are_called_over_a_network,
 	a_client_keeps_no_cookies,
+	a_client_whose_authority_holds_no_certificate_is_a_mistake,
+	a_body_that_arrives_is_taken_in_parts_once,
+	a_body_is_gone_after_its_request_has_been_answered,
+	a_server_with_a_setting_that_cannot_be_is_a_mistake,
+	a_server_on_a_port_that_is_taken_is_a_mistake,
+	writing_after_a_response_has_ended_is_a_mistake,
 )
 
 --- csharp pure
@@ -94,7 +100,7 @@ public static async Task<string> Exchange(string address, string request, [Need]
 }
 
 --- i
-// Runs 'body' with the address of 'handler', in memory and over the network with HTTP/1.1 and with HTTP/2.
+// both_ways runs 'body' with the address of 'handler', in memory and over the network with HTTP/1.1 and with HTTP/2.
 both_ways = [E](
 	handler : http.Handler[(#Clock)],
 	body    : (String) <- (#Clock, #Http, #Fail[E], testing.#Test) -> (),
@@ -104,8 +110,10 @@ both_ways = [E](
 	testing.step("over the network with HTTP/2", () { served(handler, (address) { body(with_http_2(address)) }) })
 }
 
+// with_http_2 returns the address for a client that knows that the server speaks HTTP/2.
 with_http_2 = (address : String) -> String { strings.replace(address, "http://", "h2c://") }
 
+// served runs 'body' with the address of a server of 'handler' on the network.
 served = [E](
 	handler : http.Handler[(#Clock)],
 	body    : (String) <- (#Clock, #Http, #Network, #Fail[E], testing.#Test) -> (),
@@ -114,39 +122,39 @@ served = [E](
 	testing.real(() { server.serve(handler, (address : String) { http.live(() { body(address) }) }, limit = limit) })
 }
 
-// Waits for a value that arrives for certain.
-soon = [A](queue : #Queue[A]) -> A {
+// soon returns the next value of the queue, and fails the test if none comes within 30 seconds.
+soon = [A](queue : queues.#Queue[A]) -> A {
 	tasks.timeout(time.seconds(30), queue.take)
 	|> (#Some(#Some(value))) { value }
 	 & (_) { testing.fail("Nothing has arrived.") }
 }
 
 a_request_reaches_the_handler = () {
-	handler = (message : #Request) -> #Response {
+	handler = (request : #Request) -> #Response {
 		http.text(show((
-			message.method,
-			http.path(message),
-			http.queries(message, "q"),
-			http.header(message, "x-name"),
-			http.header(message, "Content-Type"),
-			http.body_text(message),
+			request.method,
+			http.path(request),
+			http.queries(request, "q"),
+			http.header(request, "x-name"),
+			http.header(request, "Content-Type"),
+			http.body_text(request),
 			// A body that was taken whole is kept, so it can be taken again.
-			bytes.length(http.body_bytes(message)),
+			bytes.length(http.body_bytes(request)),
 		)))
 	}
 	both_ways(handler, (address) <- (client : #Http) {
-		found = (message : #Request) { http.body_text(client.send(message)) }
+		answer_to = (request : #Request) { http.body_text(client.send(request)) }
 		plain = http.request("GET", address)
-		testing.equal(found(plain), show(("GET", "/", arrays.of(), #None(), #None(), "", 0)))
+		testing.equal(answer_to(plain), show(("GET", "/", arrays.of(), #None(), #None(), "", 0)))
 		headers = arrays.of(("X-Name", "é"), ("Content-Type", "text/x"))
 		put = http.request("PUT", address <> "/a%20b?q=a+b%26&q=c", body = "é", headers = headers)
-		testing.equal(found(put), show(("PUT", "/a%20b", arrays.of("a b&", "c"), #Some("é"), #Some("text/x"), "é", 2)))
+		testing.equal(answer_to(put), show(("PUT", "/a%20b", arrays.of("a b&", "c"), #Some("é"), #Some("text/x"), "é", 2)))
 	})
 }
 
 a_response_reaches_the_client = () {
-	handler = (message : #Request) -> #Response {
-		http.path(message)
+	handler = (request : #Request) -> #Response {
+		http.path(request)
 		|> ("/raised") { raise(http.text("short and stout", status = 418)) }
 		 & ("/twice") {
 			#Response(status = 200, headers = arrays.of(("X-A", "1"), ("X-A", "é")), body = "")
@@ -159,35 +167,38 @@ a_response_reaches_the_client = () {
 		testing.equal(http.header(raised, "content-type"), #Some("text/plain; charset=utf-8"))
 		testing.equal(http.header_values(http.get(address <> "/twice"), "X-A"), arrays.of("1", "é"))
 		head = client.send(http.request("HEAD", address))
-		testing.equal((head.status, head.body, http.is_success(head)), (200, "", #True()))
+		testing.equal((head.status, head.body), (200, ""))
+		testing.check(http.is_success(head), "The answer to HEAD is not a success.")
 	})
 }
 
-part = bytes.from_array(arrays.init(65536, (n : Int) -> Int { n % 251 }))
+// part is 64 KiB, which tests send as a part of a body.
+part = bytes.from_array(arrays.init(65536, (n) { n % 251 }))
 
 bytes_are_not_changed = () {
-	handler = (message : #Request) -> #Response {
-		reversed = bytes.from_array(arrays.reverse(bytes.to_array(http.body_bytes(message))))
-		http.bytes(reversed, media_type = options.default_value(http.header(message, "X-Kind"), "image/png"))
+	handler = (request : #Request) -> #Response {
+		reversed = bytes.from_array(arrays.reverse(bytes.to_array(http.body_bytes(request))))
+		http.bytes(reversed, media_type = options.default_value(http.header(request, "X-Media-Type"), "image/png"))
 	}
 	both_ways(handler, (address) {
 		small = http.post(address, bytes.from_array(arrays.of(0, 1, 255, 128)))
 		testing.equal(small.body, bytes.from_array(arrays.of(128, 255, 1, 0)))
-		large = bytes.from_array(arrays.init(1000000, (n : Int) -> Int { n % 251 }))
+		large = bytes.from_array(arrays.init(1000000, (n) { n % 251 }))
 		twice = http.post(address, http.body_bytes(http.post(address, large)))
-		testing.equal(twice.body == large, #True())
+		testing.check(twice.body == large, "The bytes that came back are not those that were sent.")
 		// A client gives a text where the content type says so.
-		text = http.post(address, "ab", headers = arrays.of(("X-Kind", "application/x+json")))
+		text = http.post(address, "ab", headers = arrays.of(("X-Media-Type", "application/x+json")))
 		testing.equal(text.body, "ba")
 	})
 }
 
-depth = (n : Int) -> Int { n == 0 |> (#True()) { 0 } & (#False()) { 1 + depth(n - 1) } }
+// depth returns 'n' by as many calls, which are not tail calls, so that they use the stack.
+depth = (n : Int) -> Int { @if(n == 0, 0, 1 + depth(n - 1)) }
 
 a_handler_can_call_deeply = () {
-	handler = (message : #Request) -> #Response {
-		http.path(message)
-		|> ("/parts") { http.stream((write) { write(show(depth(100000))) }, "text/plain") }
+	handler = (request : #Request) -> #Response {
+		http.path(request)
+		|> ("/parts") { http.stream((write) { write(show(depth(100000))) }, media_type = "text/plain") }
 		 & (_) { http.text(show(depth(100000))) }
 	}
 	both_ways(handler, (address) {
@@ -196,23 +207,23 @@ a_handler_can_call_deeply = () {
 	})
 }
 
-// Each waits until all of them have arrived.
 requests_are_answered_at_the_same_time = () {
 	arrived = queues.unbounded[Int]()
 	together = queues.unbounded[Int]()
+	// Each request waits until all of them have arrived.
 	handler = (_ : #Request) -> #Response {
 		arrived.offer(1)
 		http.text(show(together.take()))
 	}
 	both_ways(handler, (address) {
 		(answers, _) = tasks.both(
-			() { tasks.map(arrays.range(0, 100), (_ : Int) { http.body_text(http.get(address)) }, concurrency = 100) },
+			() { tasks.map(arrays.range(0, 100), (_) { http.body_text(http.get(address)) }, concurrency = 100) },
 			() {
-				arrays.each(arrays.range(0, 100), (_ : Int) {
+				arrays.each(arrays.range(0, 100), (_) {
 					_ = arrived.take()
 					()
 				})
-				arrays.each(arrays.range(0, 100), (n : Int) { together.offer(n) })
+				arrays.each(arrays.range(0, 100), together.offer)
 			},
 		)
 		testing.equal(arrays.length(arrays.distinct(answers)), 100)
@@ -235,7 +246,8 @@ a_client_that_gives_up_leaves_the_handler = () {
 	both_ways(handler, (address) {
 		// The task that ends first ends the other one.
 		won = tasks.race_first(arrays.of(() { http.get(address).status }, () { strings.length(soon(began)) }))
-		testing.equal((won, soon(left)), (5, "cleaned up"))
+		testing.equal(won, 5)
+		testing.equal(soon(left), "cleaned up")
 	})
 }
 
@@ -250,7 +262,7 @@ events_arrive_as_they_are_written = () {
 		})
 	}
 	both_ways(handler, (address) <- (client : #Http) {
-		found = client.receive(http.request("GET", address), (response) {
+		events = client.receive(http.request("GET", address), (response) {
 			testing.equal(http.header(response, "Content-Type"), #Some("text/event-stream"))
 			coroutines.collect((yield : (http.#Event) -> ()) {
 				http.each_event(response, (event) {
@@ -259,14 +271,15 @@ events_arrive_as_they_are_written = () {
 				})
 			})
 		})
-		testing.equal(found, arrays.of(http.event("first"), http.event("second\nof two lines", name = "note", id = "2")))
+		testing.equal(events, arrays.of(http.event("first"), http.event("second\nof two lines", name = "note", id = "2")))
 		testing.equal(soon(seen), "second\nof two lines")
 	})
 }
 
-// The handler waits for the client to see that the stream is alive, so the test does not depend on how fast it runs.
 a_quiet_stream_shows_that_it_is_alive = () {
 	seen = queues.unbounded[()]()
+	// The handler waits for the client to see that the stream is alive, so the test does not depend on how fast it
+	// runs.
 	handler = (_ : #Request) -> #Response {
 		http.events((send) {
 			send("first")
@@ -287,7 +300,7 @@ a_quiet_stream_shows_that_it_is_alive = () {
 				})
 				// A comment can also come before the first event.
 				testing.equal(
-					arrays.filter(lines, (line) { not(line == "" || line == ":") }),
+					arrays.filter(lines, (line) { line != "" && line != ":" }),
 					arrays.of("data: first", "data: second"),
 				)
 			})
@@ -295,38 +308,38 @@ a_quiet_stream_shows_that_it_is_alive = () {
 	})
 }
 
-// The number of bytes of a body, without keeping them.
-counted = (message : #Request | #Response) -> Int {
+// byte_count returns the number of bytes of a body, which it does not keep.
+byte_count = (message : #Request | #Response) -> Int {
 	arrays.sum(coroutines.collect((yield : (Int) -> ()) {
 		http.each_chunk(message, (chunk) { yield(bytes.length(chunk)) })
 	}))
 }
 
 bodies_are_sent_in_parts = () {
-	handler = (message : #Request) -> #Response {
-		http.path(message)
-		|> ("/count") { http.text(show(counted(message))) }
-		 & ("/echo") { http.stream((write) { http.each_chunk(message, write) }, "text/plain") }
-		 & (_) { http.stream((write) { arrays.each(arrays.range(0, 100), (_ : Int) { write(part) }) }) }
+	handler = (request : #Request) -> #Response {
+		http.path(request)
+		|> ("/count") { http.text(show(byte_count(request))) }
+		 & ("/echo") { http.stream((write) { http.each_chunk(request, write) }, media_type = "text/plain") }
+		 & (_) { http.stream((write) { arrays.each(arrays.range(0, 100), (_) { write(part) }) }) }
 	}
 	both_ways(handler, (address) <- (client : #Http) {
-		sent = http.parts((write) { arrays.each(arrays.range(0, 100), (_ : Int) { write(part) }) })
+		sent = http.parts((write) { arrays.each(arrays.range(0, 100), (_) { write(part) }) })
 		testing.equal(http.post(address <> "/count", sent).body, "6553600")
-		testing.equal(client.receive(http.request("GET", address), counted), 6553600)
+		testing.equal(client.receive(http.request("GET", address), byte_count), 6553600)
 		testing.equal(bytes.length(http.body_bytes(http.get(address))), 6553600)
 		lines = http.parts((write) {
 			write("one\r\ntw")
 			write("o\n\nlas")
 			write(encoding.to_utf8("t"))
 		})
-		found = client.receive(http.request("POST", address <> "/echo", body = lines), (response) {
+		echoed = client.receive(http.request("POST", address <> "/echo", body = lines), (response) {
 			coroutines.collect((yield : (String) -> ()) { http.each_line(response, yield) })
 		})
-		testing.equal(found, arrays.of("one", "two", "", "last"))
+		testing.equal(echoed, arrays.of("one", "two", "", "last"))
 	})
 }
 
-// What a client receives after the body, or what goes wrong.
+// trailers_of returns what a client receives of a response in parts: its body and its trailers, or what goes wrong.
 trailers_of = (address : String) <- (client : #Http) {
 	catch(() {
 		client.receive(http.request("GET", address), (response) {
@@ -363,18 +376,20 @@ a_response_can_have_trailers = () {
 }
 
 a_request_cannot_have_trailers = () {
-	both_ways((message) { http.text(http.body_text(message)) }, (address) {
+	both_ways((request) { http.text(http.body_text(request)) }, (address) {
 		sent = http.parts((write) {
 			write("all")
 			arrays.of(("x-count", "1"))
 		})
-		testing.equal(testing.panics(() { http.post(address, sent) }), "http: a request cannot have trailers.")
+		testing.equal(testing.panics(() { http.post(address, sent) }), "http.request: a request cannot have trailers.")
 	})
 }
 
-// Each side waits for the other before it sends the next part.
 both_sides_send_at_the_same_time = () {
-	handler = (message : #Request) -> #Response { http.stream((write) { http.each_line(message, (line) { write(strings.to_upper(line) <> "\n") }) }) }
+	handler = (request : #Request) -> #Response {
+		http.stream((write) { http.each_line(request, (line) { write(strings.to_upper(line) <> "\n") }) })
+	}
+	// Each side waits for the other before it sends the next part.
 	served(handler, (address) <- (client : #Http) {
 		answers = queues.unbounded[String]()
 		sent = http.parts((write) {
@@ -383,37 +398,39 @@ both_sides_send_at_the_same_time = () {
 			write("two\n")
 			testing.equal(soon(answers), "TWO")
 		})
-		client.receive(http.request("POST", with_http_2(address), body = sent), (response) { http.each_line(response, answers.offer) })
+		client.receive(http.request("POST", with_http_2(address), body = sent), (response) {
+			http.each_line(response, answers.offer)
+		})
 	})
 }
 
-ticking = (send : (String) -> (), number : Int) <- (clock : #Clock) -> () {
-	send(show(number))
+// ticking sends the numbers from 'count' on, one every 5 milliseconds, until it is cancelled.
+ticking = (send : (String) -> (), count : Int) <- (clock : #Clock) -> () {
+	send(show(count))
 	clock.sleep(5)
-	ticking(send, number + 1)
+	ticking(send, count + 1)
 }
 
-// A client that has what it wants leaves, and the server lets go of what it holds.
 a_client_leaves_a_response_that_does_not_end = () {
 	left = queues.unbounded[String]()
 	handler = (_ : #Request) -> #Response {
 		http.events((send) { scopes.ensure(() { ticking(send, 0) }, () { left.offer("cleaned up") }) })
 	}
+	// A client that has what it wants leaves, and the server lets go of what it holds.
 	both_ways(handler, (address) <- (client : #Http) {
 		raised = testing.raises(() {
 			client.receive(http.request("GET", address), (response) {
-				http.each_event(response, (event) {
-					event.data == "3" |> (#True()) { raise("enough") } & (#False()) { () }
-				})
+				http.each_event(response, (event) { @if(event.data == "3", raise("enough"), ()) })
 			})
 		})
-		testing.equal((raised, soon(left)), ("enough", "cleaned up"))
+		testing.equal(raised, "enough")
+		testing.equal(soon(left), "cleaned up")
 	})
 }
 
-// The failure of the function that writes a body is the failure of the request.
 what_writes_a_body_can_fail = () {
-	both_ways((message) { http.text(show(counted(message))) }, (address) {
+	// The failure of the function that writes a body is the failure of the request.
+	both_ways((request) { http.text(show(byte_count(request))) }, (address) {
 		raised = testing.raises(() {
 			http.post(address, http.parts((write) {
 				write(part)
@@ -424,6 +441,7 @@ what_writes_a_body_can_fail = () {
 	})
 }
 
+// echo answers with a WebSocket that sends back what it receives.
 echo = (_ : #Request) -> #Response { http.websocket((socket) { http.each_message(socket, socket.send) }) }
 
 messages_go_both_ways = () {
@@ -435,24 +453,24 @@ messages_go_both_ways = () {
 			testing.equal(socket.receive(), #Some(encoding.to_utf8("bytes")))
 			socket.send("")
 			testing.equal(socket.receive(), #Some(""))
-			large = bytes.from_array(arrays.init(1000000, (n : Int) -> Int { n % 251 }))
+			large = bytes.from_array(arrays.init(1000000, (n) { n % 251 }))
 			socket.send(large)
-			testing.equal(socket.receive() == #Some(large), #True())
+			testing.check(socket.receive() == #Some(large), "The large message did not come back as it was sent.")
 			(_, received) = tasks.both(
-				() { arrays.each(arrays.range(0, 100), (n : Int) { socket.send(show(n)) }) },
-				() { arrays.init(100, (_ : Int) -> Option[http.Message] { socket.receive() }) },
+				() { arrays.each(arrays.range(0, 100), (n) { socket.send(show(n)) }) },
+				() { arrays.init(100, (_) -> Option[http.Message] { socket.receive() }) },
 			)
-			testing.equal(received, arrays.init(100, (n : Int) -> Option[http.Message] { #Some(show(n)) }))
+			testing.equal(received, arrays.init(100, (n) -> Option[http.Message] { #Some(show(n)) }))
 		})
 	})
 }
 
 a_closed_connection_ends_the_messages = () {
 	left = queues.unbounded[String]()
-	handler = (message : #Request) <- (clock : #Clock) -> #Response {
-		http.path(message)
+	handler = (request : #Request) <- (clock : #Clock) -> #Response {
+		http.path(request)
 		|> ("/three") {
-			http.websocket((socket) { arrays.each(arrays.range(0, 3), (n : Int) { socket.send(show(n)) }) })
+			http.websocket((socket) { arrays.each(arrays.range(0, 3), (n) { socket.send(show(n)) }) })
 		}
 		 & (_) {
 			http.websocket((socket) {
@@ -472,13 +490,14 @@ a_closed_connection_ends_the_messages = () {
 		})
 		testing.equal(soon(left), "done")
 		// The client fails.
-		raised = testing.raises(() { http.connect(address, (_ : #Socket) { raise("gave up") }) })
-		testing.equal((raised, soon(left)), ("gave up", "done"))
+		raised = testing.raises(() { http.connect(address, (_) { raise("gave up") }) })
+		testing.equal(raised, "gave up")
+		testing.equal(soon(left), "done")
 		// The server closes, and what it has sent still arrives.
-		found = http.connect(address <> "/three", (socket) {
+		messages = http.connect(address <> "/three", (socket) {
 			coroutines.collect((yield : (http.Message) -> ()) { http.each_message(socket, yield) })
 		})
-		testing.equal(found, arrays.of("0", "1", "2"))
+		testing.equal(messages, arrays.of("0", "1", "2"))
 	})
 }
 
@@ -487,7 +506,7 @@ a_connection_says_why_it_closes = () {
 	handler = (_ : #Request) -> #Response {
 		http.websocket((socket) {
 			socket.receive()
-			|> (#Some("close")) { socket.close(4001, strings.repeat("é", 100)) }
+			|> (#Some("close")) { socket.close(status = 4001, reason = strings.repeat("é", 100)) }
 			 & (#Some(_)) { () }
 			 & (#None()) { heard.offer(socket.closed()) }
 		})
@@ -506,11 +525,14 @@ a_connection_says_why_it_closes = () {
 		http.connect(address, (socket) {
 			socket.close(reason = "enough")
 			// This side has closed it, and the other one only agrees.
-			testing.equal(socket.is_open(), #False())
+			testing.check(not(socket.is_open()), "The socket is open after 'close'.")
 		})
 		testing.equal(soon(heard), #Some((1000, "enough")))
 		http.connect(address, (socket) {
-			testing.equal(testing.panics(() { socket.close(1006) }), "http: a connection cannot be closed with the status 1006.")
+			testing.equal(
+				testing.panics(() { socket.close(status = 1006) }),
+				"http.close: a connection cannot be closed with the status 1006.",
+			)
 		})
 		_ = soon(heard)
 		()
@@ -518,28 +540,34 @@ a_connection_says_why_it_closes = () {
 }
 
 a_connection_has_a_protocol = () {
-	handler = (message : #Request) -> #Response {
-		known = http.header_values(message, "Sec-WebSocket-Protocol")
-		http.websocket((socket) { socket.send(strings.join(known, " ")) }, protocol = @if(arrays.contains(known, "chat.v2"), "chat.v2", ""))
+	handler = (request : #Request) -> #Response {
+		known = http.header_values(request, "Sec-WebSocket-Protocol")
+		protocol = @if(arrays.contains(known, "chat.v2"), "chat.v2", "")
+		http.websocket((socket) { socket.send(strings.join(known, " ")) }, protocol = protocol)
 	}
 	both_ways(handler, (address) {
-		greeted = (headers : Array[(String, String)]) { http.connect(address, (socket) { socket.receive() }, headers = headers) }
+		greeted = (headers : Array[(String, String)]) {
+			http.connect(address, (socket) { socket.receive() }, headers = headers)
+		}
 		testing.equal(greeted(arrays.of(("Sec-WebSocket-Protocol", "chat.v1, chat.v2"))), #Some("chat.v1 chat.v2"))
-		testing.equal(greeted(arrays.of(("Sec-WebSocket-Protocol", "chat.v1"), ("Sec-WebSocket-Protocol", "chat.v3"))), #Some("chat.v1 chat.v3"))
+		testing.equal(
+			greeted(arrays.of(("Sec-WebSocket-Protocol", "chat.v1"), ("Sec-WebSocket-Protocol", "chat.v3"))),
+			#Some("chat.v1 chat.v3"),
+		)
 		testing.equal(greeted(arrays.of()), #Some(""))
 	})
 }
 
-// It asks whether there is anybody left to send to.
 a_side_only_sends = () {
 	left = queues.unbounded[String]()
-	tick = (socket : #Socket, count : Int) <- (clock : #Clock) -> () {
-		socket.is_open() |> (#False()) { () } & (#True()) {
+	tick = (socket : http.#Socket, count : Int) <- (clock : #Clock) -> () {
+		@if(socket.is_open(), {
 			socket.send(show(count))
 			clock.sleep(10)
 			tick(socket, count + 1)
-		}
+		}, ())
 	}
+	// It asks whether there is anybody left to send to.
 	handler = (_ : #Request) -> #Response {
 		http.websocket((socket) {
 			tick(socket, 0)
@@ -549,9 +577,9 @@ a_side_only_sends = () {
 	both_ways(handler, (address) {
 		http.connect(address, (socket) {
 			testing.equal((socket.receive(), socket.receive()), (#Some("0"), #Some("1")))
-			testing.equal(socket.is_open(), #True())
+			testing.check(socket.is_open(), "The socket is closed before 'close'.")
 			socket.close()
-			testing.equal(socket.is_open(), #False())
+			testing.check(not(socket.is_open()), "The socket is open after 'close'.")
 		})
 		testing.equal(soon(left), "done")
 	})
@@ -564,8 +592,8 @@ a_server_waits_for_messages_and_for_news = () {
 		http.websocket((socket) {
 			// Sends what others say until the client leaves, which ends the wait for more.
 			tasks.race_first(arrays.of(
-				() { http.each_message(socket, (_ : http.Message) { () }) },
-				() { queues.each(news, (item : String) { socket.send(item) }) },
+				() { http.each_message(socket, (_) { () }) },
+				() { queues.each(news, socket.send) },
 			))
 			left.offer("done")
 		})
@@ -574,34 +602,6 @@ a_server_waits_for_messages_and_for_news = () {
 		news.offer("first")
 		testing.equal(http.connect(address, (socket) { socket.receive() }), #Some("first"))
 		testing.equal(soon(left), "done")
-	})
-}
-
-// The task that sends is cancelled in the middle of a message, for which the client has no room.
-a_message_that_is_given_up_leaves_the_connection = () {
-	cancelled = queues.unbounded[()]()
-	handler = (_ : #Request) -> #Response {
-		http.websocket((socket) <- (clock : #Clock) {
-			scopes.run(() {
-				sending = tasks.start(() {
-					arrays.each(arrays.range(0, 3), (_ : Int) { socket.send("small") })
-					socket.send(strings.repeat("x", 16000000))
-				})
-				clock.sleep(100)
-				sending.cancel()
-				cancelled.offer(())
-				socket.send("after")
-			})
-		})
-	}
-	until_after = (socket : #Socket) -> Bool {
-		socket.receive() |> (#Some("after")) { #True() } & (#Some(_)) { until_after(socket) } & (#None()) { #False() }
-	}
-	both_ways(handler, (address) {
-		http.connect(address, (socket) {
-			soon(cancelled)
-			testing.check(until_after(socket), "The connection is lost.")
-		})
 	})
 }
 
@@ -621,15 +621,50 @@ a_wait_that_is_given_up_loses_no_message = () {
 	})
 }
 
+a_message_that_is_given_up_leaves_the_connection = () {
+	cancelled = queues.unbounded[()]()
+	// The task that sends is cancelled in the middle of a message, for which the client has no room.
+	handler = (_ : #Request) -> #Response {
+		http.websocket((socket) <- (clock : #Clock) {
+			scopes.run(() {
+				sending = tasks.start(() {
+					arrays.each(arrays.range(0, 3), (_) { socket.send("small") })
+					socket.send(strings.repeat("x", 16000000))
+				})
+				clock.sleep(100)
+				sending.cancel()
+				cancelled.offer(())
+				socket.send("after")
+			})
+		})
+	}
+	// receives_after reports whether "after" comes before the connection ends.
+	receives_after = (socket : http.#Socket) -> Bool {
+		socket.receive()
+		|> (#Some("after")) { #True() }
+		 & (#Some(_)) { receives_after(socket) }
+		 & (#None()) { #False() }
+	}
+	both_ways(handler, (address) {
+		http.connect(address, (socket) {
+			soon(cancelled)
+			testing.check(receives_after(socket), "The connection is lost.")
+		})
+	})
+}
+
 a_handler_refuses_a_connection = () {
-	handler = (message : #Request) -> #Response {
-		http.header(message, "Authorization")
-		|> (#Some(names)) { http.websocket((socket) { socket.send("hello " <> names) }) }
+	handler = (request : #Request) -> #Response {
+		http.header(request, "Authorization")
+		|> (#Some(name)) { http.websocket((socket) { socket.send("hello " <> name) }) }
 		 & (#None()) { http.text("who are you?", status = 401) }
 	}
 	both_ways(handler, (address) {
-		raised = testing.raises(() { http.connect(address, (socket) { socket.receive() }) })
-		testing.equal(raised |> (http.#Unreachable(url, ..)) { url } & (_) { "" }, address)
+		testing.raises(() { http.connect(address, (socket) { socket.receive() }) })
+		|> (http.#Unreachable(url, ..)) { testing.equal(url, address) }
+		 & (other : http.#InvalidUrl | http.#InvalidRequest) {
+			testing.fail("Expected '#Unreachable', but got " <> show(other) <> ".")
+		 }
 		signed = arrays.of(("Authorization", "Ada"))
 		testing.equal(http.connect(address, (socket) { socket.receive() }, headers = signed), #Some("hello Ada"))
 		// A request that does not ask for a WebSocket is not given one.
@@ -640,33 +675,36 @@ a_handler_refuses_a_connection = () {
 an_address_without_a_server_is_unreachable = () {
 	testing.real(() {
 		http.live(() {
-			refused = testing.raises(() { http.get("http://127.0.0.1:1/") })
-			testing.equal(refused |> (http.#Unreachable(url, ..)) { url } & (_) { "" }, "http://127.0.0.1:1/")
-			testing.each(arrays.of("", "/a", "not an address", "ftp://127.0.0.1/a"), (url : String) {
+			testing.raises(() { http.get("http://127.0.0.1:1/") })
+			|> (http.#Unreachable(url, ..)) { testing.equal(url, "http://127.0.0.1:1/") }
+			 & (other : http.#InvalidUrl | http.#InvalidRequest) {
+				testing.fail("Expected '#Unreachable', but got " <> show(other) <> ".")
+			 }
+			testing.each(arrays.of("", "/a", "not an address", "ftp://127.0.0.1/a"), (url) {
 				testing.equal(testing.raises(() { http.get(url) }), http.#InvalidUrl(url = url))
 			})
 		})
 	})
 }
 
-// One that is taken in parts has none.
 a_whole_body_has_a_limit = () {
-	handler = (message : #Request) -> #Response {
-		http.path(message)
-		|> ("/parts") { http.text(show(counted(message))) }
-		 & (_) { http.text(show(bytes.length(http.body_bytes(message)))) }
+	handler = (request : #Request) -> #Response {
+		http.path(request)
+		|> ("/parts") { http.text(show(byte_count(request))) }
+		 & (_) { http.text(show(bytes.length(http.body_bytes(request)))) }
 	}
 	served(handler, (address) {
 		body = (size : Int) { bytes.take(part, size) }
 		testing.equal(http.post(address, body(1000)).body, "1000")
 		testing.equal(http.post(address, body(1001)).status, 413)
+		// A body that is taken in parts has no limit.
 		testing.equal(http.post(address <> "/parts", body(1001)).body, "1001")
 	}, limit = 1000)
 }
 
 an_unknown_encoding_gives_bytes = () {
-	handler = (message : #Request) -> #Response {
-		media_type = "text/plain; charset=" <> options.default_value(http.query(message, "charset"), "")
+	handler = (request : #Request) -> #Response {
+		media_type = "text/plain; charset=" <> options.default_value(http.query(request, "charset"), "")
 		http.bytes(bytes.from_array(arrays.of(104, 233)), media_type = media_type)
 	}
 	served(handler, (address) {
@@ -677,35 +715,44 @@ an_unknown_encoding_gives_bytes = () {
 }
 
 a_request_can_have_the_whole_address = () {
-	served((message) { http.text(message.url <> " " <> http.path(message)) }, (address) {
+	served((request) { http.text(request.url <> " " <> http.path(request)) }, (address) {
 		answer = (target : String) {
 			host = strings.replace(address, "http://", "")
-			found = exchange(address, "GET " <> target <> " HTTP/1.1\r\nHost: " <> host <> "\r\nConnection: close\r\n\r\n")
-			arrays.last(strings.split(found, "\r\n\r\n"))
+			request = "GET " <> target <> " HTTP/1.1\r\nHost: " <> host <> "\r\nConnection: close\r\n\r\n"
+			arrays.last(strings.split(exchange(address, request), "\r\n\r\n"))
 		}
 		testing.equal(answer("/a?b"), #Some(address <> "/a?b /a"))
 		testing.equal(answer(address <> "/a?b"), #Some(address <> "/a?b /a"))
 	})
 }
 
-// It says where, and that is where it answers.
 a_server_listens_until_it_is_cancelled = () {
 	testing.real(() {
 		said = queues.unbounded[String]()
 		say = (message : String, .. = _ : Any) { said.offer(message) }
-		listened = tasks.race_first(arrays.of(
+		(address, body) = tasks.race_first(arrays.of(
 			() {
-				server.listen((_ : #Request) { http.text("here") }, 0) <- (log.#Log(debug = say, info = say, warn = say, error = say))
-				""
+				server.listen((_ : #Request) { http.text("here") }, port = 0) <- (log.#Log(
+					debug = say,
+					info  = say,
+					warn  = say,
+					error = say,
+				))
+				("", "")
 			},
 			() {
+				// It says where, and that is where it answers.
 				address = strings.replace(soon(said), "Listening on ", "")
-				http.live(() { testing.equal(http.get(address).body, "here") })
-				address
+				(address, http.live(() { http.body_text(http.get(address)) }))
 			},
 		))
-		testing.check(strings.starts_with(listened, "http://127.0.0.1:"), listened)
-		testing.equal(testing.raises(() { http.live(() { http.get(listened) }) }) |> (_ : http.#Unreachable) { "gone" } & (_) { "" }, "gone")
+		testing.equal(body, "here")
+		testing.check(strings.starts_with(address, "http://127.0.0.1:"), "The server listens at " <> address <> ".")
+		testing.raises(() { http.live(() { http.get(address) }) })
+		|> (_ : http.#Unreachable) { () }
+		 & (other : http.#InvalidUrl | http.#InvalidRequest) {
+			testing.fail("Expected '#Unreachable', but got " <> show(other) <> ".")
+		 }
 	})
 }
 
@@ -725,11 +772,11 @@ a_server_does_not_wait_for_who_says_nothing = () {
 	})
 }
 
-// The handler is slow, and the server stops while it computes its answer.
 a_server_that_stops_answers_what_it_has_received = () {
-	testing.each(arrays.of((address : String) -> String { address }, with_http_2), (version) {
+	testing.each(arrays.of("http://", "h2c://"), (scheme) {
 		testing.real(() {
 			began = queues.unbounded[()]()
+			// The handler is slow, and the server stops while it computes its answer.
 			slow = (_ : #Request) -> #Response {
 				began.offer(())
 				time.sleep(time.milliseconds(300))
@@ -737,7 +784,8 @@ a_server_that_stops_answers_what_it_has_received = () {
 			}
 			scopes.run(() {
 				answer = server.serve(slow, (address) {
-					answer = tasks.start(() { http.live(() { http.get(version(address)).body }) })
+					url = strings.replace(address, "http://", scheme)
+					answer = tasks.start(() { http.live(() { http.get(url).body }) })
 					_ = soon(began)
 					answer
 				})
@@ -747,8 +795,8 @@ a_server_that_stops_answers_what_it_has_received = () {
 	})
 }
 
-// A stream of events that waits for ever does not keep the server from stopping. Its client sees that it was cut.
 a_server_that_stops_does_not_wait_for_what_never_ends = () {
+	// A stream of events that waits for ever does not keep the server from stopping. Its client sees that it was cut.
 	testing.real(() {
 		seen = queues.unbounded[String]()
 		events = (_ : #Request) -> #Response {
@@ -798,7 +846,9 @@ a_server_that_stops_cancels_what_takes_longer_than_its_grace = () {
 				answer
 			}, grace = time.milliseconds(100))
 			testing.equal(soon(left), "cleaned up")
-			testing.check(answer.join() |> (#Error(_)) { #True() } & (#Ok(_)) { #False() }, "The request was answered.")
+			answer.join()
+			|> (#Error(_ : http.HttpError)) { () }
+			 & (#Ok(status)) { testing.fail("The request was answered with " <> show(status) <> ".") }
 		})
 	})
 }
@@ -810,11 +860,102 @@ procedures_are_called_over_a_network = () {
 }
 
 a_client_keeps_no_cookies = () {
-	handler = (message : #Request) -> #Response {
-		http.with_header(http.text(show(http.header(message, "Cookie"))), "Set-Cookie", "id=1")
+	handler = (request : #Request) -> #Response {
+		http.with_header(http.text(show(http.header(request, "Cookie"))), "Set-Cookie", "id=1")
 	}
 	served(handler, (address) <- (client : #Http) {
 		ask = () { http.body_text(client.send(http.request("GET", address))) }
 		testing.equal((ask(), ask()), ("#None()", "#None()"))
+	})
+}
+
+a_client_whose_authority_holds_no_certificate_is_a_mistake = () {
+	testing.real(() {
+		testing.equal(
+			testing.panics(() { http.live(() { http.get("https://127.0.0.1:1/") }, authority = "none") }),
+			"http.live: 'authority' holds no certificate in PEM.",
+		)
+	})
+}
+
+a_body_that_arrives_is_taken_in_parts_once = () {
+	served((_) { http.text("a") }, (address) <- (client : #Http) {
+		message = testing.panics(() {
+			client.receive(http.request("GET", address), (response) {
+				http.each_chunk(response, (_) { () })
+				http.each_chunk(response, (_) { () })
+			})
+		})
+		testing.equal(message, "http.each_chunk: the body has been read in parts already.")
+	})
+}
+
+a_body_is_gone_after_its_request_has_been_answered = () {
+	testing.real(() {
+		kept = queues.unbounded[#Request]()
+		handler = (request : #Request) -> #Response {
+			kept.offer(request)
+			http.empty()
+		}
+		// The server has answered every request when it has stopped.
+		_ = server.serve(handler, (address) { http.live(() { http.post(address, "a") }) })
+		request = soon(kept)
+		testing.equal(
+			testing.panics(() { http.body_text(request) }),
+			"http.arriving: the body is gone, because its connection has been closed.",
+		)
+	})
+}
+
+a_server_with_a_setting_that_cannot_be_is_a_mistake = () {
+	testing.real(() {
+		idle = (_ : #Request) -> #Response { http.empty() }
+		testing.equal(
+			testing.panics(() { server.serve(idle, (_) { () }, concurrency = 0) }),
+			"server.serve: 'concurrency' must be greater than 0.",
+		)
+		testing.equal(
+			testing.panics(() { server.serve(idle, (_) { () }, connections = 0) }),
+			"server.serve: 'connections' must be greater than 0.",
+		)
+		testing.equal(
+			testing.panics(() { server.serve(idle, (_) { () }, quiet = time.milliseconds(0)) }),
+			"server.serve: 'quiet' must be greater than 0.",
+		)
+		testing.equal(
+			testing.panics(() { server.serve(idle, (_) { () }, grace = time.milliseconds(-1)) }),
+			"server.serve: 'grace' must not be negative.",
+		)
+		testing.equal(
+			testing.panics(() { server.serve(idle, (_) { () }, host = "here") }),
+			"server.serve: 'here' is not an IP address or 'localhost'.",
+		)
+		testing.contains(
+			testing.panics(() { server.serve(idle, (_) { () }, certificate = "none", key = "none") }),
+			"server.serve: the certificate or its key cannot be read: ",
+		)
+	})
+}
+
+a_server_on_a_port_that_is_taken_is_a_mistake = () {
+	testing.real(() {
+		idle = (_ : #Request) -> #Response { http.empty() }
+		server.serve(idle, (address) {
+			taken = options.or_panic(strings.parse_int(arrays.at(strings.split(address, ":"), 2)))
+			message = testing.panics(() { server.serve(idle, (_) { () }, port = taken) })
+			testing.contains(message, "server.serve: cannot listen on 127.0.0.1:")
+		})
+	})
+}
+
+writing_after_a_response_has_ended_is_a_mistake = () {
+	testing.real(() {
+		written = queues.unbounded[(String | Bytes) -> ()]()
+		handler = (_ : #Request) -> #Response { http.stream((write) { written.offer(write) }) }
+		server.serve(handler, (address) {
+			_ = http.live(() { http.get(address) })
+			write = soon(written)
+			testing.equal(testing.panics(() { write("late") }), "server.serve: the response has ended.")
+		})
 	})
 }

@@ -5,8 +5,9 @@
 // with the network and 'fixed' with a function, such as the one that a server runs.
 //
 //     http.live(() {
-//         response = http.get("https://example.com/")
-//         users = http.fetch("https://example.com/users", schemas.array(user))
+//         page = http.get("https://example.com/")
+//         names = http.fetch("https://example.com/names", schemas.array(schemas.string))
+//         print(show((page.status, names)))
 //     })
 //
 // A request that gets an answer succeeds, whatever its status. 'expect_success' raises one that is not a success. To
@@ -26,30 +27,35 @@
 //
 // A body in parts is made by a function that passes each part to its argument, and returns after the last one:
 //
-//     http.stream((write) { or_panic(() { files.read_chunks("video.mp4", write) }) }, "video/mp4")
-//     http.events((send) { send("started") send("done") })
+//     video = (_ : #Request) <- (files : #Files) -> #Response {
+//         http.stream((write) { or_panic(() { files.read_chunks("video.mp4", write) }) }, media_type = "video/mp4")
+//     }
+//     progress = http.events((send) {
+//         send("started")
+//         send("done")
+//     })
 //
 // A WebSocket is a connection over which both sides send messages at any time. A server answers with one, after it has
 // seen the request, and a client connects to it:
 //
-//     echo = (request : #Request) -> #Response {
+//     echo = (_ : #Request) -> #Response {
 //         http.websocket((socket) { http.each_message(socket, socket.send) })
 //     }
 //     http.connect("http://localhost:8080", (socket) { socket.send("hello") })
 //
 // Both versions of HTTP work, and which one it is makes no difference to a program: the client uses HTTP/2 if a server
-// that speaks HTTPS offers it, and otherwise HTTP/1.1. Without HTTPS nothing is offered, so the scheme 'h2c' stands for a
-// server that is known to speak HTTP/2, as in "h2c://localhost:8080". Only there can a server send trailers, the headers
-// that come after a body, which the function that makes a body in parts returns:
+// that speaks HTTPS offers it, and otherwise HTTP/1.1. Without HTTPS nothing is offered, so the scheme 'h2c' stands for
+// a server that is known to speak HTTP/2, as in "h2c://localhost:8080". Only there can a server send trailers, the
+// headers that come after a body, which the function that makes a body in parts returns:
 //
 //     http.stream((write) {
 //         write(data)
-//         arrays.of(("Digest", digest(data)))
+//         arrays.of(("Digest", encoding.to_hex(hashes.sha256(data))))
 //     })
 //
 // The values of headers are UTF-8. What no header can hold, such as a line break, is never sent, because the receiver
-// would read another header there: a request with it fails as '#InvalidRequest', and a server answers with the status 500
-// in place of a response with it.
+// would read another header there: a request with it fails as '#InvalidRequest', and a server answers with the status
+// 500 in place of a response with it.
 //
 // A browser lets any page connect, with the cookies of the server, so a server that trusts them looks at the header
 // 'Origin' before it answers with a WebSocket.
@@ -57,9 +63,9 @@
 (
 	std/collections/arrays,
 	std/concurrency/coroutines,
-	(#Queue) = std/concurrency/queues,
+	std/concurrency/queues,
 	(ensure) = std/concurrency/scopes,
-	(cell) = std/concurrency/states,
+	std/concurrency/states,
 	std/concurrency/tasks,
 	(bound, if, not, show) = std/core,
 	binary = (Bytes) = std/data/bytes,
@@ -69,17 +75,22 @@
 	std/data/regex,
 	std/data/schemas,
 	std/data/strings,
-	(catch) = std/failures,
+	(catch, raise) = std/failures,
 	(#Network) = std/host,
 	(csharp) = std/languages,
 	(#None, #Some, Option) = std/options,
-	(#Error, #Ok, Result, or_raise) = std/results,
-	time = std/system/time/time,
+	(#Error, #Ok, Result) = std/results,
+	std/system/time/time,
 )
 
 (
+	Body,
+	#Stream(..),
 	#Request(..),
 	#Response(..),
+	#Upgrade(..),
+	Message,
+	#Socket(..),
 	#Unreachable(..),
 	#InvalidUrl(..),
 	#InvalidRequest(..),
@@ -87,20 +98,7 @@
 	HttpError,
 	Handler,
 	#Http(..),
-	Body,
-	#Stream(..),
-	parts,
-	arriving,
-	#Socket(..),
-	#Upgrade(..),
-	Message,
-	websocket,
-	connect,
-	each_message,
-	linked,
-	verified,
 	#Event(..),
-	event,
 	map_request,
 	authorized,
 	request,
@@ -109,7 +107,19 @@
 	put,
 	patch,
 	delete,
+	fetch,
+	body_text,
+	body_bytes,
+	each_chunk,
+	each_line,
+	each_event,
+	parts,
+	arriving,
+	is_textual,
 	header,
+	header_values,
+	media_type,
+	preferred,
 	with_header,
 	cookies,
 	cookie,
@@ -117,45 +127,47 @@
 	without_cookie,
 	cors,
 	with_query,
-	is_success,
-	media_type,
-	header_values,
-	preferred,
-	is_textual,
-	body_text,
-	body_bytes,
-	each_chunk,
-	each_line,
-	each_event,
-	bytes,
-	stream,
-	events,
-	expect_success,
-	fetch,
-	text,
-	html,
-	json,
-	empty,
-	redirect,
 	path,
 	segments,
 	query,
 	queries,
 	form_value,
 	form_values,
+	is_success,
+	expect_success,
+	text,
+	html,
+	json,
+	bytes,
+	stream,
+	event,
+	events,
+	empty,
+	redirect,
+	verified,
+	websocket,
+	connect,
+	each_message,
+	linked,
 	live,
 	fixed,
 )
 
-// What a message carries: a text, bytes, or a body in parts.
+// Body is what a message carries: a text, bytes, or a body in parts.
 Body = String | Bytes | #Stream
 
-// A body in parts. 'chunks' passes each part to its argument, in order, and returns after the last one with the trailers:
-// headers that come after the body, because they were not known before. 'whole' is all parts in one. 'parts' makes one.
-#Stream = (chunks = ((Bytes) -> ()) -> Array[(String, String)], whole = () -> Bytes)
+// A #Stream is a body in parts, which 'parts' makes.
+#Stream = (
+	// chunks passes each part to its argument, in order, and returns after the last one with the trailers: headers that
+	// come after the body, because they were not known before.
+	chunks = ((Bytes) -> ()) -> Array[(String, String)],
+	// whole returns all parts in one.
+	whole = () -> Bytes,
+)
 
-// 'url' is the whole address for a client, such as "https://example.com/users?page=2". Its scheme can be 'h2c' for a
-// server that speaks HTTP/2 without HTTPS. A header can occur more than once.
+// A #Request is what a client sends and a server answers. 'url' is the whole address for a client, such as
+// "https://example.com/users?page=2". Its scheme can be 'h2c' for a server that speaks HTTP/2 without HTTPS. A header
+// can occur more than once.
 #Request = (
 	method  = String,
 	url     = String,
@@ -163,19 +175,18 @@ Body = String | Bytes | #Stream
 	body    = Body,
 )
 
-// The body of a response can also turn the connection into a WebSocket, which 'websocket' says.
+// A #Response is the answer to a request. Its body can also turn the connection into a WebSocket, which 'websocket'
+// says.
 #Response = (status = Int, headers = Array[(String, String)], body = Body | #Upgrade)
 
+// An #Upgrade is the body of a response that turns the connection into a WebSocket, over which 'serve' talks.
 #Upgrade = (serve = (#Socket) -> ())
 
-// A message of a WebSocket: a text or bytes.
+// Message is what a WebSocket sends and receives: a text or bytes.
 Message = String | Bytes
 
-// A WebSocket. 'send' sends a message, which is lost if the connection has closed. 'receive' waits for the next one, and
-// is '#None' when the connection has closed. 'close' closes it; returning from the function that received the socket does
-// that, too. It can say why: with a status, which is 1000 where nothing went wrong and from 4000 to 4999 for reasons of
-// your own, and with a text, of which the first 123 bytes arrive. 'closed' is what the other side said, if it has closed the connection.
-// 'is_open' says whether a message can still be sent, so that a function that only sends knows when to stop:
+// A #Socket is a WebSocket. Returning from the function that received it closes the connection. 'is_open' lets a
+// function that only sends know when to stop:
 //
 //     tick = (socket : http.#Socket, count : Int) {
 //         @if(socket.is_open(), {
@@ -185,39 +196,48 @@ Message = String | Bytes
 //         }, ())
 //     }
 #Socket = (
-	send    = (Message) -> (),
+	// send sends a message, which is lost if the connection has closed.
+	send = (Message) -> (),
+	// receive waits for the next message, and returns '#None' when the connection has closed.
 	receive = () -> Option[Message],
+	// is_open reports whether a message can still be sent.
 	is_open = () -> Bool,
-	close   = (status : Int = _, reason : String = _) -> (),
-	closed  = () -> Option[(Int, String)],
+	// close closes the connection. It can say why: with 'status', which is 1000 where nothing went wrong and from 4000
+	// to 4999 for reasons of your own, and with 'reason', of which the first 123 bytes arrive. A status that no side
+	// can send, which is one outside 1000 to 1003, 1007 to 1014, and 3000 to 4999, is a mistake and panics.
+	close = (status : Int = _, reason : String = _) -> (),
+	// closed returns the status and the reason of the other side, if it has closed the connection.
+	closed = () -> Option[(Int, String)],
 )
 
-// No answer came: the name is not known, the connection was refused, or it was lost.
+// #Unreachable says that no answer came: the name is not known, the connection was refused, or it was lost.
 #Unreachable = (url = String, message = String)
 
-// The address is not one that a request can be sent to.
+// #InvalidUrl says that no request can be sent to the address.
 #InvalidUrl = (url = String)
 
-// The method, or a header, is not one that a request can have, so nothing has been sent.
+// #InvalidRequest says that the method, or a header, is not one that a request can have, so nothing has been sent.
 #InvalidRequest = (message = String)
 
-// An answer whose status is not a success.
+// #Status says that the status of an answer is not a success.
 #Status = (status = Int, body = String)
 
+// HttpError is what sending a request can raise.
 HttpError = #Unreachable | #InvalidUrl | #InvalidRequest
 
-// What answers requests: a server, or a test in place of one. Raising a response answers with it at once, from any
-// depth of calls.
+// Handler is what answers requests: a server, or a test in place of one. Raising a response answers with it at once,
+// from any depth of calls.
 Handler = [N](#Request) <- (..N, #Fail[#Response]) -> #Response
 
-// What sends requests, which 'live' and 'fixed' provide.
+// #Http sends requests. 'live' and 'fixed' provide it.
 #Http = (
-	// Sends a request and waits for the whole response.
+	// send sends a request and waits for the whole response.
 	send = (#Request) <- (#Fail[HttpError]) -> #Response,
-	// Sends a request and passes the response to a function as soon as it starts to arrive, such as a large file or a
-	// stream of events. The body can be read only inside the function, whose result is that of the call.
+	// receive sends a request and passes the response to a function as soon as it starts to arrive, such as a large
+	// file or a stream of events. The body can be read only inside the function, whose result is that of the call.
 	receive = [A, N](#Request, (#Response) <- (..N) -> A) <- (..N, #Fail[HttpError]) -> A,
-	// Asks for a WebSocket with a request and passes it to a function. The connection closes when the function returns.
+	// connect asks for a WebSocket with a request and passes it to a function. The connection closes when the function
+	// returns.
 	connect = [A, N](#Request, (#Socket) <- (..N) -> A) <- (..N, #Fail[HttpError]) -> A,
 )
 
@@ -255,8 +275,8 @@ private static HttpClient Client(string authority) => Clients.GetOrAdd(authority
     {
         AutomaticDecompression = DecompressionMethods.All,
         PooledConnectionLifetime = TimeSpan.FromMinutes(2),
-        // What is left of a response that is not read to its end is read so that the connection can be used again, but only
-        // if that is less work than a new connection. The limits are those of Go.
+        // What is left of a response that is not read to its end is read so that the connection can be used again, but
+        // only if that is less work than a new connection. The limits are those of Go.
         MaxResponseDrainSize = 256 * 1024,
         // A server allows only so many requests at the same time on one connection, and some never end.
         EnableMultipleHttp2Connections = true,
@@ -272,7 +292,7 @@ private static HttpClient Client(string authority) => Clients.GetOrAdd(authority
         var roots = new X509Certificate2Collection();
         roots.ImportFromPem(pem);
         if (roots.Count == 0)
-            throw new ProgramStoppedException("http: 'authority' holds no certificate in PEM.");
+            throw new ProgramStoppedException("http.live: 'authority' holds no certificate in PEM.");
         var policy = new X509ChainPolicy
         {
             TrustMode = X509ChainTrustMode.CustomRootTrust,
@@ -292,8 +312,8 @@ private static readonly SearchValues<char> Token =
 
 private static bool IsToken(string text) => text.Length > 0 && !text.AsSpan().ContainsAnyExcept(Token);
 
-// Why the receiver would read a method or headers as something else, or "" if it would not. .NET does not look at it. The
-// value of a header can be a secret, so it is not a part of the reason.
+// Why the receiver would read a method or headers as something else, or "" if it would not. .NET does not look at it.
+// The value of a header can be a secret, so it is not a part of the reason.
 public static string FlawOfMethod(string method) => IsToken(method) ? "" : $"'{method}' is not a method.";
 
 public static string FlawOfHeaders(ImmutableArray<(string Name, string Value)> headers)
@@ -307,7 +327,7 @@ public static string FlawOfHeaders(ImmutableArray<(string Name, string Value)> h
 }
 
 // An address as a header can hold it: what is not visible ASCII is percent-encoded.
-public static string Location(string address)
+public static string ToLocation(string address)
 {
     var result = new StringBuilder();
     foreach (var value in Encoding.UTF8.GetBytes(address))
@@ -440,8 +460,8 @@ private static async Task<HttpResponseMessage> Perform(
     return await Client(authority).SendAsync(request, completion, limit.Token);
 }
 
-// Whether an exception is about the request, and the failure that it stands for: no answer came, or the request cannot be
-// sent at all. A cancelled task abandons the request.
+// Whether an exception is about the request, and the failure that it stands for: no answer came, or the request cannot
+// be sent at all. A cancelled task abandons the request.
 private static bool IsFailure(Exception exception, string url, CancellationToken cancellation, out HttpError error)
 {
     HttpError? found = exception switch
@@ -485,7 +505,7 @@ public static async ValueTask<Result<(long, ImmutableArray<(string, string)>, Bo
     string url,
     ImmutableArray<(string, string)> headers,
     Payload payload,
-    Func<string, ValueTask<bool>> textual,
+    Func<string, ValueTask<bool>> isTextual,
     [Need] Network network)
 {
     var cancellation = global::I.Runtime.Fiber.Cancellation;
@@ -496,7 +516,7 @@ public static async ValueTask<Result<(long, ImmutableArray<(string, string)>, Bo
         using var response = await Perform(authority, request, HttpCompletionOption.ResponseContentRead, limit);
         var received = await response.Content.ReadAsByteArrayAsync(limit.Token);
         var isText = received.Length == 0
-            || await textual(response.Content.Headers.ContentType?.ToString() ?? "") && IsReadable(response.Content);
+            || await isTextual(response.Content.Headers.ContentType?.ToString() ?? "") && IsReadable(response.Content);
         Body body = isText ? await response.Content.ReadAsStringAsync(limit.Token) : Bytes.Own(received);
         var given = Flat(response.Headers.Concat(response.Content.Headers));
         return new Ok<(long, ImmutableArray<(string, string)>, Body)>(((long)response.StatusCode, given, body));
@@ -507,7 +527,7 @@ public static async ValueTask<Result<(long, ImmutableArray<(string, string)>, Bo
     }
 }
 
-// Sends a request and calls 'answered' when the answer starts to arrive, while the connection is open. It receives the
+// Sends a request and calls 'action' when the answer starts to arrive, while the connection is open. It receives the
 // status, the headers, the body, and what tells the trailers.
 public static async ValueTask<Result<R, HttpError>> Open<R>(
     string authority,
@@ -515,7 +535,7 @@ public static async ValueTask<Result<R, HttpError>> Open<R>(
     string url,
     ImmutableArray<(string, string)> headers,
     Payload payload,
-    Func<long, ImmutableArray<(string, string)>, Stream, Func<ImmutableArray<(string, string)>>, ValueTask<R>> answered,
+    Func<long, ImmutableArray<(string, string)>, Stream, Func<ImmutableArray<(string, string)>>, ValueTask<R>> action,
     [Need] Network network)
 {
     var cancellation = global::I.Runtime.Fiber.Cancellation;
@@ -538,7 +558,7 @@ public static async ValueTask<Result<R, HttpError>> Open<R>(
     using (source)
     {
         // The trailers are known when the body has been read to its end.
-        return new Ok<R>(await answered(
+        return new Ok<R>(await action(
             (long)response.StatusCode,
             Flat(response.Headers.Concat(response.Content.Headers)),
             source,
@@ -548,9 +568,10 @@ public static async ValueTask<Result<R, HttpError>> Open<R>(
 
 // ---- What arrives ----
 
-// The two ways to read a body that has not arrived yet: in parts, which returns the trailers, and whole. 'lost' says that it
-// cannot be read further, and 'oversized' that it is longer than 'limit' and was asked for whole. Neither returns.
-public static (Func<Func<Bytes, ValueTask>, ValueTask<ImmutableArray<(string, string)>>>, Func<ValueTask<Bytes>>) Incoming(
+// The two ways to read a body that has not arrived yet: in parts, which returns the trailers, and whole. 'lost' says
+// that it cannot be read further, and 'oversized' that it is longer than 'limit' and was asked for whole. Neither
+// returns.
+public static (Func<Func<Bytes, ValueTask>, ValueTask<ImmutableArray<(string, string)>>>, Func<ValueTask<Bytes>>) BodyReaders(
     Stream source,
     long limit,
     Func<string, ValueTask> lost,
@@ -622,7 +643,7 @@ private sealed class Arriving(Stream source, long limit, Func<string, ValueTask>
 
     private void Take()
     {
-        if (taken) throw new ProgramStoppedException("http: the body has been read in parts already.");
+        if (taken) throw new ProgramStoppedException("http.each_chunk: the body has been read in parts already.");
         taken = true;
     }
 
@@ -635,21 +656,21 @@ private sealed class Arriving(Stream source, long limit, Func<string, ValueTask>
         }
         catch (ObjectDisposedException)
         {
-            throw new ProgramStoppedException("http: the body is gone, because its connection has been closed.");
+            throw new ProgramStoppedException("http.arriving: the body is gone, because its connection has been closed.");
         }
         catch (Exception e) when (e is IOException or HttpRequestException)
         {
             broken = e.Message;
         }
         await lost(broken);
-        throw new ProgramStoppedException("http: " + broken);
+        throw new ProgramStoppedException("http.arriving: " + broken);
     }
 }
 
 // ---- WebSockets ----
 
-// The ways to use a connection: send a message, receive the next one, ask whether it is open, close it, and ask what the
-// other side said when it closed it.
+// The ways to use a connection: send a message, receive the next one, ask whether it is open, close it, and ask what
+// the other side said when it closed it.
 public static (
     Func<Message, ValueTask>,
     Func<ValueTask<Option<Message>>>,
@@ -669,7 +690,7 @@ public static (
 }
 
 // The beginning of a reason that has room in the message that closes a connection.
-public static string Brief(string reason)
+public static string Truncated(string reason)
 {
     var (bytes, length) = (0, 0);
     foreach (var rune in reason.EnumerateRunes())
@@ -698,8 +719,8 @@ private sealed class Link
         _ = Task.Run(Read);
     }
 
-    // A message that has begun is sent as a whole, because .NET ends the connection, which other tasks use as well, when it
-    // cannot finish one. A task that is cancelled meanwhile does not wait for that.
+    // A message that has begun is sent as a whole, because .NET ends the connection, which other tasks use as well,
+    // when it cannot finish one. A task that is cancelled meanwhile does not wait for that.
     public async ValueTask Send(Message message)
     {
         var (data, kind) = message switch
@@ -728,8 +749,8 @@ private sealed class Link
         }
     }
 
-    // The next message, unless the connection has closed. A wait that is cancelled loses nothing: the message is the next
-    // one that is received.
+    // The next message, unless the connection has closed. A wait that is cancelled loses nothing: the message is the
+    // next one that is received.
     public async ValueTask<Option<Message>> Receive()
     {
         try
@@ -812,12 +833,12 @@ private sealed class Link
     }
 }
 
-// Connects, calls 'connected' with the connection, and closes it afterwards.
+// Connects, calls 'talk' with the connection, and closes it afterwards.
 public static async ValueTask<Result<R, HttpError>> Dial<R>(
     string authority,
     string url,
     ImmutableArray<(string, string)> headers,
-    Func<WebSocket, ValueTask<R>> connected,
+    Func<WebSocket, ValueTask<R>> talk,
     [Need] Network network)
 {
     var cancellation = global::I.Runtime.Fiber.Cancellation;
@@ -854,17 +875,17 @@ public static async ValueTask<Result<R, HttpError>> Dial<R>(
     {
         return new Error<HttpError>(error);
     }
-    return new Ok<R>(await connected(socket));
+    return new Ok<R>(await talk(socket));
 }
 
 // ---- Lines and events ----
 
-// The lines of UTF-8 that 'source' writes, without their ends, which are '\n' and '\r\n'. If 'returns' says so, '\r' alone
-// is one too.
+// The lines of UTF-8 that 'source' writes, without their ends, which are '\n' and '\r\n'. If 'accepts_bare_returns',
+// '\r' alone is one too.
 public static async ValueTask ReadLines(
-    Func<Func<Bytes, ValueTask>, ValueTask> source, bool returns, Func<string, ValueTask> action)
+    Func<Func<Bytes, ValueTask>, ValueTask> source, bool acceptsBareReturns, Func<string, ValueTask> action)
 {
-    var ends = returns ? "\n\r"u8.ToArray() : "\n"u8.ToArray();
+    var ends = acceptsBareReturns ? "\n\r"u8.ToArray() : "\n"u8.ToArray();
     // Whether '\r' has ended the last line, so that a '\n' after it belongs to the same end.
     var returned = false;
     var pending = new MemoryStream();
@@ -941,28 +962,33 @@ public static async ValueTask ReadEvents(
 
 --- i
 
-// A client that sends every request of 'client' as 'change' makes it, such as with a header that authorizes it:
+// ---- Sending requests ----
+
+// map_request returns a client that sends every request of 'client' as 'change' returns it, such as with a header that
+// authorizes it. 'change' runs with the services of this call:
 //
-//     signed = http.map_request(client, (message : #Request) { http.with_header(message, "Authorization", token) })
+//     signed = http.map_request(client, (request : #Request) { http.with_header(request, "Authorization", token) })
 //     list() <- (signed)
 map_request = [N](client : #Http, change : (#Request) <- (..N) -> #Request) -> #Http {
 	changed = bound(change)
 	#Http(
-		send = (message : #Request) -> #Response { client.send(changed(message)) },
-		receive = [A, N](message : #Request, action : (#Response) <- (..N) -> A) -> A {
-			client.receive(changed(message), action)
+		send = (request : #Request) -> #Response { client.send(changed(request)) },
+		receive = [A, N](request : #Request, action : (#Response) <- (..N) -> A) -> A {
+			client.receive(changed(request), action)
 		},
-		connect = [A, N](message : #Request, talk : (#Socket) <- (..N) -> A) -> A {
-			client.connect(changed(message), talk)
+		connect = [A, N](request : #Request, talk : (#Socket) <- (..N) -> A) -> A {
+			client.connect(changed(request), talk)
 		},
 	)
 }
 
-// The client that sends 'token' with every request, as 'Authorization: Bearer <token>', which 'rpc.token' reads.
+// authorized returns a client that sends 'token' with every request of 'client', as 'Authorization: Bearer <token>',
+// which 'rpc.token' reads.
 authorized = (client : #Http, token : String) -> #Http {
-	map_request(client, (message : #Request) { with_header(message, "Authorization", "Bearer " <> token) })
+	map_request(client, (request : #Request) { with_header(request, "Authorization", "Bearer " <> token) })
 }
 
+// request returns a request with 'method', such as "GET", to send with 'send' or 'receive' of a client.
 request = (
 	method  : String,
 	url     : String,
@@ -972,35 +998,47 @@ request = (
 	#Request(method = method, url = url, headers = headers, body = body)
 }
 
+// get sends a GET request to 'url' and returns the response, whatever its status.
 get = (url : String, headers : Array[(String, String)] = arrays.of()) <- (client : #Http) -> #Response {
 	client.send(request("GET", url, headers = headers))
 }
 
+// post sends 'body' to 'url' with a POST request and returns the response, whatever its status.
 post = (url : String, body : Body, headers : Array[(String, String)] = arrays.of()) <- (client : #Http) -> #Response {
 	client.send(request("POST", url, body = body, headers = headers))
 }
 
+// put sends 'body' to 'url' with a PUT request and returns the response, whatever its status.
 put = (url : String, body : Body, headers : Array[(String, String)] = arrays.of()) <- (client : #Http) -> #Response {
 	client.send(request("PUT", url, body = body, headers = headers))
 }
 
+// patch sends 'body' to 'url' with a PATCH request and returns the response, whatever its status.
 patch = (url : String, body : Body, headers : Array[(String, String)] = arrays.of()) <- (client : #Http) -> #Response {
 	client.send(request("PATCH", url, body = body, headers = headers))
 }
 
+// delete sends a DELETE request to 'url' and returns the response, whatever its status.
 delete = (url : String, headers : Array[(String, String)] = arrays.of()) <- (client : #Http) -> #Response {
 	client.send(request("DELETE", url, headers = headers))
 }
 
-// The body of a request or a response as a text. Bytes are read as UTF-8, and what is not UTF-8 becomes U+FFFD.
-body_text =
-	  (#Request(body, ..)) { text_of(body) }
-	& (#Response(body, ..)) { text_of(body) }
+// fetch sends a GET request to 'url' and returns its JSON as 'schema' reads it. It raises '#Status' for a status that
+// is not a success, so that the body of an error is not read as data.
+fetch = [A](url : String, schema : schemas.#Schema[A], headers : Array[(String, String)] = arrays.of()) -> A {
+	response = expect_success(get(url, headers = headers))
+	schemas.parse(schema, text_of(response.body))
+}
 
-// The body of a request or a response as bytes. A text is its UTF-8.
-body_bytes =
-	  (#Request(body, ..)) { bytes_of(body) }
-	& (#Response(body, ..)) { bytes_of(body) }
+// ---- Bodies ----
+
+// body_text returns the body of a request or a response as a text. Bytes are read as UTF-8, and what is not UTF-8
+// becomes U+FFFD. A response that turns the connection into a WebSocket has no text.
+body_text = (message : #Request | #Response) -> String { text_of(message.body) }
+
+// body_bytes returns the body of a request or a response as bytes. A text is its UTF-8. A response that turns the
+// connection into a WebSocket has none.
+body_bytes = (message : #Request | #Response) -> Bytes { bytes_of(message.body) }
 
 text_of =
 	  (text : String) -> String { text }
@@ -1014,70 +1052,62 @@ bytes_of =
 	& (stream : #Stream) -> Bytes { stream.whole() }
 	& (_ : #Upgrade) -> Bytes { binary.empty() }
 
-// ---- WebSockets ----
-
-// A response that turns the connection into a WebSocket and runs 'serve' with it, with the services of the handler. The
-// connection closes when 'serve' returns. The headers of the request have been seen by then, so the handler can refuse
-// with another response first. 'protocol' is what the messages mean, if the request lists what it knows in the header
-// 'Sec-WebSocket-Protocol': the one of them that this side has chosen. A browser accepts no other answer.
-websocket = [N](serve : (#Socket) <- (..N) -> (), protocol : String = "") -> #Response {
-	held = bound(serve)
-	headers = @if(protocol == "", arrays.of(), arrays.of(("Sec-WebSocket-Protocol", protocol)))
-	#Response(status = 101, headers = headers, body = #Upgrade(serve = held))
+// each_chunk calls 'action' with each part of the body of a request or a response as it comes. A text or bytes are one
+// part, and empty ones none. A body that arrives is kept only when it is taken whole: taken in parts, it can be taken
+// once, and to take it again is a mistake.
+each_chunk = [N](message : #Request | #Response, action : (Bytes) <- (..N) -> ()) -> () {
+	each_chunk_of(message.body, action)
 }
 
-// Connects to the WebSocket at an address and runs 'talk' with it. The result is that of 'talk'. The connection closes
-// when 'talk' returns. 'headers' go with the request that asks for the connection.
-connect = [A, N](
-	url     : String,
-	talk    : (#Socket) <- (..N) -> A,
-	headers : Array[(String, String)] = arrays.of(),
-) <- (client : #Http) -> A {
-	client.connect(request("GET", url, headers = headers), talk)
-}
-
-// Calls 'action' with each message until the connection closes.
-each_message = [N](socket : #Socket, action : (Message) <- (..N) -> ()) -> () {
-	socket.receive()
-	|> (#Some(message)) {
-		action(message)
-		each_message(socket, action)
-	}
-	 & (#None()) { () }
-}
-
-// The WebSocket of .NET as one of i. A message of more than 'limit' bytes closes the connection.
-linked = (socket : System.Net.WebSockets.WebSocket, limit : Int) -> #Socket {
-	(send, receive, is_open, close, closed) = wrap(socket, limit)
-	#Socket(
-		send    = send,
-		receive = receive,
-		is_open = is_open,
-		close   = (status : Int = 1000, reason : String = "") { close(allowed(status), brief(reason)) },
-		closed  = closed,
+// each_line calls 'action' with each line of a body of UTF-8 as soon as the line is complete, without its end, "\n" or
+// "\r\n".
+each_line = [N](message : #Request | #Response, action : (String) <- (..N) -> ()) -> () {
+	read_lines(
+		(emit : (Bytes) -> ()) { each_chunk_of(message.body, emit) },
+		accepts_bare_returns = #False(),
+		bound(action),
 	)
 }
 
-// ---- Bodies in parts ----
+// each_event calls 'action' with each event of a stream of server-sent events, as soon as it has arrived.
+each_event = [N](message : #Request | #Response, action : (#Event) <- (..N) -> ()) -> () {
+	held = bound(action)
+	read_events((emit : (Bytes) -> ()) { each_chunk_of(message.body, emit) }, (data : String, name : String, id : String) {
+		held(#Event(data = data, name = name, id = id))
+	})
+}
 
-// A body that 'producer' writes in parts, which are sent or read one at a time. 'producer' runs each time the body is
-// sent or read, with the services of this call. If it returns headers, they are the trailers of the body, which only a
-// server can send, and only with HTTP/2. A client that would get them with HTTP/1.1 is disconnected instead, so that it
-// does not take the response for complete.
+// each_chunk_of calls 'action' with each part of a body.
+each_chunk_of = [N](body : Body | #Upgrade, action : (Bytes) <- (..N) -> ()) -> () {
+	body
+	|> (stream : #Stream) {
+		_ = stream.chunks(bound(action))
+		()
+	}
+	 & (whole : String | Bytes | #Upgrade) {
+		data = bytes_of(whole)
+		@if(binary.is_empty(data), (), action(data))
+	 }
+}
+
+// parts returns a body that 'producer' writes in parts, which are sent or read one at a time. 'producer' runs each time
+// the body is sent or read, with the services of this call. If it returns headers, they are the trailers of the body,
+// which only a server can send, and only with HTTP/2. A client that would get them with HTTP/1.1 is disconnected
+// instead, so that it does not take the response for complete. A trailer that no header can be is a mistake and panics.
 parts = [N](producer : ((String | Bytes) -> ()) <- (..N) -> () | Array[(String, String)]) -> #Stream {
 	held = bound(producer)
-	chunks = (emit : (Bytes) -> ()) -> Array[(String, String)] {
+	from_chunks((emit : (Bytes) -> ()) -> Array[(String, String)] {
 		held((part : String | Bytes) { emit(bytes_of(part)) })
 		|> (()) { arrays.of() }
 		 & (trailers : Array[(String, String)]) {
 			flaw = flaw_of_headers(trailers)
-			@if(flaw == "", trailers, panic("http: " <> flaw))
+			@if(flaw == "", trailers, panic("http.parts: " <> flaw))
 		 }
-	}
-	made_of(chunks)
+	})
 }
 
-made_of = (chunks : ((Bytes) -> ()) -> Array[(String, String)]) -> #Stream {
+// from_chunks returns the body whose parts 'chunks' gives.
+from_chunks = (chunks : ((Bytes) -> ()) -> Array[(String, String)]) -> #Stream {
 	whole = () -> Bytes {
 		binary.concat(coroutines.collect((yield : (Bytes) -> ()) {
 			_ = chunks(yield)
@@ -1087,9 +1117,9 @@ made_of = (chunks : ((Bytes) -> ()) -> Array[(String, String)]) -> #Stream {
 	#Stream(chunks = chunks, whole = whole)
 }
 
-// The body that a stream of .NET holds, which is read when it is asked for. 'lost' says that it cannot be read further,
-// and 'oversized' that it was asked for whole and is longer than 'limit'. Neither returns. 'trailers' gives the headers that
-// came after the body, once it has been read.
+// arriving returns the body that a stream of .NET holds, which is read when it is asked for. 'lost' says that it cannot
+// be read further, and 'oversized' that it was asked for whole and is longer than 'limit' bytes. Neither returns.
+// 'trailers' gives the headers that came after the body, once it has been read.
 arriving = (
 	source    : System.IO.Stream,
 	limit     : Int,
@@ -1097,100 +1127,127 @@ arriving = (
 	oversized : () -> (),
 	trailers  : () -> Array[(String, String)],
 ) -> #Stream {
-	(chunks, whole) = incoming(source, limit, lost, oversized, trailers)
+	(chunks, whole) = body_readers(source, limit, lost, oversized, trailers)
 	#Stream(chunks = chunks, whole = whole)
 }
 
-// Calls 'action' with each part of the body of a request or a response as it comes. A text or bytes are one part.
-each_chunk = [N](message : #Request | #Response, action : (Bytes) <- (..N) -> ()) -> () {
-	chunks_of(body_of(message), action)
-}
+// ---- Headers ----
 
-// Calls 'action' with each line of a body of UTF-8 as soon as the line is complete, without its end, "\n" or "\r\n".
-each_line = [N](message : #Request | #Response, action : (String) <- (..N) -> ()) -> () {
-	body = body_of(message)
-	read_lines((emit : (Bytes) -> ()) { chunks_of(body, emit) }, #False(), bound(action))
-}
-
-// Calls 'action' with each event of a stream of server-sent events, as soon as it has arrived.
-each_event = [N](message : #Request | #Response, action : (#Event) <- (..N) -> ()) -> () {
-	body = body_of(message)
-	held = bound(action)
-	read_events((emit : (Bytes) -> ()) { chunks_of(body, emit) }, (data : String, name : String, id : String) {
-		held(#Event(data = data, name = name, id = id))
-	})
-}
-
-body_of =
-	  (#Request(body, ..)) -> Body { body }
-	& (#Response(body, ..)) -> Body {
-		body |> (_ : #Upgrade) -> Body { "" } & (content : Body) -> Body { content }
-	}
-
-chunks_of = [N](body : Body, action : (Bytes) <- (..N) -> ()) -> () {
-	body
-	|> (stream : #Stream) {
-		_ = stream.chunks(bound(action))
-		()
-	}
-	 & (whole : String | Bytes) {
-		data = bytes_of(whole)
-		@if(binary.is_empty(data), (), action(data))
-	 }
-}
-
-// Whether a media type says that a body is text.
+// is_textual reports whether a media type says that a body is text.
 is_textual = (media_type : String) -> Bool {
 	lower = strings.to_lower(media_type)
 	essence = strings.index_of(lower, ";")
-		|> (#Some(at)) { strings.trim(strings.slice(lower, 0, at)) }
+		|> (#Some(index)) { strings.trim(strings.take(lower, index)) }
 		 & (#None()) { lower }
 	strings.starts_with(essence, "text/")
 		|| strings.contains(lower, "charset=")
 		|| arrays.exists(
 			arrays.of("json", "xml", "yaml", "javascript", "x-www-form-urlencoded"),
-			(ending : String) -> Bool { strings.ends_with(essence, ending) },
+			(ending) { strings.ends_with(essence, ending) },
 		)
 }
 
-// The first header with this name, in any capitals.
-header =
-	  (#Request(headers, ..), name : String) { find_header(headers, name) }
-	& (#Response(headers, ..), name : String) { find_header(headers, name) }
+// header returns the value of the first header with this name, in any capitals.
+header = (message : #Request | #Response, name : String) -> Option[String] {
+	lower = strings.to_lower(name)
+	arrays.find(message.headers, ((key, _)) { strings.to_lower(key) == lower })
+	|> options.map(((_, value)) { value })
+}
 
-// The cookies that a request sends, as pairs of a name and a value, in order.
-cookies = (#Request(headers, ..)) -> Array[(String, String)] {
-	given = arrays.filter(headers, (pair : (String, String)) -> Bool { strings.to_lower(pair.0) == "cookie" })
-		|> arrays.flat_map((pair : (String, String)) -> Array[String] { strings.split(pair.1, ";") })
-	arrays.choose(given, (item : String) -> Option[(String, String)] {
+// header_values returns the items of a header that is a list, such as 'Accept', in order. Such a header can occur
+// several times.
+header_values = (message : #Request | #Response, name : String) -> Array[String] {
+	lower = strings.to_lower(name)
+	arrays.filter(message.headers, ((key, _)) { strings.to_lower(key) == lower })
+	|> arrays.flat_map(((_, value)) { strings.split(value, ",") })
+	|> arrays.map(strings.trim)
+}
+
+// media_type returns the type of the body, in lower case and without parameters, such as "application/json". It is
+// empty if the message does not say it.
+media_type = (message : #Request | #Response) -> String {
+	content_type = header(message, "Content-Type") |> options.default_value("")
+	arrays.at(strings.split(content_type, ";"), 0) |> strings.trim |> strings.to_lower
+}
+
+// preferred returns the one of 'media_types', such as "application/json", that the request would rather have as its
+// answer, or '#None' if it wants none of them. The header 'Accept' says that, and of two that are as good, the earlier
+// one is chosen.
+preferred = (request : #Request, media_types : Array[String]) -> Option[String] {
+	accepted = header_values(request, "Accept")
+	ranges = @if(arrays.is_empty(accepted), arrays.of("*/*"), arrays.map(accepted, strings.to_lower))
+	weighted = arrays.map(ranges, (range) {
+		fields = arrays.map(strings.split(range, ";"), strings.trim)
+		weight = arrays.find(fields, (field) { strings.starts_with(field, "q=") })
+			|> options.flat_map((field) { strings.parse_float(strings.skip(field, 2)) })
+			|> options.default_value(1.0)
+		(arrays.at(fields, 0), weight)
+	})
+	// The range that says the most about a type counts.
+	weight_of = (media_type : String) -> Float {
+		matching = arrays.of(media_type, arrays.at(strings.split(media_type, "/"), 0) <> "/*", "*/*")
+		arrays.choose(matching, (range) {
+			arrays.find(weighted, ((other, _)) { other == range }) |> options.map(((_, weight)) { weight })
+		})
+		|> arrays.first
+		|> options.default_value(0.0)
+	}
+	arrays.fold(media_types, (#None(), 0.0), (best : (Option[String], Float), media_type : String) {
+		weight = weight_of(media_type)
+		@if(weight > best.1, (#Some(media_type), weight), best)
+	}).0
+}
+
+// with_header returns the message with a header in place of any that has its name, in any capitals.
+with_header =
+	  (message : #Request, name : String, value : String) -> #Request {
+		#Request(..message, headers = replaced(message.headers, name, value))
+	  }
+	& (message : #Response, name : String, value : String) -> #Response {
+		#Response(..message, headers = replaced(message.headers, name, value))
+	}
+
+// replaced returns the headers with 'value' as the only value of 'name'.
+replaced = (headers : Array[(String, String)], name : String, value : String) -> Array[(String, String)] {
+	lower = strings.to_lower(name)
+	others = arrays.filter(headers, ((key, _)) { strings.to_lower(key) != lower })
+	arrays.append(others, arrays.of((name, value)))
+}
+
+// ---- Cookies ----
+
+// cookies returns the cookies that a request sends, as pairs of a name and a value, in order.
+cookies = (request : #Request) -> Array[(String, String)] {
+	items = arrays.filter(request.headers, ((key, _)) { strings.to_lower(key) == "cookie" })
+		|> arrays.flat_map(((_, value)) { strings.split(value, ";") })
+	arrays.choose(items, (item) -> Option[(String, String)] {
 		strings.index_of(item, "=")
-		|> (#Some(at)) {
-			(name, value) = (strings.trim(strings.take(item, at)), strings.trim(strings.skip(item, at + 1)))
-			@if(name == "", #None(), #Some((name, cookie_value(value))))
+		|> (#Some(index)) {
+			(name, value) = (strings.trim(strings.take(item, index)), strings.trim(strings.skip(item, index + 1)))
+			@if(name == "", #None(), #Some((name, decoded_cookie(value))))
 		}
 		 & (#None()) { #None() }
 	})
 }
 
-// The value of the cookie with a name that a request sends.
+// cookie returns the value of the cookie with 'name' that a request sends, if it sends one.
 cookie = (request : #Request, name : String) -> Option[String] {
-	arrays.find(cookies(request), (pair : (String, String)) -> Bool { pair.0 == name })
-	|> (#Some(pair)) { #Some(pair.1) }
-	 & (#None()) { #None() }
+	arrays.find(cookies(request), ((key, _)) { key == name }) |> options.map(((_, value)) { value })
 }
 
-// The value of a cookie as it was before it was encoded. One that another program has set as it is stays so.
-cookie_value = (value : String) -> String {
-	bare = strings.length(value) > 1 && strings.starts_with(value, "\"") && strings.ends_with(value, "\"")
-		|> (#True()) { strings.slice(value, 1, strings.length(value) - 2) }
-		 & (#False()) { value }
-	encoding.from_url(bare) |> (#Some(text)) { text } & (#None()) { bare }
+// decoded_cookie returns the value of a cookie as it was before it was encoded. One that another program has set as it
+// is stays so.
+decoded_cookie = (value : String) -> String {
+	is_quoted = strings.length(value) > 1 && strings.starts_with(value, "\"") && strings.ends_with(value, "\"")
+	bare = @if(is_quoted, strings.slice(value, 1, strings.length(value) - 2), value)
+	encoding.from_url(bare) |> options.default_value(bare)
 }
 
-// The response with a cookie that the client keeps and sends back. By default it lasts until the browser is closed, is
-// sent for every path of the host that set it, only over HTTPS, and only with requests of pages of that site, except when
-// a user follows a link to it, and no script of a page can read it. 'max_age' says how long the browser keeps it. A value
-// is percent-encoded, which 'cookie' undoes.
+// with_cookie returns the response with a cookie that the client keeps and sends back. By default it lasts until the
+// browser is closed, is sent for every path of the host that set it, only over HTTPS, and only with requests of pages
+// of that site, except when a user follows a link to it, and no script of a page can read it. 'max_age' says how long
+// the browser keeps it. The value is percent-encoded, which 'cookie' undoes. A cookie that browsers would ignore or
+// change, such as one whose name has a space, is a mistake and panics.
 with_cookie = (
 	response  : #Response,
 	name      : String,
@@ -1211,34 +1268,43 @@ with_cookie = (
 		<> @if(secure, "; Secure", "")
 		<> @if(http_only, "; HttpOnly", "")
 		<> "; SameSite=" <> same_site
-	#Response(status = response.status, headers = arrays.append(response.headers, arrays.of(("Set-Cookie", line))), body = response.body)
+	#Response(..response, headers = arrays.append(response.headers, arrays.of(("Set-Cookie", line))))
 }
 
-// The response that makes the client forget a cookie, which it set with this path and domain.
-without_cookie = (response : #Response, name : String, path : String = "/", domain : String = "", secure : Bool = #True()) -> #Response {
-	with_cookie(response, name, "", path = path, domain = domain, max_age = #Some(time.#Duration(milliseconds = 0)), secure = secure)
+// without_cookie returns the response that makes the client forget a cookie that it set with this path and domain.
+without_cookie = (
+	response : #Response,
+	name     : String,
+	path     : String = "/",
+	domain   : String = "",
+	secure   : Bool = #True(),
+) -> #Response {
+	at_once = #Some(time.#Duration(milliseconds = 0))
+	with_cookie(response, name, "", path = path, domain = domain, max_age = at_once, secure = secure)
 }
 
-// A mistake that would make browsers ignore the cookie, or change what it says, stops the program.
+// check_cookie panics for a cookie that browsers would ignore, or whose meaning they would change.
 check_cookie = (name : String, path : String, domain : String, secure : Bool, same_site : String) {
-	wrong = (why : String) { panic("http: a cookie '" <> name <> "' " <> why) }
-	@if(regex.is_match(name, "^[!#$%&'*+.^_`|~0-9A-Za-z-]+$"), (), wrong("has a name with a character that names cannot have."))
-	@if(regex.is_match(path <> domain, "^[ -:<-~]*$"), (), wrong("has a path or a domain with ';' or a control character."))
-	@if(same_site == "None" && not(secure), wrong("is sent with requests of other sites, so it must be 'secure'."), ())
+	reject = (flaw : String) { panic("http.with_cookie: a cookie '" <> name <> "' " <> flaw) }
+	@if(regex.is_match(name, "^[!#$%&'*+.^_`|~0-9A-Za-z-]+$"), (), reject("has a name with a character that names cannot have."))
+	@if(regex.is_match(path <> domain, "^[ -:<-~]*$"), (), reject("has a path or a domain with ';' or a control character."))
+	@if(same_site != "None" || secure, (), reject("is sent with requests of other sites, so it must be 'secure'."))
 	@if(
 		strings.starts_with(name, "__Host-") && not(secure && path == "/" && domain == ""),
-		wrong("has the prefix '__Host-', so it must be 'secure', with the path '/' and no domain."),
+		reject("has the prefix '__Host-', so it must be 'secure', with the path '/' and no domain."),
 		(),
 	)
-	@if(strings.starts_with(name, "__Secure-") && not(secure), wrong("has the prefix '__Secure-', so it must be 'secure'."), ())
+	@if(strings.starts_with(name, "__Secure-") && not(secure), reject("has the prefix '__Secure-', so it must be 'secure'."), ())
 }
 
-// The handler, which also lets pages of other sites call it (CORS). A browser asks a server before it sends a request
-// that a page could not have made with a form, and gives a page the answer only if the server allows its site.
+// ---- Cross-origin requests ----
+
+// cors returns 'handler' so that pages of other sites can call it too (CORS). A browser asks a server before it sends a
+// request that a page could not have made with a form, and gives a page the answer only if the server allows its site.
 // 'origins' are those sites, such as "https://app.example.com", or "*" for every one. 'methods' and 'headers' are what
 // their requests may use, where no 'headers' means those that they ask for, and 'exposed' are the headers of answers
 // that the pages may read. 'allows_credentials' lets them send the cookies of their user, which cannot be allowed for
-// every site, and 'max_age' is how long a browser remembers what was allowed.
+// every site, so with "*" it is a mistake and panics. 'max_age' is how long a browser remembers what was allowed.
 cors = [N](
 	handler            : Handler[(..N)],
 	origins            : Array[String],
@@ -1248,36 +1314,36 @@ cors = [N](
 	allows_credentials : Bool = #False(),
 	max_age            : Option[time.#Duration] = #None(),
 ) -> Handler[(..N)] {
-	every = arrays.contains(origins, "*")
-	@if(every && allows_credentials, panic("http.cors: credentials cannot be allowed for every site."), ())
+	allows_every_site = arrays.contains(origins, "*")
+	@if(allows_every_site && allows_credentials, panic("http.cors: credentials cannot be allowed for every site."), ())
 	// What the answer says about the site of a request, and whether it depends on it.
-	given = (origin : Option[String]) -> Array[(String, String)] {
+	site_headers = (origin : Option[String]) -> Array[(String, String)] {
 		origin
-		|> (#Some(site) ? every || arrays.contains(origins, site)) {
+		|> (#Some(site) ? allows_every_site || arrays.contains(origins, site)) {
 			arrays.concat(arrays.of(
-				arrays.of(("Access-Control-Allow-Origin", @if(every, "*", site))),
+				arrays.of(("Access-Control-Allow-Origin", @if(allows_every_site, "*", site))),
 				@if(allows_credentials, arrays.of(("Access-Control-Allow-Credentials", "true")), arrays.of()),
 			))
 		}
 		 & (_) { arrays.of() }
 	}
-	varies = @if(every, arrays.of[(String, String)](), arrays.of(("Vary", "Origin")))
+	vary = @if(allows_every_site, arrays.of(), arrays.of(("Vary", "Origin")))
 	preflight = (request : #Request, origin : String) -> #Response {
-		allowed = given(#Some(origin))
+		granted = site_headers(#Some(origin))
 		asked = header(request, "Access-Control-Request-Headers") |> options.default_value("")
-		rules = arrays.is_empty(allowed) |> (#True()) { arrays.of[(String, String)]() } & (#False()) {
-			named = arrays.is_empty(headers) |> (#True()) { asked } & (#False()) { strings.join(headers, ", ") }
+		rules = @if(arrays.is_empty(granted), arrays.of(), {
+			allowed_names = @if(arrays.is_empty(headers), asked, strings.join(headers, ", "))
 			arrays.concat(arrays.of(
-				allowed,
+				granted,
 				arrays.of(("Access-Control-Allow-Methods", strings.join(methods, ", "))),
-				@if(named == "", arrays.of(), arrays.of(("Access-Control-Allow-Headers", named))),
+				@if(allowed_names == "", arrays.of(), arrays.of(("Access-Control-Allow-Headers", allowed_names))),
 				max_age
 				|> (#Some(length)) { arrays.of(("Access-Control-Max-Age", show(length.milliseconds / 1000))) }
 				 & (#None()) { arrays.of() },
 				@if(arrays.is_empty(headers), arrays.of(("Vary", "Access-Control-Request-Headers")), arrays.of()),
 			))
-		}
-		#Response(status = 204, headers = arrays.concat(arrays.of(rules, varies)), body = "")
+		})
+		#Response(status = 204, headers = arrays.concat(arrays.of(rules, vary)), body = "")
 	}
 	(request : #Request) -> #Response {
 		origin = header(request, "Origin")
@@ -1285,367 +1351,265 @@ cors = [N](
 		|> (("OPTIONS", #Some(site), #Some(_))) { preflight(request, site) }
 		 & (_) {
 			// A response that the handler raises answers as well, so it needs the same headers.
-			response = catch(() { handler(request) }) |> (#Ok(found)) { found } & (#Error(raised : #Response)) { raised }
-			allowed = given(origin)
-			shown = arrays.is_empty(allowed) || arrays.is_empty(exposed)
-				|> (#True()) { arrays.of[(String, String)]() }
-				 & (#False()) { arrays.of(("Access-Control-Expose-Headers", strings.join(exposed, ", "))) }
-			#Response(
-				status  = response.status,
-				headers = arrays.concat(arrays.of(response.headers, allowed, shown, varies)),
-				body    = response.body,
+			response = catch(() { handler(request) }) |> (#Ok(answered)) { answered } & (#Error(raised : #Response)) { raised }
+			granted = site_headers(origin)
+			exposure = @if(
+				arrays.is_empty(granted) || arrays.is_empty(exposed),
+				arrays.of(),
+				arrays.of(("Access-Control-Expose-Headers", strings.join(exposed, ", "))),
 			)
+			#Response(..response, headers = arrays.concat(arrays.of(response.headers, granted, exposure, vary)))
 		 }
 	}
 }
 
-// The items of a header that is a list, such as 'Accept', in order. Such a header can occur several times.
-header_values = (message : #Request | #Response, name : String) -> Array[String] {
-	wanted = strings.to_lower(name)
-	given = message |> (#Request(headers, ..)) { headers } & (#Response(headers, ..)) { headers }
-	arrays.filter(given, (pair : (String, String)) -> Bool { strings.to_lower(pair.0) == wanted })
-	|> arrays.flat_map((pair : (String, String)) -> Array[String] { strings.split(pair.1, ",") })
-	|> arrays.map(strings.trim)
-}
+// ---- Addresses and forms ----
 
-find_header = (headers : Array[(String, String)], name : String) -> Option[String] {
-	wanted = strings.to_lower(name)
-	arrays.find(headers, (pair : (String, String)) -> Bool { strings.to_lower(pair.0) == wanted })
-	|> (#Some(pair)) { #Some(pair.1) }
-	 & (#None()) { #None() }
-}
-
-// The type of the body, in lower case and without parameters, such as "application/json". It is empty if the message does
-// not say it.
-media_type = (message : #Request | #Response) -> String {
-	given = header(message, "Content-Type") |> options.default_value("")
-	arrays.at(strings.split(given, ";"), 0) |> strings.trim |> strings.to_lower
-}
-
-// The one of these types of bodies, such as "application/json", that the request would rather have as its answer, or
-// '#None' if it wants none of them. Its header 'Accept' says that, and the earlier one of two that are as good is chosen.
-preferred = (request : #Request, media_types : Array[String]) -> Option[String] {
-	given = header_values(request, "Accept")
-	wanted = arrays.map(@if(arrays.is_empty(given), arrays.of("*/*"), arrays.map(given, strings.to_lower)), (range : String) -> (String, Float) {
-		parts = arrays.map(strings.split(range, ";"), strings.trim)
-		weight = arrays.find(parts, (part : String) -> Bool { strings.starts_with(part, "q=") })
-			|> (#Some(part)) { strings.parse_float(strings.skip(part, 2)) |> options.default_value(1.0) }
-			 & (#None()) { 1.0 }
-		(arrays.at(parts, 0), weight)
-	})
-	// The range that says the most about a type counts.
-	weight_of = (media_type : String) -> Float {
-		ranges = arrays.of(media_type, arrays.at(strings.split(media_type, "/"), 0) <> "/*", "*/*")
-		arrays.choose(ranges, (range : String) -> Option[Float] {
-			options.map(arrays.find(wanted, (entry : (String, Float)) -> Bool { entry.0 == range }), (entry : (String, Float)) -> Float { entry.1 })
-		})
-		|> arrays.first
-		|> options.default_value(0.0)
-	}
-	arrays.fold(media_types, (#None(), 0.0), (best : (Option[String], Float), media_type : String) -> (Option[String], Float) {
-		weight = weight_of(media_type)
-		@if(weight > best.1, (#Some(media_type), weight), best)
-	}).0
-}
-
-// The message with a header in place of any that has its name.
-with_header = (#Request(method, url, headers, body), name : String, value : String) {
-	#Request(method = method, url = url, headers = replaced(headers, name, value), body = body)
-} & (#Response(status, headers, body), name : String, value : String) {
-	#Response(status = status, headers = replaced(headers, name, value), body = body)
-}
-
-replaced = (headers : Array[(String, String)], name : String, value : String) -> Array[(String, String)] {
-	wanted = strings.to_lower(name)
-	others = arrays.filter(headers, (pair : (String, String)) -> Bool { not(strings.to_lower(pair.0) == wanted) })
-	arrays.append(others, arrays.of((name, value)))
-}
-
-// The address with parameters after those that it has, encoded.
+// with_query returns 'url' with 'parameters' after those that it has, encoded.
 with_query = (url : String, parameters : Array[(String, String)]) -> String {
-	arrays.is_empty(parameters)
-	|> (#True()) { url }
-	 & (#False()) {
-		joined = arrays.map(parameters, (pair : (String, String)) -> String {
-			encoding.to_url(pair.0) <> "=" <> encoding.to_url(pair.1)
-		})
+	(address, _) = cut(url, "#")
+	(_, existing) = cut(url, "?")
+	separator = existing
+		|> (#None()) { "?" }
+		 & (#Some("")) { "" }
+		 & (#Some(_)) { "&" }
+	added = arrays.map(parameters, ((name, value)) { encoding.to_url(name) <> "=" <> encoding.to_url(value) })
 		|> strings.join("&")
-		(address, _) = cut(url, "#")
-		(_, given) = cut(url, "?")
-		mark = given |> (#None()) { "?" } & (#Some("")) { "" } & (#Some(_)) { "&" }
-		address <> mark <> joined <> strings.skip(url, strings.length(address))
+	@if(arrays.is_empty(parameters), url, address <> separator <> added <> strings.skip(url, strings.length(address)))
+}
+
+// path returns the path of the address of a request, without the host and without the query, such as "/users/7".
+path = (request : #Request) -> String {
+	(address, _) = cut(request.url, "?")
+	(before, after) = cut(address, "://")
+	after
+	|> (#None()) { before }
+	 & (#Some(rest)) {
+		strings.index_of(rest, "/") |> (#Some(index)) { strings.skip(rest, index) } & (#None()) { "/" }
 	 }
 }
 
-is_success = (response : #Response) -> Bool { response.status >= 200 && response.status < 300 }
-
-// The response, if its status is a success.
-expect_success = (response : #Response) <- (fail : #Fail[#Status]) -> #Response {
-	is_success(response)
-	|> (#True()) { response }
-	 & (#False()) { fail.raise(#Status(status = response.status, body = text_of(response.body))) }
+// cut returns the address in two at the first 'mark', if there is one, without the fragment after '#', which is only
+// for the client.
+cut = (url : String, mark : String) -> (String, Option[String]) {
+	address = strings.index_of(url, "#") |> (#Some(index)) { strings.take(url, index) } & (#None()) { url }
+	strings.index_of(address, mark)
+	|> (#Some(index)) { (strings.take(address, index), #Some(strings.skip(address, index + strings.length(mark)))) }
+	 & (#None()) { (address, #None()) }
 }
 
-// Gets JSON and reads it with a schema.
-fetch = [A](url : String, schema : schemas.#Schema[A], headers : Array[(String, String)] = arrays.of()) -> A {
-	response = expect_success(get(url, headers))
-	schemas.parse(schema, text_of(response.body))
+// segments returns the parts of the path, decoded: "/users/7" is 'arrays.of("users", "7")'.
+segments = (request : #Request) -> Array[String] {
+	strings.split(path(request), "/")
+	|> arrays.filter((segment) { segment != "" })
+	|> arrays.map(decoded)
 }
+
+// query returns the first value of the parameter 'name' of the query, decoded, if there is one.
+query = (request : #Request, name : String) -> Option[String] { arrays.get(queries(request, name), 0) }
+
+// queries returns every value of the parameter 'name' of the query, decoded, in order.
+queries = (request : #Request, name : String) -> Array[String] {
+	(_, parameters) = cut(request.url, "?")
+	parameters |> (#None()) { arrays.of() } & (#Some(encoded)) { field_values(encoded, name) }
+}
+
+// form_value returns the first value of the field 'name' of a form that a request sends as
+// 'application/x-www-form-urlencoded', as a browser sends the one of a page.
+form_value = (request : #Request, name : String) -> Option[String] { arrays.get(form_values(request, name), 0) }
+
+// form_values returns every value of the field 'name' of such a form, in order. A request whose body is of another type
+// has none.
+form_values = (request : #Request, name : String) -> Array[String] {
+	@if(media_type(request) == "application/x-www-form-urlencoded", field_values(body_text(request), name), arrays.of())
+}
+
+// field_values returns the values of the field 'name' in 'encoded', such as "a=1&b=2".
+field_values = (encoded : String, name : String) -> Array[String] {
+	strings.split(encoded, "&")
+	|> arrays.filter((pair) { decoded_form(key_of(pair)) == name })
+	|> arrays.map((pair) { decoded_form(strings.skip(pair, strings.length(key_of(pair)) + 1)) })
+}
+
+key_of = (pair : String) -> String {
+	strings.index_of(pair, "=") |> (#Some(index)) { strings.take(pair, index) } & (#None()) { pair }
+}
+
+// decoded returns 'part' without its percent-encoding, or as it is where that is not valid.
+decoded = (part : String) -> String { encoding.from_url(part) |> options.default_value(part) }
+
+// decoded_form returns 'part' decoded as in a query or a form, in which '+' stands for a space.
+decoded_form = (part : String) -> String { decoded(strings.replace(part, "+", " ")) }
 
 // ---- Responses ----
 
-typed = (status : Int, media_type : String, body : Body) -> #Response {
+// is_success reports whether the status of a response is from 200 to 299.
+is_success = (response : #Response) -> Bool { response.status >= 200 && response.status < 300 }
+
+// expect_success returns the response if its status is a success, and otherwise raises '#Status' with its body.
+expect_success = (response : #Response) <- (_ : #Fail[#Status]) -> #Response {
+	@if(is_success(response), response, raise(#Status(status = response.status, body = text_of(response.body))))
+}
+
+// typed_response returns a response with a body of 'media_type'.
+typed_response = (status : Int, media_type : String, body : Body) -> #Response {
 	#Response(status = status, headers = arrays.of(("Content-Type", media_type)), body = body)
 }
 
-text = (body : String, status : Int = 200) -> #Response { typed(status, "text/plain; charset=utf-8", body) }
+// text returns a response with 'body' as plain text in UTF-8.
+text = (body : String, status : Int = 200) -> #Response { typed_response(status, "text/plain; charset=utf-8", body) }
 
-html = (body : String, status : Int = 200) -> #Response { typed(status, "text/html; charset=utf-8", body) }
+// html returns a response with 'body' as a page of HTML in UTF-8.
+html = (body : String, status : Int = 200) -> #Response { typed_response(status, "text/html; charset=utf-8", body) }
 
+// json returns a response with 'value' as JSON.
 json = (value : Json, status : Int = 200) -> #Response {
-	typed(status, "application/json; charset=utf-8", json_data.stringify(value))
+	typed_response(status, "application/json; charset=utf-8", json_data.stringify(value))
 }
 
-// Bytes, such as an image, with their media type.
+// bytes returns a response with bytes, such as an image, of the media type 'media_type'.
 bytes = (data : Bytes, media_type : String = "application/octet-stream", status : Int = 200) -> #Response {
-	typed(status, media_type, data)
+	typed_response(status, media_type, data)
 }
 
-// A response whose body 'producer' writes in parts, each of which is sent at once. It suits what is large, or what is
-// not known yet. 'producer' runs after the handler has returned, with the services of the handler. It can return trailers.
+// stream returns a response whose body 'producer' writes in parts, each of which is sent at once. It suits what is
+// large, or what is not known yet. 'producer' runs after the handler has returned, with the services of the handler. It
+// can return trailers, as with 'parts'.
 stream = [N](
 	producer   : ((String | Bytes) -> ()) <- (..N) -> () | Array[(String, String)],
 	media_type : String = "application/octet-stream",
 	status     : Int = 200,
 ) -> #Response {
-	typed(status, media_type, parts(producer))
+	typed_response(status, media_type, parts(producer))
 }
 
-// An event of a stream of server-sent events. 'name' is what a browser listens for, and 'id' is where it asks to
-// continue after it was disconnected. Both are one line. 'data' can have several, whose ends all arrive as "\n".
+// An #Event is an event of a stream of server-sent events. 'name' is what a browser listens for, and 'id' is where it
+// asks to continue after it was disconnected. Both are one line. 'data' can have several, whose ends all arrive as
+// "\n".
 #Event = (data = String, name = String, id = String)
 
+// event returns an event, for 'events' to send.
 event = (data : String, name : String = "message", id : String = "") -> #Event {
 	#Event(data = data, name = name, id = id)
 }
 
-// A response that sends events as 'producer' writes them. A text is an event with the name "message". Its headers say that
-// what is between the server and the client keeps nothing back.
+// events returns a response that sends events as 'producer' writes them. A text is an event with the name "message".
+// Its headers say that what is between the server and the client keeps nothing back. A name or an id of more than one
+// line is a mistake and panics.
 events = [N](producer : ((String | #Event) -> ()) <- (..N) -> (), status : Int = 200) -> #Response {
 	held = bound(producer)
 	stream(
-		(write : (String | Bytes) -> ()) { held((part : String | #Event) { write(framed(part)) }) },
-		"text/event-stream",
-		status,
+		(write : (String | Bytes) -> ()) { held((part : String | #Event) { write(to_event_lines(part)) }) },
+		media_type = "text/event-stream",
+		status     = status,
 	)
 	|> with_header("Cache-Control", "no-cache")
 	|> with_header("X-Accel-Buffering", "no")
 }
 
-framed =
-	  (data : String) -> String { framed(event(data)) }
+// to_event_lines returns an event as the lines of a stream of events, with an empty line after it.
+to_event_lines =
+	  (data : String) -> String { to_event_lines(event(data)) }
 	& (#Event(data, name, id)) -> String {
-		named = @if(name == "message", "", "event: " <> single(name) <> "\n")
-		marked = @if(id == "", "", "id: " <> single(id) <> "\n")
+		named = @if(name == "message", "", "event: " <> single_line(name) <> "\n")
+		marked = @if(id == "", "", "id: " <> single_line(id) <> "\n")
 		unified = strings.replace(strings.replace(data, "\r\n", "\n"), "\r", "\n")
-		lines = arrays.map(strings.split(unified, "\n"), (line : String) -> String { "data: " <> line <> "\n" })
+		lines = arrays.map(strings.split(unified, "\n"), (line) { "data: " <> line <> "\n" })
 		named <> marked <> strings.join(lines, "") <> "\n"
 	}
 
-// What comes after a line break would be read as another field.
-single = (line : String) -> String {
+// single_line returns 'line', which must be one line: what comes after a line break would be read as another field.
+single_line = (line : String) -> String {
 	@if(
 		strings.contains(line, "\n") || strings.contains(line, "\r"),
-		panic("http: the name and the id of an event cannot have a line break."),
+		panic("http.events: the name and the id of an event cannot have a line break."),
 		line,
 	)
 }
 
+// empty returns a response without a body.
 empty = (status : Int = 204) -> #Response { #Response(status = status, headers = arrays.of(), body = "") }
 
-// A response that sends the client to another address, in which what is not ASCII is percent-encoded.
+// redirect returns a response that sends the client to 'address', in which what is not ASCII is percent-encoded.
 redirect = (address : String, status : Int = 302) -> #Response {
-	#Response(status = status, headers = arrays.of(("Location", location(address))), body = "")
+	#Response(status = status, headers = arrays.of(("Location", to_location(address))), body = "")
 }
 
-// The response, if it can be sent. A server looks at each one, and 'fixed' as well, so that a test finds the mistake.
+// verified returns the response, if it can be sent. A server looks at each one, and 'fixed' as well, so that a test
+// finds the mistake. It panics for a status that no response has, which is one outside 200 to 599 or, for an upgrade,
+// other than 101, and for headers that cannot be sent.
 verified = (response : #Response) -> #Response {
 	valid = response.body
 		|> (_ : #Upgrade) { response.status == 101 }
 		 & (_) { response.status >= 200 && response.status < 600 }
-	flaw = @if(
-		valid,
-		flaw_of_headers(response.headers),
-		show(response.status) <> " is not the status of a response.",
-	)
-	@if(flaw == "", response, panic("http: " <> flaw))
+	flaw = @if(valid, flaw_of_headers(response.headers), show(response.status) <> " is not the status of a response.")
+	@if(flaw == "", response, panic("http.verified: " <> flaw))
 }
 
-// The request, if it can be sent.
-sendable = (message : #Request) <- (fail : #Fail[HttpError]) -> #Request {
-	flaw = flaw_of_method(message.method)
-		|> ("") { flaw_of_headers(message.headers) }
-		 & (found) { found }
-	@if(flaw == "", with_body(message, without_trailers(message.body)), fail.raise(#InvalidRequest(message = flaw)))
+// ---- WebSockets ----
+
+// Side is one of the two ends of a connection.
+Side = "server" | "client"
+
+// Closing is which side has closed a connection, and what it said.
+Closing = (closed_by = Side, status = Int, reason = String)
+
+// websocket returns a response that turns the connection into a WebSocket and runs 'serve' with it, with the services
+// of the handler. The connection closes when 'serve' returns. The headers of the request have been seen by then, so the
+// handler can refuse with another response first. A request that does not ask for a WebSocket gets the status 426.
+// 'protocol' is what the messages mean, if the request lists what it knows in the header 'Sec-WebSocket-Protocol': the
+// one of them that this side has chosen. A browser accepts no other answer.
+websocket = [N](serve : (#Socket) <- (..N) -> (), protocol : String = "") -> #Response {
+	held = bound(serve)
+	headers = @if(protocol == "", arrays.of(), arrays.of(("Sec-WebSocket-Protocol", protocol)))
+	#Response(status = 101, headers = headers, body = #Upgrade(serve = held))
 }
 
-// The client of .NET cannot send trailers.
-without_trailers =
-	  (stream : #Stream) -> Body {
-		made_of((emit : (Bytes) -> ()) -> Array[(String, String)] {
-			trailers = stream.chunks(emit)
-			@if(arrays.is_empty(trailers), trailers, panic("http: a request cannot have trailers."))
-		})
-	  }
-	& (whole : String | Bytes) -> Body { whole }
+// connect returns the result of 'talk', which it runs with a WebSocket to 'url'. The connection closes when 'talk'
+// returns. 'headers' go with the request that asks for the connection. It raises '#Unreachable' also where the server
+// does not answer with a WebSocket.
+connect = [A, N](
+	url     : String,
+	talk    : (#Socket) <- (..N) -> A,
+	headers : Array[(String, String)] = arrays.of(),
+) <- (client : #Http) -> A {
+	client.connect(request("GET", url, headers = headers), talk)
+}
 
-// ---- Requests ----
-
-// The path of the address of a request, without the host and without the query, such as "/users/7".
-path = (request : #Request) -> String {
-	(address, _) = cut(request.url, "?")
-	(before, after) = cut(address, "://")
-	after |> (#None()) { before } & (#Some(rest)) {
-		strings.index_of(rest, "/") |> (#Some(at)) { strings.skip(rest, at) } & (#None()) { "/" }
+// each_message calls 'action' with each message until the connection closes.
+each_message = [N](socket : #Socket, action : (Message) <- (..N) -> ()) -> () {
+	socket.receive()
+	|> (#Some(message)) {
+		action(message)
+		each_message(socket, action)
 	}
+	 & (#None()) { () }
 }
 
-// The address in two at the first 'mark', if there is one. The fragment, after '#', is only for the client.
-cut = (url : String, mark : String) -> (String, Option[String]) {
-	address = strings.index_of(url, "#") |> (#Some(at)) { strings.take(url, at) } & (#None()) { url }
-	strings.index_of(address, mark)
-	|> (#Some(at)) { (strings.take(address, at), #Some(strings.skip(address, at + strings.length(mark)))) }
-	 & (#None()) { (address, #None()) }
+// linked returns the WebSocket of .NET as one of i. A message of more than 'limit' bytes closes the connection.
+linked = (socket : System.Net.WebSockets.WebSocket, limit : Int) -> #Socket {
+	(send, receive, is_open, close, closed) = wrap(socket, limit)
+	#Socket(
+		send    = send,
+		receive = receive,
+		is_open = is_open,
+		close   = (status : Int = 1000, reason : String = "") { close(closing_status(status), truncated(reason)) },
+		closed  = closed,
+	)
 }
 
-// The parts of the path, decoded: "/users/7" is 'arrays.of("users", "7")'.
-segments = (request : #Request) -> Array[String] {
-	strings.split(path(request), "/")
-	|> arrays.filter((part : String) -> Bool { part != "" })
-	|> arrays.map((part : String) -> String { decoded(part) })
-}
-
-// The first value of a parameter of the query.
-query = (request : #Request, name : String) -> Option[String] { arrays.get(queries(request, name), 0) }
-
-// Every value of a parameter of the query, in order.
-queries = (request : #Request, name : String) -> Array[String] {
-	(_, given) = cut(request.url, "?")
-	given |> (#None()) { arrays.of() } & (#Some(pairs)) { values_of(pairs, name) }
-}
-
-// The first value of a field of a form that a request sends as 'application/x-www-form-urlencoded', as a browser sends
-// the one of a page.
-form_value = (request : #Request, name : String) -> Option[String] { arrays.get(form_values(request, name), 0) }
-
-// Every value of a field of such a form, in order. A request whose body is of another type has none.
-form_values = (request : #Request, name : String) -> Array[String] {
-	@if(media_type(request) == "application/x-www-form-urlencoded", values_of(body_text(request), name), arrays.of())
-}
-
-values_of = (pairs : String, name : String) -> Array[String] {
-	strings.split(pairs, "&")
-	|> arrays.filter((pair : String) -> Bool { decoded_form(key_of(pair)) == name })
-	|> arrays.map((pair : String) -> String { decoded_form(strings.skip(pair, strings.length(key_of(pair)) + 1)) })
-}
-
-key_of = (pair : String) -> String {
-	strings.index_of(pair, "=") |> (#Some(at)) { strings.slice(pair, 0, at) } & (#None()) { pair }
-}
-
-decoded = (part : String) -> String {
-	encoding.from_url(part) |> (#Some(found)) { found } & (#None()) { part }
-}
-
-// In a query, '+' stands for a space.
-decoded_form = (part : String) -> String { decoded(strings.replace(part, "+", " ")) }
-
-// ---- Clients ----
-
-// Runs 'body' with a client that sends requests over the network. It follows redirects, decompresses responses, and
-// uses its connections again. A request that gets no answer within 100 seconds of being sent is unreachable.
-//
-// 'authority' holds certificates in PEM, such as that of a private certificate authority. If it is given, the client
-// trusts those in place of the authorities of the system.
-live = [A, N](body : () <- (..N, #Http) -> A, authority : String = "") <- (network : #Network) -> A {
-	body() <- (#Http(
-		send = (request : #Request) -> #Response {
-			message = sendable(request)
-			answer = exchange(authority, message.method, message.url, message.headers, payload_of(message.body), (media_type : String) -> Bool { is_textual(media_type) }) <- (network)
-			(status, headers, content) = or_raise(answer)
-			#Response(status = status, headers = headers, body = content)
-		},
-		receive = [A, N](request : #Request, action : (#Response) <- (..N) -> A) <- (fail : #Fail[HttpError]) -> A {
-			message = sendable(request)
-			broken = (reason : String) { fail.raise(#Unreachable(url = message.url, message = reason)) }
-			result = open(authority, message.method, message.url, message.headers, payload_of(message.body), (
-				status   : Int,
-				headers  : Array[(String, String)],
-				source   : System.IO.Stream,
-				trailers : () -> Array[(String, String)],
-			) -> A {
-				content = arriving(source, 9223372036854775807, broken, () { () }, trailers)
-				action(#Response(status = status, headers = headers, body = content))
-			}) <- (network)
-			or_raise(result)
-		},
-		connect = [A, N](request : #Request, talk : (#Socket) <- (..N) -> A) -> A {
-			message = sendable(request)
-			result = dial(authority, message.url, message.headers, (raw : System.Net.WebSockets.WebSocket) -> A {
-				socket = linked(raw, 9223372036854775807)
-				ensure(() { talk(socket) }, socket.close)
-			}) <- (network)
-			or_raise(result)
-		},
-	))
-}
-
-payload_of = (stream : #Stream) { stream.chunks } & (whole : String | Bytes) { whole }
-
-// Runs 'body' with a client whose requests 'handler' answers, without a network. What each side receives is what it
-// would over a network: the handler gets a body in parts, 'send' gives a text or bytes, and the answer to a request with
-// the method HEAD has no body.
-fixed = [A, N, M](handler : Handler[(..N)], body : () <- (..M, #Http) -> A) -> A {
-	// The requests come from 'body', and the services of the handler from here.
-	answer = bound((message : #Request) -> #Response {
-		sent = sendable(message)
-		arrived = received(with_body(sent, in_parts(sent.body)))
-		response = catch(() { handler(arrived) }) |> (#Ok(found)) { verified(found) } & (#Error(found)) { verified(found) }
-		bodiless = message.method == "HEAD" || response.status == 204 || response.status == 304
-		received(@if(bodiless, with_body(response, ""), response))
-	})
-	body() <- (#Http(
-		send = (message : #Request) -> #Response { collected(answer(message)) },
-		receive = [A, N](message : #Request, action : (#Response) <- (..N) -> A) -> A {
-			response = answer(message)
-			response.body
-			|> (_ : #Upgrade) { action(upgrade_required()) }
-			 & (content : Body) { action(with_body(response, in_parts(content))) }
-		},
-		connect = [A, N](message : #Request, talk : (#Socket) <- (..N) -> A) <- (fail : #Fail[HttpError]) -> A {
-			answer(message).body
-			|> (upgrade : #Upgrade) { meet(upgrade.serve, talk) }
-			 & (_ : Body) {
-				fail.raise(#Unreachable(url = message.url, message = "The server does not answer with a WebSocket."))
-			 }
-		},
-	))
-}
-
-// What a server says to a request for a WebSocket that does not ask for one.
-upgrade_required = () -> #Response { text("Upgrade Required", status = 426) }
-
-// Runs both sides of a connection in memory at the same time. Closing either side closes the connection, as it does
-// over a network; a side that returns, or fails, closes it too.
+// meet returns the result of 'talk', which it runs at the same time as 'serve', over a connection in memory. Closing
+// either side closes the connection, as it does over a network; a side that returns, or fails, closes it too.
 meet = [A, N](serve : (#Socket) -> (), talk : (#Socket) <- (..N) -> A) -> A {
 	talking = bound(talk)
 	up = queues.unbounded[Message]()
 	down = queues.unbounded[Message]()
-	cell(#None(), (read : () -> Option[Closing], _ : (Option[Closing]) -> (), update : ((Option[Closing]) -> Option[Closing]) -> Option[Closing]) -> A {
+	initial : Option[Closing] = #None()
+	states.cell(initial, (read, _, update) {
 		// 'update' lets one caller at a time in, so nothing is offered to a queue that another is closing.
-		sender = (queue : #Queue[Message]) -> (Message) -> () {
+		sender = (queue : queues.#Queue[Message]) -> (Message) -> () {
 			(message : Message) {
-				_ = update((closing : Option[Closing]) -> Option[Closing] {
+				_ = update((closing) {
 					@if(closing == #None(), queue.offer(message), ())
 					closing
 				})
@@ -1661,80 +1625,174 @@ meet = [A, N](serve : (#Socket) -> (), talk : (#Socket) <- (..N) -> A) -> A {
 			up.close()
 			down.close()
 		}
-		side = (by_server : Bool, sent : #Queue[Message], arriving : #Queue[Message]) -> #Socket {
+		end_of = (own : Side, outbound : queues.#Queue[Message], inbound : queues.#Queue[Message]) -> #Socket {
 			#Socket(
-				send    = sender(sent),
-				receive = arriving.take,
+				send    = sender(outbound),
+				receive = inbound.take,
 				is_open = () -> Bool { read() == #None() },
 				close = (status : Int = 1000, reason : String = "") {
-					shut((by_server = by_server, status = allowed(status), reason = brief(reason)))
+					shut((closed_by = own, status = closing_status(status), reason = truncated(reason)))
 					// What arrived before the side that closes received it is not wanted.
-					_ = queues.drain(arriving)
+					_ = queues.drain(inbound)
 					()
 				},
 				closed = () -> Option[(Int, String)] {
 					read()
-					|> (#Some(closing) ? closing.by_server != by_server) { #Some((closing.status, closing.reason)) }
+					|> (#Some(closing) ? closing.closed_by != own) { #Some((closing.status, closing.reason)) }
 					 & (_) { #None() }
 				},
 			)
 		}
-		returned = (by_server : Bool) { shut((by_server = by_server, status = 1000, reason = "")) }
+		leave = (own : Side) { shut((closed_by = own, status = 1000, reason = "")) }
 		scopes.run(() {
-			serving = tasks.start(() { ensure(() { serve(side(#True(), down, up)) }, () { returned(#True()) }) })
+			serving = tasks.start(() { ensure(() { serve(end_of("server", down, up)) }, () { leave("server") }) })
 			// A client that has gone, for whatever reason, does not cancel what the server has left to do.
 			scopes.defer(() {
 				_ = serving.await()
 				()
 			})
-			ensure(() { talking(side(#False(), up, down)) }, () { returned(#False()) })
+			ensure(() { talking(end_of("client", up, down)) }, () { leave("client") })
 		})
 	})
 }
 
-// The status with which a side closes a connection. The others mean that there was none, or are not given out.
-allowed = (status : Int) -> Int {
+// closing_status returns 'status', with which a side closes a connection. The other statuses mean that there was none,
+// or are not given out.
+closing_status = (status : Int) -> Int {
 	is_known = status >= 1000 && status <= 1003 || status >= 1007 && status <= 1014 || status >= 3000 && status <= 4999
-	@if(is_known, status, panic("http: a connection cannot be closed with the status " <> show(status) <> "."))
+	@if(is_known, status, panic("http.close: a connection cannot be closed with the status " <> show(status) <> "."))
 }
 
-// Which side has closed a connection, and what it said.
-Closing = (by_server = Bool, status = Int, reason = String)
+// ---- Clients ----
 
-// The message as it arrives: a network loses the spaces around the value of a header.
-received = (#Request(method, url, headers, body)) {
-	#Request(method = method, url = url, headers = arrays.map(headers, bare), body = body)
-} & (#Response(status, headers, body)) {
-	#Response(status = status, headers = arrays.map(headers, bare), body = body)
+// sendable returns the request as it can be sent, and raises '#InvalidRequest' if it cannot be.
+sendable = (request : #Request) <- (_ : #Fail[HttpError]) -> #Request {
+	flaw = flaw_of_method(request.method)
+		|> ("") { flaw_of_headers(request.headers) }
+		 & (invalid) { invalid }
+	@if(flaw == "", with_body(request, without_trailers(request.body)), raise(#InvalidRequest(message = flaw)))
 }
 
-bare = (header : (String, String)) -> (String, String) { (header.0, regex.replace(header.1, "^[ \t]+|[ \t]+$", "")) }
-
-with_body =
-	  (#Request(method, url, headers, ..), body : Body) {
-		#Request(method = method, url = url, headers = headers, body = body)
+// without_trailers returns the body as the client of .NET can send it, which is without trailers. A body with them is a
+// mistake and panics.
+without_trailers =
+	  (stream : #Stream) -> Body {
+		from_chunks((emit : (Bytes) -> ()) -> Array[(String, String)] {
+			trailers = stream.chunks(emit)
+			@if(arrays.is_empty(trailers), trailers, panic("http.request: a request cannot have trailers."))
+		})
 	  }
-	& (#Response(status, headers, ..), body : Body) { #Response(status = status, headers = headers, body = body) }
+	& (whole : String | Bytes) -> Body { whole }
 
-// A body as it arrives: nothing is an empty text, and anything else comes in parts.
-in_parts =
+// live runs 'body' with a client that sends requests over the network. It follows redirects, decompresses responses,
+// and uses its connections again. A request that gets no answer within 100 seconds of being sent is unreachable.
+//
+// 'authority' holds certificates in PEM, such as that of a private certificate authority. If it is given, the client
+// trusts those in place of the authorities of the system. A text that holds no certificate is a mistake and panics.
+live = [A, N](body : () <- (..N, #Http) -> A, authority : String = "") <- (network : #Network) -> A {
+	body() <- (#Http(
+		send = (request : #Request) -> #Response {
+			sent = sendable(request)
+			payload = payload_of(sent.body)
+			answer = exchange(authority, sent.method, sent.url, sent.headers, payload, is_textual) <- (network)
+			(status, headers, content) = results.or_raise(answer)
+			#Response(status = status, headers = headers, body = content)
+		},
+		receive = [A, N](request : #Request, action : (#Response) <- (..N) -> A) <- (fail : #Fail[HttpError]) -> A {
+			sent = sendable(request)
+			lost = (message : String) { fail.raise(#Unreachable(url = sent.url, message = message)) }
+			result = open(authority, sent.method, sent.url, sent.headers, payload_of(sent.body), (
+				status   : Int,
+				headers  : Array[(String, String)],
+				source   : System.IO.Stream,
+				trailers : () -> Array[(String, String)],
+			) -> A {
+				content = arriving(source, math.max_int, lost, () { () }, trailers)
+				action(#Response(status = status, headers = headers, body = content))
+			}) <- (network)
+			results.or_raise(result)
+		},
+		connect = [A, N](request : #Request, talk : (#Socket) <- (..N) -> A) -> A {
+			sent = sendable(request)
+			result = dial(authority, sent.url, sent.headers, (raw : System.Net.WebSockets.WebSocket) -> A {
+				socket = linked(raw, math.max_int)
+				ensure(() { talk(socket) }, socket.close)
+			}) <- (network)
+			results.or_raise(result)
+		},
+	))
+}
+
+// payload_of returns what the client sends for a body.
+payload_of = (stream : #Stream) { stream.chunks } & (whole : String | Bytes) { whole }
+
+// fixed runs 'body' with a client whose requests 'handler' answers, without a network. What each side receives is what
+// it would over a network: the handler gets a body in parts, 'send' gives a text or bytes, and the answer to a request
+// with the method HEAD has no body.
+fixed = [A, N, M](handler : Handler[(..N)], body : () <- (..M, #Http) -> A) -> A {
+	// The requests come from 'body', and the services of the handler from here.
+	answer = bound((request : #Request) -> #Response {
+		sent = sendable(request)
+		arrived = received(with_body(sent, to_parts(sent.body)))
+		response = catch(() { handler(arrived) })
+			|> (#Ok(answered)) { verified(answered) }
+			 & (#Error(raised)) { verified(raised) }
+		is_bodiless = request.method == "HEAD" || response.status == 204 || response.status == 304
+		received(@if(is_bodiless, with_body(response, ""), response))
+	})
+	body() <- (#Http(
+		send = (request : #Request) -> #Response { collected(answer(request)) },
+		receive = [A, N](request : #Request, action : (#Response) <- (..N) -> A) -> A {
+			response = answer(request)
+			response.body
+			|> (_ : #Upgrade) { action(upgrade_required()) }
+			 & (content : Body) { action(with_body(response, to_parts(content))) }
+		},
+		connect = [A, N](request : #Request, talk : (#Socket) <- (..N) -> A) <- (_ : #Fail[HttpError]) -> A {
+			answer(request).body
+			|> (upgrade : #Upgrade) { meet(upgrade.serve, talk) }
+			 & (_ : Body) {
+				raise(#Unreachable(url = request.url, message = "The server does not answer with a WebSocket."))
+			 }
+		},
+	))
+}
+
+// upgrade_required returns what a server says to a request for a WebSocket that does not ask for one.
+upgrade_required = () -> #Response { text("Upgrade Required", status = 426) }
+
+// received returns a message as it arrives: a network loses the spaces around the value of a header.
+received =
+	  (message : #Request) -> #Request { #Request(..message, headers = arrays.map(message.headers, trimmed)) }
+	& (message : #Response) -> #Response { #Response(..message, headers = arrays.map(message.headers, trimmed)) }
+
+// trimmed returns a header without the spaces and tabs around its value.
+trimmed = ((name : String, value : String)) -> (String, String) {
+	(name, regex.replace(value, "^[ \t]+|[ \t]+$", ""))
+}
+
+// with_body returns the message with 'body' in place of its own.
+with_body =
+	  (message : #Request, body : Body) -> #Request { #Request(..message, body = body) }
+	& (message : #Response, body : Body) -> #Response { #Response(..message, body = body) }
+
+// to_parts returns a body as it arrives: nothing is an empty text, and anything else comes in parts.
+to_parts =
 	  (stream : #Stream) -> Body { stream }
 	& (whole : String | Bytes) -> Body {
 		data = bytes_of(whole)
-		binary.is_empty(data)
-		|> (#True()) { "" }
-		 & (#False()) { parts((write : (String | Bytes) -> ()) { write(data) }) }
+		@if(binary.is_empty(data), "", parts((write : (String | Bytes) -> ()) { write(data) }))
 	}
 
-// A response as 'send' gives it.
+// collected returns a response as 'send' gives it.
 collected = (response : #Response) -> #Response {
-	response.body |> (_ : #Upgrade) { upgrade_required() } & (content : Body) { whole(response, content) }
+	response.body |> (_ : #Upgrade) { upgrade_required() } & (content : Body) { with_whole_body(response, content) }
 }
 
-whole = (response : #Response, content : Body) -> #Response {
+// with_whole_body returns the response with 'content' as a text, if its content type says so, and as bytes otherwise.
+with_whole_body = (response : #Response, content : Body) -> #Response {
 	data = bytes_of(content)
-	media_type = header(response, "content-type") |> options.default_value("")
-	binary.is_empty(data) || is_textual(media_type)
-	|> (#True()) { with_body(response, encoding.from_utf8_lossy(data)) }
-	 & (#False()) { with_body(response, data) }
+	content_type = header(response, "content-type") |> options.default_value("")
+	is_text = binary.is_empty(data) || is_textual(content_type)
+	with_body(response, @if(is_text, encoding.from_utf8_lossy(data), data))
 }

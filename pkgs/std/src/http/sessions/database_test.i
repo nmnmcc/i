@@ -2,37 +2,54 @@
 // See RUNTIME-EXCEPTION for the additional permission for your programs.
 
 (
-	(show) = std/core,
+	std/collections/arrays,
 	std/http/sessions/database,
 	(#None, #Some) = std/options,
 	std/sql,
 	std/sql/sqlite,
 	(#Clock) = std/system/clock,
-	time = std/system/time,
+	std/system/time,
 	std/testing,
 )
 
 (
-	sessions_are_kept_in_a_database,
+	a_session_is_kept_until_it_is_deleted,
+	ended_sessions_are_removed,
+	a_name_that_no_table_can_have_is_a_mistake,
 )
 
-sessions_are_kept_in_a_database = () <- (clock : #Clock) {
+a_session_is_kept_until_it_is_deleted = () {
 	sqlite.memory(() {
-		store = database.store()
-		end = time.since_epoch(time.milliseconds(time.now().milliseconds + 1000))
-		store.save("a", "{\"name\":\"Ada\"}", end)
-		store.save("b", "1", end)
-		testing.equal(store.load("a"), #Some(("{\"name\":\"Ada\"}", end)))
-		later = time.since_epoch(time.milliseconds(end.milliseconds + 1000))
-		store.save("a", "2", later)
-		testing.equal(store.load("a"), #Some(("2", later)))
-		store.delete("a")
-		testing.equal(store.load("a"), #None())
+		session_store = database.store()
+		end = time.add(time.now(), time.seconds(1))
+		session_store.save("a", "{\"name\":\"Ada\"}", end)
+		testing.equal(session_store.load("a"), #Some(("{\"name\":\"Ada\"}", end)))
+		later = time.add(end, time.seconds(1))
+		session_store.save("a", "2", later)
+		testing.equal(session_store.load("a"), #Some(("2", later)))
+		session_store.delete("a")
+		testing.equal(session_store.load("a"), #None())
+	})
+}
+
+ended_sessions_are_removed = () <- (clock : #Clock) {
+	sqlite.memory(() {
+		session_store = database.store()
+		end = time.add(time.now(), time.seconds(1))
+		session_store.save("a", "1", end)
 		clock.sleep(1000)
-		testing.equal(store.load("b"), #None())
+		testing.equal(session_store.load("a"), #None())
 		// Ended sessions go when another one is saved.
-		store.save("c", "3", later)
-		testing.equal(sql.query("select id from sessions order by id") |> show, "arrays.of(maps.from_array(arrays.of((\"id\", \"c\"))))")
-		testing.equal(testing.panics(() { database.store("a b") }), "sessions: 'a b' cannot be the name of a table.")
+		session_store.save("b", "2", time.add(end, time.seconds(1)))
+		testing.equal(sql.rows("select id from sessions"), arrays.of(arrays.of("b")))
+	})
+}
+
+a_name_that_no_table_can_have_is_a_mistake = () {
+	sqlite.memory(() {
+		testing.equal(
+			testing.panics(() { database.store(table = "a b") }),
+			"database.store: 'a b' cannot be the name of a table.",
+		)
 	})
 }

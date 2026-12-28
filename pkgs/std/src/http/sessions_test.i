@@ -3,15 +3,15 @@
 
 (
 	std/collections/arrays,
-	(if, not, show) = std/core,
+	(not, show) = std/core,
 	std/data/schemas,
 	std/data/strings,
-	std/failures,
+	(raise) = std/failures,
 	(#Request, #Response) = std/http,
-	sessions = (#Session, #SessionStore) = std/http/sessions,
-	(#None, #Some) = std/options,
+	(#Session, #SessionStore) = std/http/sessions,
+	(#None, #Some, Option) = std/options,
 	(#Clock) = std/system/clock,
-	time = std/system/time,
+	std/system/time,
 	std/testing,
 )
 
@@ -31,141 +31,156 @@
 
 account = @schemas.of[#Account]()
 
+// site is a handler that keeps in the session the name of a visitor and how often they came.
 site = (request : #Request) <- (session : #Session[#Account]) -> #Response {
-	given = http.query(request, "name") |> (#Some(name)) { name } & (#None()) { "" }
-	counted = () {
+	name = options.default_value(http.query(request, "name"), "")
+	count_visit = () {
 		session.get()
-		|> (#Some(found)) { session.put(#Account(..found, visits = found.visits + 1)) }
-		 & (#None()) { session.put(#Account(name = given, visits = 1)) }
+		|> (#Some(visitor)) { session.put(#Account(..visitor, visits = visitor.visits + 1)) }
+		 & (#None()) { session.put(#Account(name = name, visits = 1)) }
 	}
-	shown = () {
+	summary = () {
 		session.get()
-		|> (#Some(found)) { found.name <> " " <> show(found.visits) }
+		|> (#Some(visitor)) { visitor.name <> " " <> show(visitor.visits) }
 		 & (#None()) { "nobody" }
 	}
 	http.path(request)
 	|> ("/sign-in") {
-		session.start(#Account(name = given, visits = 0))
+		session.start(#Account(name = name, visits = 0))
 		http.redirect("/", status = 303)
 	}
 	 & ("/count") {
-		counted()
-		http.text(shown())
+		count_visit()
+		http.text(summary())
 	 }
 	 & ("/sign-out") {
 		session.end()
-		http.text(shown())
+		http.text(summary())
 	 }
 	 & ("/refused") {
-		counted()
-		failures.raise(http.empty(403))
+		count_visit()
+		raise(http.empty(status = 403))
 	 }
-	 & (_) { http.text(shown()) }
+	 & (_) { http.text(summary()) }
 }
 
-// The body of the answer to a request with a cookie, and the cookie that it sets.
-visit = (path : String, cookie : String = "") -> (String, String) {
-	headers = @if(cookie == "", arrays.of(), arrays.of(("Cookie", cookie)))
-	response = http.get("http://site" <> path, headers)
-	set = arrays.get(http.header_values(response, "Set-Cookie"), 0) |> (#Some(line)) { line } & (#None()) { "" }
-	(http.body_text(response), set)
+// visit returns the body of the answer to a request that sends these cookies, and the cookie that it sets, if it sets
+// one.
+visit = (path : String, ..cookies : String) -> (String, Option[String]) {
+	headers = arrays.map(arrays.of(..cookies), (cookie) { ("Cookie", cookie) })
+	response = http.get("http://site" <> path, headers = headers)
+	(http.body_text(response), arrays.get(http.header_values(response, "Set-Cookie"), 0))
 }
 
-// What the browser sends back of a cookie that was set.
-kept = (set : String) -> String { arrays.at(strings.split(set, ";"), 0) }
+// cookie_set_by returns the cookie that the answer to such a request sets.
+cookie_set_by = (path : String, ..cookies : String) -> String { options.or_panic(visit(path, ..cookies).1) }
 
+// sent_back returns what the browser sends back of a cookie that was set.
+sent_back = (set : String) -> String { arrays.at(strings.split(set, ";"), 0) }
+
+// browsing runs 'body' with a client of 'site', whose sessions are kept in memory.
 browsing = [A, N](body : () <- (..N, http.#Http, #SessionStore) -> A) -> A {
 	sessions.memory(() { http.fixed(sessions.handler(site, account), body) })
 }
 
 a_session_begins_at_sign_in = () {
 	browsing(() {
-		testing.equal(visit("/"), ("nobody", ""))
-		(_, set) = visit("/sign-in?name=Ada")
-		testing.check(strings.starts_with(set, "__Host-session="), "The cookie is for this site only.")
-		testing.check(strings.ends_with(set, "; Path=/; Max-Age=86400; Secure; HttpOnly; SameSite=Lax"), set)
-		testing.equal(visit("/", kept(set)), ("Ada 0", ""))
-		response = http.get("http://site/", arrays.of(("Cookie", kept(set))))
+		testing.equal(visit("/"), ("nobody", #None()))
+		set = cookie_set_by("/sign-in?name=Ada")
+		testing.check(strings.starts_with(set, "__Host-session="), "The cookie has no prefix '__Host-': " <> set)
+		testing.check(
+			strings.ends_with(set, "; Path=/; Max-Age=86400; Secure; HttpOnly; SameSite=Lax"),
+			"The cookie has other attributes: " <> set,
+		)
+		testing.equal(visit("/", sent_back(set)), ("Ada 0", #None()))
+		response = http.get("http://site/", headers = arrays.of(("Cookie", sent_back(set))))
 		testing.equal(http.header_values(response, "Vary"), arrays.of("Cookie"))
 	})
 }
 
 signing_in_again_begins_a_new_session = () {
 	browsing(() {
-		(_, first) = visit("/sign-in?name=Ada")
-		(_, second) = visit("/sign-in?name=Bea", kept(first))
-		testing.check(kept(first) != kept(second), "The name is new.")
-		testing.equal((visit("/", kept(first)).0, visit("/", kept(second)).0), ("nobody", "Bea 0"))
+		first = sent_back(cookie_set_by("/sign-in?name=Ada"))
+		second = sent_back(cookie_set_by("/sign-in?name=Bea", first))
+		testing.not_equal(second, first)
+		testing.equal((visit("/", first).0, visit("/", second).0), ("nobody", "Bea 0"))
 	})
 }
 
 put_changes_what_the_session_keeps = () {
 	browsing(() {
 		(body, set) = visit("/count?name=Ada")
-		testing.equal((body, strings.starts_with(set, "__Host-session=")), ("Ada 1", #True()))
-		testing.equal(visit("/count", kept(set)), ("Ada 2", ""))
-		testing.equal(visit("/", kept(set)), ("Ada 2", ""))
+		testing.equal(body, "Ada 1")
+		line = options.or_panic(set)
+		testing.check(strings.starts_with(line, "__Host-session="), "The cookie has no prefix '__Host-': " <> line)
+		cookie = sent_back(line)
+		testing.equal(visit("/count", cookie), ("Ada 2", #None()))
+		testing.equal(visit("/", cookie), ("Ada 2", #None()))
 	})
 }
 
 signing_out_ends_the_session = () {
 	browsing(() {
-		(_, set) = visit("/sign-in?name=Ada")
-		(body, forgotten) = visit("/sign-out", kept(set))
+		cookie = sent_back(cookie_set_by("/sign-in?name=Ada"))
+		(body, forgotten) = visit("/sign-out", cookie)
 		testing.equal(body, "nobody")
-		testing.equal(forgotten, "__Host-session=; Path=/; Max-Age=0; Secure; HttpOnly; SameSite=Lax")
-		testing.equal(visit("/", kept(set)).0, "nobody")
-		testing.equal(visit("/sign-out"), ("nobody", ""))
+		testing.equal(forgotten, #Some("__Host-session=; Path=/; Max-Age=0; Secure; HttpOnly; SameSite=Lax"))
+		testing.equal(visit("/", cookie).0, "nobody")
+		testing.equal(visit("/sign-out"), ("nobody", #None()))
 	})
 }
 
 a_session_ends_after_its_lifetime = () <- (clock : #Clock) {
 	sessions.memory(() {
 		http.fixed(sessions.handler(site, account, lifetime = time.minutes(10)), () {
-			(_, set) = visit("/sign-in?name=Ada")
+			cookie = sent_back(cookie_set_by("/sign-in?name=Ada"))
 			clock.sleep(9 * 60000)
 			// A change does not make it last longer.
-			testing.equal(visit("/count", kept(set)).0, "Ada 1")
+			testing.equal(visit("/count", cookie).0, "Ada 1")
 			clock.sleep(60000)
-			testing.equal(visit("/", kept(set)).0, "nobody")
+			testing.equal(visit("/", cookie).0, "nobody")
 		})
 	})
 }
 
 a_raised_response_keeps_the_changes = () {
 	browsing(() {
-		(_, set) = visit("/refused?name=Ada")
-		testing.equal(visit("/", kept(set)).0, "Ada 1")
+		cookie = sent_back(cookie_set_by("/refused?name=Ada"))
+		testing.equal(visit("/", cookie).0, "Ada 1")
 	})
 }
 
 a_name_that_is_not_known_has_no_session = () {
 	browsing(() {
-		(_, set) = visit("/sign-in?name=Ada")
+		cookie = sent_back(cookie_set_by("/sign-in?name=Ada"))
 		testing.equal(visit("/", "__Host-session=forged").0, "nobody")
-		testing.equal(visit("/", "session=" <> strings.skip(kept(set), strings.length("__Host-session="))).0, "nobody")
+		testing.equal(visit("/", "session=" <> strings.skip(cookie, strings.length("__Host-session="))).0, "nobody")
 	})
 }
 
 a_cookie_without_https_is_not_secure = () {
 	sessions.memory(() {
 		http.fixed(sessions.handler(site, account, secure = #False()), () {
-			(_, set) = visit("/sign-in?name=Ada")
-			testing.check(strings.starts_with(set, "session=") && not(strings.contains(set, "Secure")), set)
-			testing.equal(visit("/", kept(set)).0, "Ada 0")
+			set = cookie_set_by("/sign-in?name=Ada")
+			testing.check(strings.starts_with(set, "session="), "The cookie is not 'session': " <> set)
+			testing.check(not(strings.contains(set, "Secure")), "The cookie is only for HTTPS: " <> set)
+			testing.equal(visit("/", sent_back(set)).0, "Ada 0")
 		})
 	})
 }
 
 many_sessions_are_kept_in_memory = () <- (clock : #Clock) {
-	sessions.memory(() <- (store : #SessionStore) {
-		end = time.since_epoch(time.milliseconds(time.now().milliseconds + 1000))
-		arrays.each(arrays.range(0, 1500), (number : Int) { store.save("old " <> show(number), "", end) })
+	sessions.memory(() <- (session_store : #SessionStore) {
+		end = time.add(time.now(), time.seconds(1))
+		arrays.each(arrays.range(0, 1500), (index) { session_store.save("old " <> show(index), "", end) })
 		clock.sleep(1000)
-		later = time.since_epoch(time.milliseconds(time.now().milliseconds + 1000))
-		arrays.each(arrays.range(0, 1500), (number : Int) { store.save("new " <> show(number), show(number), later) })
-		testing.equal((store.load("old 0"), store.load("new 0"), store.load("new 1499")), (#None(), #Some(("0", later)), #Some(("1499", later))))
-		store.delete("new 0")
-		testing.equal(store.load("new 0"), #None())
+		later = time.add(time.now(), time.seconds(1))
+		arrays.each(arrays.range(0, 1500), (index) { session_store.save("new " <> show(index), show(index), later) })
+		testing.equal(
+			(session_store.load("old 0"), session_store.load("new 0"), session_store.load("new 1499")),
+			(#None(), #Some(("0", later)), #Some(("1499", later))),
+		)
+		session_store.delete("new 0")
+		testing.equal(session_store.load("new 0"), #None())
 	})
 }

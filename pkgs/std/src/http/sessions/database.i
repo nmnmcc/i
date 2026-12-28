@@ -13,20 +13,22 @@
 	std/data/regex,
 	std/data/schemas,
 	(#SessionStore) = std/http/sessions,
-	(#None, #Some, Option) = std/options,
-	sql = (#Sql, SqlError, Value) = std/sql,
+	(Option) = std/options,
+	(#Sql, SqlError) = std/sql,
 	(#Clock) = std/system/clock,
-	time = (#Instant) = std/system/time,
+	std/system/time,
 )
 
 (
 	store,
 )
 
-// A store in the database of the program, whose table it makes if there is none. Sessions that have ended are removed
-// when others are saved. A database that fails stops the program, which in a handler fails only the request.
+// store returns a store in the database of the program, whose table 'table' it makes if there is none. Sessions that
+// have ended are removed when others are saved. A database that fails once the store is made stops the program, which
+// in a handler fails only the request. A name that no table can have is a mistake and panics.
 store = (table : String = "sessions") <- (db : #Sql, clock : #Clock, _ : #Fail[SqlError]) -> #SessionStore {
-	@if(regex.is_match(table, "^[A-Za-z_][A-Za-z0-9_]*$"), (), panic("sessions: '" <> table <> "' cannot be the name of a table."))
+	is_name = regex.is_match(table, "^[A-Za-z_][A-Za-z0-9_]*$")
+	@if(is_name, (), panic("database.store: '" <> table <> "' cannot be the name of a table."))
 	dialect = db.dialect
 	index = table <> "_ends"
 	// MySQL declares an index in its table, and the others have a statement of their own for it.
@@ -40,28 +42,26 @@ store = (table : String = "sessions") <- (db : #Sql, clock : #Clock, _ : #Fail[S
 		arrays.of("data = " <> dialect.proposed("data"), "ends = " <> dialect.proposed("ends")),
 	)
 	#SessionStore(
-		load = (key : String) -> Option[(String, #Instant)] {
+		load = (key : String) -> Option[(String, time.#Instant)] {
 			sql.or_panic(() {
 				row = @schemas.of[(String, Int)]()
 				found = sql.first(row, "select data, ends from " <> table <> " where id = ? and ends > ?", key, clock.now()) <- (db)
-				found
-				|> (#Some((text, ends))) { #Some((text, time.since_epoch(time.milliseconds(ends)))) }
-				 & (#None()) { #None() }
+				options.map(found, ((data, ends)) { (data, time.since_epoch(time.milliseconds(ends))) })
 			})
 		},
-		save = (key : String, text : String, ends : #Instant) -> () {
+		save = (key : String, data : String, ends : time.#Instant) -> () {
 			sql.or_panic(() {
-				_ = db.run("delete from " <> table <> " where ends <= ?", arrays.of[Value](clock.now()))
+				_ = db.run("delete from " <> table <> " where ends <= ?", arrays.of[sql.Value](clock.now()))
 				_ = db.run(
 					"insert into " <> table <> " (id, data, ends) values (?, ?, ?)" <> replaced,
-					arrays.of[Value](key, text, ends.milliseconds),
+					arrays.of[sql.Value](key, data, ends.milliseconds),
 				)
 				()
 			})
 		},
 		delete = (key : String) -> () {
 			sql.or_panic(() {
-				_ = db.run("delete from " <> table <> " where id = ?", arrays.of[Value](key))
+				_ = db.run("delete from " <> table <> " where id = ?", arrays.of[sql.Value](key))
 				()
 			})
 		},

@@ -19,13 +19,14 @@
 // takes them up again. A second Ctrl+C ends the program at once.
 //
 // The body of a request arrives in parts, when the handler asks for it. 'http.body_text' and 'http.body_bytes' take all
-// of it, and a body longer than 'limit' bytes is answered with 413; 'http.each_chunk' takes it as it comes, however long
-// it is. 'http.stream' and 'http.events' answer in parts, and 'http.websocket' talks over a WebSocket, whose messages
-// are no longer than 'limit'.
+// of it, and a body longer than 'limit' bytes is answered with 413; 'http.each_chunk' takes it as it comes, however
+// long it is. 'http.stream' and 'http.events' answer in parts, and 'http.websocket' talks over a WebSocket, whose
+// messages are no longer than 'limit'.
 //
 // With a certificate and its key, both in PEM, the server speaks HTTPS:
 //
-//     server.listen(hello, 443, "0.0.0.0", files.read("fullchain.pem"), files.read("privkey.pem"))
+//     certificate = files.read("fullchain.pem")
+//     server.listen(hello, 443, host = "0.0.0.0", certificate = certificate, key = files.read("privkey.pem"))
 //
 // On one port it speaks HTTP/1.1 and HTTP/2, also without HTTPS to a client that begins with HTTP/2.
 //
@@ -34,15 +35,16 @@
 
 (
 	std/collections/arrays,
+	(if) = std/core,
 	(Bytes) = std/data/bytes,
 	(catch) = std/failures,
 	(#Network) = std/host,
-	(#Request, Handler) = std/http,
+	(#Request) = std/http,
 	(csharp) = std/languages,
 	(#None, #Some, Option) = std/options,
 	(#Error, #Ok) = std/results,
 	(#Log) = std/system/log,
-	(#Duration) = std/system/time,
+	std/system/time,
 )
 
 (
@@ -83,9 +85,9 @@ using I.Runtime;
 public union Payload(string, Bytes, Func<Func<Bytes, ValueTask>, ValueTask<ImmutableArray<(string, string)>>>);
 
 // Serves requests with what 'answer' makes while 'body' runs, which receives the address. 'answer' receives the method,
-// the address, the headers, whether there is a body, the body, and what says that it is lost or too large. If the connection
-// becomes a WebSocket, the last part of the answer talks over it.
-public static async ValueTask<R> Serving<R>(
+// the address, the headers, whether there is a body, the body, and what says that it is lost or too large. If the
+// connection becomes a WebSocket, the last part of the answer talks over it.
+public static async ValueTask<R> ServeRequests<R>(
     string host,
     long port,
     string certificate,
@@ -98,17 +100,17 @@ public static async ValueTask<R> Serving<R>(
     Func<string, ValueTask<R>> body,
     [Need] Network network)
 {
-    if (concurrency < 1) throw new ProgramStoppedException("server: 'concurrency' must be greater than 0.");
-    if (connections < 1) throw new ProgramStoppedException("server: 'connections' must be greater than 0.");
-    if (quiet < 1) throw new ProgramStoppedException("server: 'quiet' must be greater than 0.");
-    if (grace < 0) throw new ProgramStoppedException("server: 'grace' must not be negative.");
+    if (concurrency < 1) throw new ProgramStoppedException("server.serve: 'concurrency' must be greater than 0.");
+    if (connections < 1) throw new ProgramStoppedException("server.serve: 'connections' must be greater than 0.");
+    if (quiet < 1) throw new ProgramStoppedException("server.serve: 'quiet' must be greater than 0.");
+    if (grace < 0) throw new ProgramStoppedException("server.serve: 'grace' must not be negative.");
     // .NET loads an assembly when it is first needed, and remembers a failure for good. The one that writes the first
     // line of every response is loaded now, so that a server that once has no file to open it with can still recover.
     _ = Microsoft.AspNetCore.WebUtilities.ReasonPhrases.GetReasonPhrase(200);
     var endpoint = new IPEndPoint(
         host == "localhost" ? IPAddress.Loopback
         : IPAddress.TryParse(host, out var parsed) ? parsed
-        : throw new ProgramStoppedException($"server: '{host}' is not an IP address or 'localhost'."),
+        : throw new ProgramStoppedException($"server.serve: '{host}' is not an IP address or 'localhost'."),
         checked((int)port));
     var builder = WebApplication.CreateEmptyBuilder(new WebApplicationOptions());
     // The server ends when 'body' does. The lifetime of ASP.NET would take the signals of the program and ignore them.
@@ -154,7 +156,7 @@ public static async ValueTask<R> Serving<R>(
     }
     catch (IOException e)
     {
-        throw new ProgramStoppedException($"server: cannot listen on {host}:{port}: {e.Message}");
+        throw new ProgramStoppedException($"server.serve: cannot listen on {host}:{port}: {e.Message}");
     }
     try
     {
@@ -176,7 +178,8 @@ public static async ValueTask<R> Serving<R>(
 private sealed record Handler(
     Func<string, string, ImmutableArray<(string, string)>, bool, Stream, Action<string>, Action, ValueTask<(long, ImmutableArray<(string, string)>, Payload, Option<Func<WebSocket, ValueTask>>)>> Answer);
 
-// What is sent: a body, a function that writes it in parts and returns the trailers, or one that talks over a WebSocket.
+// What is sent: a body, a function that writes it in parts and returns the trailers, or one that talks over a
+// WebSocket.
 private readonly record struct Answered(
     long Status,
     ImmutableArray<(string Name, string Value)> Headers,
@@ -213,12 +216,12 @@ private static HttpsConnectionAdapterOptions Https(string certificate, string ke
     }
     catch (Exception e) when (e is CryptographicException or ArgumentException)
     {
-        throw new ProgramStoppedException("server: the certificate or its key cannot be read: " + e.Message);
+        throw new ProgramStoppedException("server.serve: the certificate or its key cannot be read: " + e.Message);
     }
 }
 
-// Kestrel takes a connection without HTTPS for HTTP/1.1. One that begins as HTTP/2 does, because the client knows that the
-// server speaks it (RFC 9113, Section 3.3), goes on to a second endpoint, which exists only within the process.
+// Kestrel takes a connection without HTTPS for HTTP/1.1. One that begins as HTTP/2 does, because the client knows that
+// the server speaks it (RFC 9113, Section 3.3), goes on to a second endpoint, which exists only within the process.
 private sealed class PriorKnowledge(TimeSpan patience)
     : EndPoint, IConnectionListenerFactory, IConnectionListenerFactorySelector, IConnectionListener
 {
@@ -298,7 +301,7 @@ private sealed class Unmanaged : IHostLifetime
 }
 
 // Waits until the task is cancelled.
-public static ValueTask Forever() => new(Task.Delay(System.Threading.Timeout.Infinite, Fiber.Cancellation));
+public static ValueTask WaitUntilCancelled() => new(Task.Delay(System.Threading.Timeout.Infinite, Fiber.Cancellation));
 
 private static async Task Respond(
     HttpContext context, Handler handler, Permits places, TimeSpan quiet, CancellationToken ending,
@@ -510,7 +513,7 @@ private static async Task Flow(
             await gate.Take(cancellation);
             try
             {
-                if (!open) throw new ProgramStoppedException("server: the response has ended.");
+                if (!open) throw new ProgramStoppedException("server.serve: the response has ended.");
                 if (part.Length == 0) return;
                 try
                 {
@@ -558,17 +561,21 @@ private static void Prepare(HttpResponse target, Answered response)
 }
 
 --- i
-// Serves requests while 'body' runs, which receives the address, such as "http://127.0.0.1:51234". A port of 0 is
-// any port that is free. 'host' is an IP address or "localhost"; "0.0.0.0" is every address of the computer. A
-// 'certificate' and its 'key' make the server speak HTTPS. 'limit' is the most bytes of a request body that a handler
-// can take whole. 'concurrency' is the most requests whose answers are computed at the same time; further ones wait. An
-// answer that stays open, in parts or over a WebSocket, holds no thread and does not count. 'connections' is the most
-// connections that are open at the same time; the server closes further ones as they arrive, so that they cannot use up
-// what the system lets a program hold open. A proxy, or a client, closes a connection on which nothing arrives for a
-// while, so a stream of events gets a comment, and a WebSocket a ping, whenever nothing was sent for as long as 'quiet'.
-// 'grace' is how long the requests that are being answered have to end when the server stops.
+// serve answers requests with 'handler' while 'body' runs, which receives the address, such as
+// "http://127.0.0.1:51234". A port of 0 is any port that is free. 'host' is an IP address or "localhost"; "0.0.0.0" is
+// every address of the computer. A 'certificate' and its 'key' make the server speak HTTPS. 'limit' is the most bytes
+// of a request body that a handler can take whole. 'concurrency' is the most requests whose answers are computed at the
+// same time; further ones wait. An answer that stays open, in parts or over a WebSocket, holds no thread and does not
+// count. 'connections' is the most connections that are open at the same time; the server closes further ones as they
+// arrive, so that they cannot use up what the system lets a program hold open. A proxy, or a client, closes a
+// connection on which nothing arrives for a while, so a stream of events gets a comment, and a WebSocket a ping,
+// whenever nothing was sent for as long as 'quiet'. 'grace' is how long the requests that are being answered have to
+// end when the server stops.
+//
+// It panics if it cannot listen, if the certificate or its key cannot be read, or if 'host' is no address,
+// 'concurrency' or 'connections' is less than 1, 'quiet' is not positive, or 'grace' is negative.
 serve = [A, N, M](
-	handler     : Handler[(..N)],
+	handler     : http.Handler[(..N)],
 	body        : (String) <- (..M) -> A,
 	port        : Int = 0,
 	host        : String = "127.0.0.1",
@@ -577,8 +584,8 @@ serve = [A, N, M](
 	limit       : Int = 30000000,
 	concurrency : Int = 1024,
 	connections : Int = 8192,
-	quiet       : #Duration = time.seconds(15),
-	grace       : #Duration = time.seconds(20),
+	quiet       : time.#Duration = time.seconds(15),
+	grace       : time.#Duration = time.seconds(20),
 ) <- (_ : #Network) -> A {
 	answer = (
 		method    : String,
@@ -589,32 +596,44 @@ serve = [A, N, M](
 		lost      : (String) -> (),
 		oversized : () -> (),
 	) {
-		none = () -> Array[(String, String)] { arrays.of() }
-		body = arrives |> (#True()) { http.arriving(source, limit, lost, oversized, none) } & (#False()) { "" }
-		message = #Request(method = method, url = url, headers = headers, body = body)
-		response = catch(() { handler(message) })
-			|> (#Ok(found)) { http.verified(found) }
-			 & (#Error(found)) { http.verified(found) }
+		no_trailers = () -> Array[(String, String)] { arrays.of() }
+		content = @if(arrives, http.arriving(source, limit, lost, oversized, no_trailers), "")
+		request = #Request(method = method, url = url, headers = headers, body = content)
+		response = catch(() { handler(request) })
+			|> (#Ok(answered)) { http.verified(answered) }
+			 & (#Error(raised)) { http.verified(raised) }
 		(payload, talk) = response.body
 			|> (upgrade : http.#Upgrade) {
-				serve = (raw : System.Net.WebSockets.WebSocket) {
+				talk = (raw : System.Net.WebSockets.WebSocket) {
 					socket = http.linked(raw, limit)
 					upgrade.serve(socket)
 					socket.close()
 				}
-				("", #Some(serve))
+				("", #Some(talk))
 			}
 			 & (stream : http.#Stream) { (stream.chunks, #None()) }
 			 & (whole : String | Bytes) { (whole, #None()) }
 		(response.status, response.headers, payload, talk)
 	}
-	serving(host, port, certificate, key, concurrency, connections, quiet.milliseconds, grace.milliseconds, answer, body)
+	serve_requests(
+		host,
+		port,
+		certificate,
+		key,
+		concurrency,
+		connections,
+		quiet.milliseconds,
+		grace.milliseconds,
+		answer,
+		body,
+	)
 }
 
-// Serves requests until its task is cancelled, as Ctrl+C or a signal to terminate does with the whole program. The
-// requests that are being answered then have 'grace' to end, as with 'serve'.
+// listen serves requests with 'handler' on 'port' until its task is cancelled, as Ctrl+C or a signal to terminate does
+// with the whole program. It logs the address. The requests that are being answered then have 'grace' to end. The other
+// parameters are those of 'serve'.
 listen = [N](
-	handler     : Handler[(..N)],
+	handler     : http.Handler[(..N)],
 	port        : Int,
 	host        : String = "127.0.0.1",
 	certificate : String = "",
@@ -622,23 +641,23 @@ listen = [N](
 	limit       : Int = 30000000,
 	concurrency : Int = 1024,
 	connections : Int = 8192,
-	quiet       : #Duration = time.seconds(15),
-	grace       : #Duration = time.seconds(20),
-) <- (_ : #Network, log : #Log) {
+	quiet       : time.#Duration = time.seconds(15),
+	grace       : time.#Duration = time.seconds(20),
+) <- (_ : #Network, log : #Log) -> () {
 	serve(
 		handler,
 		(address : String) {
 			log.info("Listening on " <> address)
-			forever()
+			wait_until_cancelled()
 		},
-		port,
-		host,
-		certificate,
-		key,
-		limit,
-		concurrency,
-		connections,
-		quiet,
-		grace,
+		port        = port,
+		host        = host,
+		certificate = certificate,
+		key         = key,
+		limit       = limit,
+		concurrency = concurrency,
+		connections = connections,
+		quiet       = quiet,
+		grace       = grace,
 	)
 }
