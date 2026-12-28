@@ -112,6 +112,15 @@ let ``An explanation has the type, the definition, and the comment`` () =
     equal "i: text : Int\nKeeps the fields." (explained (log + "main = () { print(show(log(\"a\", te¦xt = 3))) }\n"))
 
 [<Fact>]
+let ``The comment of a union explains a case that has none`` () =
+    let explains (code: string) =
+        inFile
+            ("// A way to move.\nDirection = #Up | #Down\n\n#Up = ()\n// Away from the top.\n#Down = ()\n\n" + code)
+            (fun view at -> (hover view at).Value.Text)
+    Assert.Equal("A way to move.", explains "main = () { print(show(#U¦p())) }\n")
+    Assert.Equal("Away from the top.", explains "main = () { print(show(#Do¦wn())) }\n")
+
+[<Fact>]
 let ``A definition can be in another module, in a region, and in the library`` () =
     let target (main: string) =
         let mutable found = "", { Line = 0; Column = 0 }

@@ -234,6 +234,19 @@ let internal extent (unit: Compiler.Unit) (number: int) : (Pos * Pos) option =
 let internal statementOf (unit: Compiler.Unit) (name: string) : int option =
     unit.Parsed.File.Statements |> List.tryFindIndex (fun s -> Index.defined s |> List.exists (snd >> (=) name))
 
+/// The comment of a union of the module that lists a type, which explains a case that has none of its own.
+let private unionComment (unit: Compiler.Unit) (lines: string[]) (name: string) : string =
+    unit.Parsed.File.Statements
+    |> List.tryPick (function
+        | TypeDef(at, _, _, TypeX(_, TOr members)) when
+            members |> List.exists (function TypeX(_, TName(case, _)) -> case = name | _ -> false)
+            ->
+            match commentAbove lines at.Line with
+            | "" -> None
+            | comment -> Some comment
+        | _ -> None)
+    |> Option.defaultValue ""
+
 let internal docsOf (view: View) (symbol: Symbol) : string =
     match definitionOf view symbol with
     | None -> ""
@@ -247,7 +260,9 @@ let internal docsOf (view: View) (symbol: Symbol) : string =
                 | Some n -> (Ast.stmtPos unit.Parsed.File.Statements[n]).Line
                 // A region defines it.
                 | None -> o.Pos.Line
-            commentAbove lines line
+            match commentAbove lines line with
+            | "" -> unionComment unit lines name
+            | comment -> comment
         // A comment describes what starts the line after it.
         | _ when lines[o.Pos.Line - 1].Substring(0, o.Pos.Column - 1).Trim() = "" -> commentAbove lines o.Pos.Line
         | _ -> ""
