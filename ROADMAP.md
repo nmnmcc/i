@@ -96,15 +96,14 @@ schedule, and lets a job take steps that are not repeated and wait for days; `ca
 One command installs a release of `i` for Linux (glibc and musl), macOS, or Windows on x64 or ARM64, and `i upgrade`
 installs the latest one. Pushing a tag `v<version>` publishes a release once every platform has installed it.
 
+The [style guide](style/README.md) says how i code is written. It is modeled on the Go Style Guide of Google, in three
+documents of which the first governs the others, and the i code of the repository follows it. The tests compile and
+format its examples, and check the doc comments of the modules.
+
 ## Next
 
 The order is the order of dependence: each item is verified with the tools of the earlier ones. What is called done has
-to work before anything is added.
-
-### 1. A style guide
-
-A style guide for i, modeled on the Go Style Guide of Google, in three documents of which the first governs the others.
-The i code of the repository follows it.
+to work before anything is added. Nothing is chosen yet.
 
 ## Later
 
