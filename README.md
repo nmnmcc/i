@@ -55,8 +55,6 @@ Or on Windows, in PowerShell:
 > irm https://github.com/nmnmcc/i/releases/latest/download/install.ps1 | iex
 ```
 
-No release is published yet; until one is, run `i` from its source, as below.
-
 The installer puts `i` into your home directory, without root, and links it to your .NET SDK; without an SDK, it stops
 and says where to get it. `i upgrade` installs the latest version, and `i upgrade 0.1.0` a given one. On Linux, .NET
 needs ICU (`libicu`, or `icu-libs` on Alpine). `i publish` needs the

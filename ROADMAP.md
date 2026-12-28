@@ -93,16 +93,18 @@ a request from one program to the next. The package `otel` sends them to a colle
 Work outlives a program. `std/jobs` keeps jobs in the database until they are done, adds them at the times of a cron
 schedule, and lets a job take steps that are not repeated and wait for days; `caches` keeps what a program computes.
 
+One command installs a release of `i` for Linux (glibc and musl), macOS, or Windows on x64 or ARM64, and `i upgrade`
+installs the latest one. Pushing a tag `v<version>` publishes a release once every platform has installed it.
+
 ## Next
 
 The order is the order of dependence: each item is verified with the tools of the earlier ones. What is called done has
 to work before anything is added.
 
-### 1. A release
+### 1. A style guide
 
-An installer and `i upgrade` put a release in the home directory. CI builds every release, for Linux (glibc and musl),
-macOS, and Windows on x64 and ARM64, and installs each on a machine of its platform. A release is published when a tag
-`v<version>` is pushed; none is published yet.
+A style guide for i, modeled on the Go Style Guide of Google, in three documents of which the first governs the others.
+The i code of the repository follows it.
 
 ## Later
 
