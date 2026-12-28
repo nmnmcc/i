@@ -667,12 +667,12 @@ Measured with `i run` on a 16-core x86-64 Linux machine; the times depend on the
 
 | Work | One at a time | In one pass |
 |---|---|---|
-| Make an array of 10,000 numbers | `arrays.append` in a fold: 100 ms | `arrays.init`: 5 ms |
-| Make an array of 40,000 numbers | `arrays.append` in a fold: 2.4 s | `arrays.init`: 7 ms |
-| Make a string of 100,000 characters | `<>` in a fold: 3.5 s | `strings.join`: 20 ms |
-| Look up 10,000 values among 10,000 | `arrays.contains`: 4.2 s | `sets.contains`: 130 ms |
+| Make an array of 10,000 numbers | `arrays.append` in a fold: 35 ms | `arrays.init`: under 5 ms |
+| Make an array of 40,000 numbers | `arrays.append` in a fold: 2 s | `arrays.init`: under 10 ms |
+| Make a string of 100,000 characters | `<>` in a fold: 2.5 s | `strings.join`: under 5 ms |
+| Look up 10,000 values among 10,000 | `arrays.contains`: 5 s | `sets.contains`: 30 ms |
 
-`arrays.of(..found, value)` copies the array too, and takes several times as long as `arrays.append`.
+`arrays.of(..found, value)` copies the array too, and takes more than ten times as long as `arrays.append`.
 
 ### Collecting from a recursion
 
