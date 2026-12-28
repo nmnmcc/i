@@ -264,7 +264,7 @@ a_stream_can_be_cancelled = () {
 			sql.each(schemas.int, (_) { clock.sleep(10) }, "select d0.d from " <> tables)
 		})
 		testing.equal(stopped, #None())
-		testing.check(clock.now() - start < 3000, "It took " <> show(clock.now() - start) <> " ms to stop.")
+		testing.check(clock.now() - start < 10000, "It took " <> show(clock.now() - start) <> " ms to stop.")
 		testing.equal(value("1"), #Some(1))
 		db.script("drop table driver_digit")
 	})

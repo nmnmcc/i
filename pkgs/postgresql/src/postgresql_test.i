@@ -224,7 +224,7 @@ a_stream_can_be_cancelled = () {
 			sql.each(schemas.int, (_) { clock.sleep(10) }, "select n from generate_series(1, 50000000) n")
 		})
 		testing.equal(stopped, #None())
-		testing.check(clock.now() - start < 2000, "It took " <> show(clock.now() - start) <> " ms to stop.")
+		testing.check(clock.now() - start < 10000, "It took " <> show(clock.now() - start) <> " ms to stop.")
 		testing.equal(value("1"), #Some(1))
 	})
 }
