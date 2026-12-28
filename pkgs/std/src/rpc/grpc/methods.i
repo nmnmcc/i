@@ -90,9 +90,9 @@ derived_from = (service : String, abouts : Array[rpc.#About]) -> definitions.#Re
 
 // wire_of returns how a procedure is called that is a method of a service. It panics if the definition of the method is
 // not what the procedure needs; 'function' is what the panic names.
-wire_of = (known : definitions.#Registry, service : String, about : rpc.#About, function : String) -> #Wire {
+wire_of = (registry : definitions.#Registry, service : String, about : rpc.#About, function : String) -> #Wire {
 	wrong = (message : String) -> Never { panic(function <> ": " <> message) }
-	declared = options.default_with(maps.get(known.services, service), () {
+	declared = options.default_with(maps.get(registry.services, service), () {
 		wrong("the definitions have no service '" <> service <> "'.")
 	})
 	found = arrays.find(declared.methods, (method : definitions.#Method) -> Bool { definitions.is_same(method.name, about.name) })
@@ -103,26 +103,26 @@ wire_of = (known : definitions.#Registry, service : String, about : rpc.#About, 
 		(),
 		wrong("'" <> about.name <> "' is a " <> about.kind <> ", which does not fit how many messages '" <> method.name <> "' answers with."),
 	)
-	package = definitions.package_of(known, service)
+	package = definitions.package_of(registry, service)
 	refusals = arrays.choose(cases_of(about), (case : Case) -> Option[#Refusal] {
 		full_name = definitions.within(package, case.name)
 		// Definitions of others do not say what is raised. Then an error is only its code.
 		@if(
-			maps.contains_key(known.messages, full_name),
+			maps.contains_key(registry.messages, full_name),
 			#Some(#Refusal(
 				name    = case.name,
 				status  = case.status,
 				is_case = case.is_case,
 				type    = full_name,
-				format  = formats.format_of(known, case.shape, full_name),
+				format  = formats.format_of(registry, case.shape, full_name),
 			)),
 			#None(),
 		)
 	})
 	#Wire(
 		path     = "/" <> service <> "/" <> method.name,
-		input    = formats.format_of(known, about.input, method.input),
-		output   = formats.format_of(known, about.output, method.output),
+		input    = formats.format_of(registry, about.input, method.input),
+		output   = formats.format_of(registry, about.output, method.output),
 		refusals = refusals,
 	)
 }

@@ -130,15 +130,15 @@ owner_of = (name : String) -> String {
 }
 
 // package_of returns the package in which something with this name is: the longest one that it begins with.
-package_of = (definitions : #Registry, name : String) -> String {
+package_of = (registry : #Registry, name : String) -> String {
 	owner = owner_of(name)
-	@if(owner == "" || sets.contains(definitions.packages, owner), owner, package_of(definitions, owner))
+	@if(owner == "" || sets.contains(registry.packages, owner), owner, package_of(registry, owner))
 }
 
 // file_of returns the path of the file that defines something. A package is one file, but the types that come with
 // Protocol Buffers are in the files that every implementation has.
-file_of = (definitions : #Registry, name : String) -> String {
-	package_of(definitions, name)
+file_of = (registry : #Registry, name : String) -> String {
+	package_of(registry, name)
 	|> ("google.protobuf") {
 		top = arrays.at(strings.split(name, "."), 2)
 		file = top
@@ -185,10 +185,10 @@ seek = [N](has : (String) <- (..N) -> Bool, scope : String, name : String) -> Op
 )
 
 // contents_of returns what the file of a package defines: what 'is_own' accepts by its name.
-contents_of = [N](definitions : #Registry, package : String, is_own : (String) <- (..N) -> Bool) -> #File {
-	messages = arrays.filter(maps.values(definitions.messages), (message) { is_own(message.name) })
-	enums = arrays.filter(maps.values(definitions.enums), (enum) { is_own(enum.name) })
-	services = arrays.filter(maps.values(definitions.services), (service) { is_own(service.name) })
+contents_of = [N](registry : #Registry, package : String, is_own : (String) <- (..N) -> Bool) -> #File {
+	messages = arrays.filter(maps.values(registry.messages), (message) { is_own(message.name) })
+	enums = arrays.filter(maps.values(registry.enums), (enum) { is_own(enum.name) })
+	services = arrays.filter(maps.values(registry.services), (service) { is_own(service.name) })
 	types : Array[#Message | #Enum] = arrays.append(messages, enums)
 	in_order = arrays.sort_by(types, (type) { type.order })
 	by_owner = maps.from_array(arrays.group_by(in_order, (type) { owner_of(type.name) }))
@@ -207,7 +207,7 @@ contents_of = [N](definitions : #Registry, package : String, is_own : (String) <
 		package  = package,
 		services = arrays.sort_by(services, (service) { service.order }),
 		inner    = (owner : String) -> Array[#Message | #Enum] { maps.get_or(by_owner, owner, arrays.of()) },
-		imports  = arrays.sort(arrays.distinct(arrays.map(others, (name) { file_of(definitions, name) }))),
+		imports  = arrays.sort(arrays.distinct(arrays.map(others, (name) { file_of(registry, name) }))),
 		is_old   = arrays.exists(fields, (field) { field.label == "required" })
 			|| arrays.exists(enums, (enum) { options.map(arrays.first(enum.values), ((_, number)) { number }) != #Some(0) }),
 	)
@@ -240,9 +240,9 @@ letters = (name : String) -> String { strings.to_lower(regex.replace(name, "[^0-
 #Style = (contents = #File, has = (String) -> Bool, can_pack = (Type) -> Bool)
 
 // document returns the text of the '.proto' file with the definitions of a package.
-document = (definitions : #Registry, package : String) -> String {
-	contents = contents_of(definitions, package, (name) { package_of(definitions, name) == package })
-	style = #Style(contents = contents, has = name_check(definitions), can_pack = (type) { can_pack(definitions, type) })
+document = (registry : #Registry, package : String) -> String {
+	contents = contents_of(registry, package, (name) { package_of(registry, name) == package })
+	style = #Style(contents = contents, has = name_check(registry), can_pack = (type) { can_pack(registry, type) })
 	imports = arrays.map(contents.imports, (path) { "import \"" <> path <> "\";" })
 	parts = arrays.concat(arrays.of(
 		arrays.of("syntax = \"" <> @if(contents.is_old, "proto2", "proto3") <> "\";"),
@@ -263,19 +263,19 @@ prefixes = (packages : #Set[String]) -> #Set[String] {
 }
 
 // Whether a type has this name, or a package that has it or one within it.
-name_check = (definitions : #Registry) -> (String) -> Bool {
-	packages = prefixes(definitions.packages)
+name_check = (registry : #Registry) -> (String) -> Bool {
+	packages = prefixes(registry.packages)
 	(name : String) -> Bool {
-		maps.contains_key(definitions.messages, name) || maps.contains_key(definitions.enums, name)
+		maps.contains_key(registry.messages, name) || maps.contains_key(registry.enums, name)
 			|| sets.contains(packages, name)
 	}
 }
 
 // can_pack reports whether several values of a type can be one field: those that are written as numbers.
-can_pack = (definitions : #Registry, type : Type) -> Bool {
+can_pack = (registry : #Registry, type : Type) -> Bool {
 	type
 	|> (_ : "string" | "bytes" | #Dictionary) { #False() }
-	 & (#Reference(name)) { maps.contains_key(definitions.enums, name) }
+	 & (#Reference(name)) { maps.contains_key(registry.enums, name) }
 	 & (_ : Scalar) { #True() }
 }
 

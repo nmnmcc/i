@@ -82,11 +82,11 @@
 service = [N](
 	name     : String,
 	handlers : Array[rpc.#Handler[(..N)]],
-	known    : definitions.#Registry = definitions.nothing,
+	registry : definitions.#Registry = definitions.nothing,
 ) -> #Service[(..N)] {
 	by_name = rpc.by_name(handlers)
 	abouts = arrays.map(handlers, (handler : rpc.#Handler[(..N)]) -> rpc.#About { handler.about })
-	described = @if(maps.is_empty(known.services), methods.derived_from(name, abouts), known)
+	described = @if(maps.is_empty(registry.services), methods.derived_from(name, abouts), registry)
 	#Service(
 		names       = arrays.of(name),
 		definitions = described,
@@ -166,26 +166,26 @@ is_call = (request : #Request) -> Bool {
 
 // A #Call is how a call is written: with the status as trailers, or, for a browser, as the last part of the body, which
 // can also be Base64. 'compresses' says whether the messages of the caller are compressed, and then so are the answers.
-#Call = (request = #Request, form = "whole" | "web" | "text", compresses = Bool, limit = Int)
+#Call = (request = #Request, form = "whole" | "web" | "text", compresses = Bool, message_size = Int)
 
-call_of = (request : #Request, limit : Int) <- (_ : #Fail[#Response]) -> #Call {
+call_of = (request : #Request, message_size : Int) <- (_ : #Fail[#Response]) -> #Call {
 	form = options.default_value(http.media_type(request), "")
 		|> (_ : "application/grpc" | "application/grpc+proto") { "whole" }
 		 & (_ : "application/grpc-web" | "application/grpc-web+proto") { "web" }
 		 & (_ : "application/grpc-web-text" | "application/grpc-web-text+proto") { "text" }
 		 & (_) { raise(http.text("Expected a call of gRPC, whose messages are Protocol Buffers.", status = 415)) }
 	@if(request.method == "POST", (), raise(http.with_header(http.text("A call of gRPC is a POST.", status = 405), "Allow", "POST")))
-	#Call(request = request, form = form, compresses = http.header(request, "grpc-encoding") == #Some("gzip"), limit = limit)
+	#Call(request = request, form = form, compresses = http.header(request, "grpc-encoding") == #Some("gzip"), message_size = message_size)
 }
 
-// handler returns the handler of HTTP that answers the calls of these services. 'limit' is the most bytes of a message
+// handler returns the handler of HTTP that answers the calls of these services. 'message_size' is the most bytes of a message
 // that a caller can send.
-handler = [N](..services : #Service[(..N, rpc.#Caller)], limit = limit : Int = 4194304) -> http.Handler[(..N, #Clock)] {
+handler = [N](..services : #Service[(..N, rpc.#Caller)], message_size = message_size : Int = 4194304) -> http.Handler[(..N, #Clock)] {
 	all_methods = arrays.fold(arrays.of(..services), maps.empty(), (all : #Map[String, #Method[(..N, rpc.#Caller)]], service : #Service[(..N, rpc.#Caller)]) {
 		maps.union(all, service.methods)
 	})
 	respond = (request : #Request) -> #Response {
-		call = call_of(request, limit)
+		call = call_of(request, message_size)
 		catch(() {
 			@if(
 				call.compresses || options.default_value(http.header(request, "grpc-encoding"), "identity") == "identity",
@@ -230,7 +230,7 @@ ended = [N](call : #Call, method : #Method[(..N)], time_limit : Option[time.#Dur
 			}
 			 & (_ : "whole" | "web") { http.each_chunk(call.request, feed) }
 		}
-		frames.each(source, @if(call.compresses, "gzip", "identity"), call.limit, action)
+		frames.each(source, @if(call.compresses, "gzip", "identity"), call.message_size, action)
 	}
 	work = () -> statuses.#Status {
 		catch(() { method.serve(each, send) })
@@ -286,14 +286,14 @@ document = [N](service : #Service[(..N)]) -> String {
 
 // client returns what calls the methods of a service at an address. "http://" stands for HTTP/2 without HTTPS here,
 // because gRPC needs HTTP/2. Without definitions, they follow from the procedures, as for 'service'. 'compresses' says
-// whether the messages are compressed, in both directions, which takes time and saves bytes. 'limit' is the most bytes
+// whether the messages are compressed, in both directions, which takes time and saves bytes. 'message_size' is the most bytes
 // of a message that the server can send. A call panics where the definitions do not fit its procedure.
 client = (
-	url        : String,
-	service    : String,
-	known      : definitions.#Registry = definitions.nothing,
-	compresses : Bool = #False(),
-	limit      : Int = 4194304,
+	url          : String,
+	service      : String,
+	registry     : definitions.#Registry = definitions.nothing,
+	compresses   : Bool = #False(),
+	message_size : Int = 4194304,
 ) <- (client : #Http) -> #Remote {
 	plain = "http://"
 	base = @if(strings.starts_with(url, plain), "h2c://" <> strings.skip(url, strings.length(plain)), url)
@@ -303,7 +303,7 @@ client = (
 	states.cell(maps.empty(), (read : () -> Wires, _ : (Wires) -> (), change : ((Wires) -> Wires) -> Wires) -> #Remote {
 		wire_for = (about : rpc.#About) -> methods.#Wire {
 			options.default_with(maps.get(read(), about.name), () {
-				described = @if(maps.is_empty(known.services), methods.derived_from(service, arrays.of(about)), known)
+				described = @if(maps.is_empty(registry.services), methods.derived_from(service, arrays.of(about)), registry)
 				wire = methods.wire_of(described, service, about, "grpc.client")
 				_ = change((wires : Wires) -> Wires { maps.insert(wires, about.name, wire) })
 				wire
@@ -316,9 +316,9 @@ client = (
 				status = calls.ask(
 					address <> wire.path,
 					message,
-					streams    = about.kind == "subscription",
-					compresses = compresses,
-					limit      = limit,
+					streams      = about.kind == "subscription",
+					compresses   = compresses,
+					message_size = message_size,
 					action = (answer : Bytes) -> () {
 						catch(() { wire.output.read(answer) })
 						|> (#Ok(output)) { action(output) }

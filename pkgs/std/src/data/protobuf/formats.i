@@ -357,10 +357,10 @@ value_of = (unit : #Unit, occurrence : #Occurrence, level : Int) -> Option[Json]
 
 // format_of returns the format of data of this shape in the message with this name. It stops the program where the
 // definitions and the shape do not fit.
-format_of = (known : #Registry, shape : schemas.Shape, name : String) -> #Format {
-	@if(maps.contains_key(known.messages, name), (), panic("protobuf.message: there is no message '" <> name <> "'."))
+format_of = (registry : #Registry, shape : schemas.Shape, name : String) -> #Format {
+	@if(maps.contains_key(registry.messages, name), (), panic("protobuf.message: there is no message '" <> name <> "'."))
 	states.cell(maps.empty[String, Option[#Unit]](), (read, write, _) -> #Format {
-		cache = #UnitCache(definitions = known, units = read, remember = (key, unit) { write(maps.insert(read(), key, unit)) })
+		cache = #UnitCache(definitions = registry, units = read, remember = (key, unit) { write(maps.insert(read(), key, unit)) })
 		unit = unit_of(cache, shape, #Reference(name), name)
 		#Format(write = unit.write, read = (message : Bytes) -> Json { unit.read(number = 0, content = message, level = 1) })
 	})

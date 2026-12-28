@@ -82,7 +82,7 @@ definitions_follow_from_schemas = () {
 	testing.snapshot(protobuf.document(everything_message.definitions, package = "test.v1"), "everything.proto")
 	// What the text says is what the schema says.
 	written_definitions = protobuf.document(everything_message.definitions, package = "test.v1")
-	read = protobuf.message(everything, name = "test.v1.Everything", known = protobuf.parse(written_definitions))
+	read = protobuf.message(everything, name = "test.v1.Everything", registry = protobuf.parse(written_definitions))
 	testing.property(everything, (value) { testing.equal(protobuf.encode(read, value), protobuf.encode(everything_message, value)) })
 }
 
@@ -108,7 +108,7 @@ read = [A](message : protobuf.#Message[A], digits : String) -> A {
 // The message 'M' that has this between its braces.
 message_with = [A](data : schemas.#Schema[A], fields : String) -> protobuf.#Message[A] {
 	source = "syntax = \"proto3\"; import \"google/protobuf/any.proto\"; message M { " <> fields <> " }"
-	protobuf.message(data, name = "M", known = protobuf.parse(source))
+	protobuf.message(data, name = "M", registry = protobuf.parse(source))
 }
 
 // What is raised for one thing that does not fit, at this place.
@@ -206,7 +206,7 @@ a_definition_can_be_given = () {
 		size          = schemas.one_of("small", "large"),
 		authors       = schemas.array(schemas.string),
 	))
-	message = protobuf.message(book, name = "library.v1.Book", known = library)
+	message = protobuf.message(book, name = "library.v1.Book", registry = library)
 	emma = (id = 7, display_title = "Emma", size = "large", authors = arrays.of("Austen"))
 	digits = written(message, emma)
 	testing.equal(digits, "2007" <> "4a04456d6d61" <> "1007" <> "1a0641757374656e")
@@ -266,8 +266,8 @@ data_without_a_schema_comes_back = () {
 			name  = schemas.optional(schemas.string),
 			count = schemas.optional(schemas.int),
 		)),
-		name  = "M",
-		known = protobuf.parse(source),
+		name     = "M",
+		registry = protobuf.parse(source),
 	)
 	testing.each(arrays.of("null", "true", "12", "1.5", "\"a\"", "[1,[],{\"a\":null}]", "{\"a\":{\"b\":[false]}}"), (text) {
 		value = (value = json.parse(text), name = #Some(""), count = #None())
@@ -380,12 +380,12 @@ what_does_not_fit_stops_the_program = () {
 	)
 	testing.each(rows, ((fields, reason)) { testing.equal(testing.panics(() { message_with(one_int, fields) }), reason) })
 	testing.equal(
-		testing.panics(() { protobuf.message(one_int, name = "N", known = protobuf.parse("message M { optional int32 a = 1; }")) }),
+		testing.panics(() { protobuf.message(one_int, name = "N", registry = protobuf.parse("message M { optional int32 a = 1; }")) }),
 		"protobuf.message: there is no message 'N'.",
 	)
 	source = "syntax = \"proto3\"; enum Color { COLOR_UNSPECIFIED = 0; COLOR_RED = 1; } message M { Color color = 1; }"
 	testing.equal(
-		testing.panics(() { protobuf.message(@schemas.of((color = color)), name = "M", known = protobuf.parse(source)) }),
+		testing.panics(() { protobuf.message(@schemas.of((color = color)), name = "M", registry = protobuf.parse(source)) }),
 		"protobuf.message: the enumeration 'Color' has no value 'DarkGreen'.",
 	)
 }

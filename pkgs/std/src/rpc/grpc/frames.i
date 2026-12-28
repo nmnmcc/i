@@ -64,22 +64,22 @@ from_trailers = (trailers : Array[(String, String)]) -> Bytes {
 }
 
 // each calls 'action' with each message, as soon as it is complete, and returns the result of 'source', which passes
-// the parts of the body to its argument. 'limit' is the most bytes of a message.
+// the parts of the body to its argument. 'message_size' is the most bytes of a message.
 each = [A, N, M](
-	source : ((Bytes) -> ()) <- (..N) -> A,
-	coding : Coding,
-	limit  : Int,
-	action : (Bytes) <- (..M) -> (),
+	source       : ((Bytes) -> ()) <- (..N) -> A,
+	coding       : Coding,
+	message_size : Int,
+	action       : (Bytes) <- (..M) -> (),
 ) <- (_ : #Fail[statuses.#Status]) -> A {
 	too_long = () -> Never {
-		statuses.failure(statuses.resource_exhausted, "A message has more than " <> show(limit) <> " bytes, which is the limit.")
+		statuses.failure(statuses.resource_exhausted, "A message has more than " <> show(message_size) <> " bytes, which is the limit.")
 	}
 	content = (flag : Int, data : Bytes) -> Bytes {
 		(flag, coding)
 		|> ((0, _)) { data }
 		 & ((1, "gzip")) {
-			encoding.from_gzip(data, limit + 1)
-			|> (#Some(decompressed)) { @if(bytes.length(decompressed) > limit, too_long(), decompressed) }
+			encoding.from_gzip(data, message_size + 1)
+			|> (#Some(decompressed)) { @if(bytes.length(decompressed) > message_size, too_long(), decompressed) }
 			 & (#None()) { statuses.failure(statuses.internal, "A message is not compressed as it says.") }
 		 }
 		 & ((1, "identity")) { statuses.failure(statuses.internal, "A message is compressed, but no header says how.") }
@@ -93,7 +93,7 @@ each = [A, N, M](
 			length = bytes.length(data)
 			needed = @if(length < 5, 5, {
 				announced = size(data)
-				@if(announced > limit, too_long(), 5 + announced)
+				@if(announced > message_size, too_long(), 5 + announced)
 			})
 			@if(length < needed, write((parts = #Cons(data, #Nil()), length = length, needed = needed)), {
 				write((parts = #Nil(), length = 0, needed = 5))

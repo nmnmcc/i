@@ -26,14 +26,14 @@
 
 // ask sends a message to the method at an address, passes every answer to 'action', and returns how the call has ended.
 // A method that does not stream has one answer. 'compresses' says whether to compress the message with gzip, and
-// 'limit' is the most bytes of an answer.
+// 'message_size' is the most bytes of an answer.
 ask = [N](
-	url        : String,
-	message    : Bytes,
-	streams    : Bool,
-	compresses : Bool,
-	limit      : Int,
-	action     : (Bytes) <- (..N) -> (),
+	url          : String,
+	message      : Bytes,
+	streams      : Bool,
+	compresses   : Bool,
+	message_size : Int,
+	action       : (Bytes) <- (..N) -> (),
 ) <- (client : #Http, _ : #Fail[http.HttpError]) -> statuses.#Status {
 	request = http.request(
 		"POST",
@@ -56,7 +56,7 @@ ask = [N](
 					passed(answer),
 				)
 			}
-			status = catch(() { end_of(response, limit, received, count) })
+			status = catch(() { end_of(response, message_size, received, count) })
 				|> (#Ok(status)) { status }
 				 & (#Error(status : statuses.#Status)) { status }
 			@if(
@@ -75,10 +75,10 @@ ask = [N](
 // end_of reads a response, and returns the status that it ends with. A status in the headers counts if nothing follows
 // them.
 end_of = (
-	response : #Response,
-	limit    : Int,
-	action   : (Bytes) <- (#Fail[statuses.#Status]) -> (),
-	count    : () -> Int,
+	response     : #Response,
+	message_size : Int,
+	action       : (Bytes) <- (#Fail[statuses.#Status]) -> (),
+	count        : () -> Int,
 ) <- (_ : #Fail[statuses.#Status]) -> statuses.#Status {
 	code = statuses.code_of_gateway(response.status)
 	@if(response.status == 200, (), statuses.failure(code, "The server answers with the status " <> show(response.status) <> " of HTTP."))
@@ -100,7 +100,7 @@ end_of = (
 			http.each_chunk(response, feed)
 			arrays.of()
 		 }
-	}, @if(coding == "gzip", "gzip", "identity"), limit, bound(action))
+	}, @if(coding == "gzip", "gzip", "identity"), message_size, bound(action))
 	ending_headers = @if(arrays.is_empty(trailers) && count() == 0, response.headers, trailers)
 	statuses.status_of(ending_headers)
 	|> (#Some(status)) { status }

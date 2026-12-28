@@ -119,7 +119,7 @@ define_message = (making : #Making, place : Place, comment : String, fields : ()
 	define(
 		making,
 		place,
-		(known : #Registry) { known.messages },
+		(registry : #Registry) { registry.messages },
 		(order : Int) -> #Message {
 			made = fields()
 			names = arrays.map(made, (field) { field.name })
@@ -130,8 +130,8 @@ define_message = (making : #Making, place : Place, comment : String, fields : ()
 			)
 			#Message(name = place.name, comment = comment, order = order, fields = made)
 		},
-		(known : #Registry, made : #Message) {
-			#Registry(..known, messages = maps.insert(known.messages, place.name, made))
+		(registry : #Registry, made : #Message) {
+			#Registry(..registry, messages = maps.insert(registry.messages, place.name, made))
 		},
 		(first : #Message, second : #Message) { first.fields == second.fields },
 	)
@@ -150,12 +150,12 @@ define_enum = (making : #Making, place : Place, comment : String, names : Array[
 	define(
 		making,
 		place,
-		(known : #Registry) { known.enums },
+		(registry : #Registry) { registry.enums },
 		(order : Int) -> #Enum {
 			numbered = arrays.map_indexed(values, (index, name) { (name, index) })
 			#Enum(name = place.name, comment = comment, order = order, values = numbered)
 		},
-		(known : #Registry, made : #Enum) { #Registry(..known, enums = maps.insert(known.enums, place.name, made)) },
+		(registry : #Registry, made : #Enum) { #Registry(..registry, enums = maps.insert(registry.enums, place.name, made)) },
 		(first : #Enum, second : #Enum) { first.values == second.values },
 	)
 }

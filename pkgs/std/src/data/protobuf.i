@@ -25,7 +25,7 @@
 // they are whatever the order in the schema. The schema describes what your program wants to know of a message:
 //
 //     library = protobuf.parse(files.read("library.proto"))
-//     message = protobuf.message(book, name = "library.v1.Book", known = library)
+//     message = protobuf.message(book, name = "library.v1.Book", registry = library)
 //
 // A field that has no member is not read, and a member that has no field stops the program. Of the messages that come
 // with Protocol Buffers, 'schemas.anything' reads a 'Value' or a 'Struct', and a number, a text, or a boolean its
@@ -62,18 +62,18 @@
 // message returns the message for data that a schema describes. 'name' is its whole name, such as "library.v1.Book",
 // and without one it is that of the data. Without definitions, they follow from the schema. It stops the program where
 // the schema and the definitions do not fit.
-message = [A](schema : schemas.#Schema[A], name : String = "", known : #Registry = definitions.nothing) -> #Message[A] {
+message = [A](schema : schemas.#Schema[A], name : String = "", registry : #Registry = definitions.nothing) -> #Message[A] {
 	data_name = schemas.shape_name(schema.shape)
 	full_name = @if(name == "", options.default_value(data_name, "Message"), name)
 	local_name = definitions.local_name(full_name)
 	// The name that is asked for is that of the message, whatever the data is called.
 	shape = @if(data_name == #Some(local_name), schema.shape, unnamed(schema.shape))
 	(its_definitions, its_name) = @if(
-		maps.is_empty(known.messages),
+		maps.is_empty(registry.messages),
 		derived.making(definitions.owner_of(full_name), (making : derived.#Making) -> String {
 			derived.message_of(making, shape, local_name)
 		}),
-		(known, full_name),
+		(registry, full_name),
 	)
 	#Message(
 		name        = its_name,
@@ -102,4 +102,4 @@ decode = [A](message : #Message[A], data : Bytes) -> A { schemas.decode(message.
 parse = (..sources : String) -> #Registry { documents.parse(arrays.of(..sources)) }
 
 // document returns the text of the '.proto' file with the definitions of a package, or of all that have none.
-document = (known : #Registry, package : String = "") -> String { definitions.document(known, package) }
+document = (registry : #Registry, package : String = "") -> String { definitions.document(registry, package) }

@@ -320,11 +320,11 @@ a_message_has_a_limit = () {
 	text = strings.repeat("over and ", 1000)
 	refused = rpc.#Unexpected(status = 429, message = "RESOURCE_EXHAUSTED: A message has more than 100 bytes, which is the limit.")
 	testing.each(arrays.of((compresses = #False()), (compresses = #True())), ((compresses)) {
-		http.fixed(grpc.handler(echoing, limit = 100), () {
+		http.fixed(grpc.handler(echoing, message_size = 100), () {
 			testing.equal(testing.raises(() { rpc.call(echo, text) <- (grpc.client("http://library", name, compresses = compresses)) }), refused)
 		})
 		http.fixed(grpc.handler(echoing), () {
-			testing.equal(testing.raises(() { rpc.call(echo, text) <- (grpc.client("http://library", name, compresses = compresses, limit = 100)) }), refused)
+			testing.equal(testing.raises(() { rpc.call(echo, text) <- (grpc.client("http://library", name, compresses = compresses, message_size = 100)) }), refused)
 		})
 	})
 }

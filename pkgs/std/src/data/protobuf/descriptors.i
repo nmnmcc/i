@@ -181,41 +181,41 @@ descriptor_source = strings.join(arrays.of(
 // file_format returns the format of the message 'message' of 'google/protobuf/descriptor.proto', for data of the
 // schema.
 file_format = [A](described : schemas.#Schema[A], message : String) -> formats.#Format {
-	known = catch(() { documents.parse(arrays.of(descriptor_source)) })
+	registry = catch(() { documents.parse(arrays.of(descriptor_source)) })
 		|> (#Ok(parsed)) { parsed }
 		 & (#Error(invalid)) { panic("descriptors.file_format: the definition of definitions is wrong: " <> invalid.message) }
-	formats.format_of(known, described.shape, "google.protobuf." <> message)
+	formats.format_of(registry, described.shape, "google.protobuf." <> message)
 }
 
 // paths returns the paths of all files of the definitions.
-paths = (known : #Registry) -> Array[String] {
-	arrays.distinct(arrays.map(names(known), (name) { definitions.file_of(known, name) }))
+paths = (registry : #Registry) -> Array[String] {
+	arrays.distinct(arrays.map(names(registry), (name) { definitions.file_of(registry, name) }))
 }
 
-names = (known : #Registry) -> Array[String] {
-	arrays.concat(arrays.of(maps.keys(known.messages), maps.keys(known.enums), maps.keys(known.services)))
+names = (registry : #Registry) -> Array[String] {
+	arrays.concat(arrays.of(maps.keys(registry.messages), maps.keys(registry.enums), maps.keys(registry.services)))
 }
 
 // descriptor returns the file of the definitions with this path.
-descriptor = (known : #Registry, path : String) -> #File {
-	is_own = (name : String) { definitions.file_of(known, name) == path }
-	package = options.map(arrays.find(names(known), is_own), (name) { definitions.package_of(known, name) })
-	contents = definitions.contents_of(known, options.default_value(package, ""), is_own)
+descriptor = (registry : #Registry, path : String) -> #File {
+	is_own = (name : String) { definitions.file_of(registry, name) == path }
+	package = options.map(arrays.find(names(registry), is_own), (name) { definitions.package_of(registry, name) })
+	contents = definitions.contents_of(registry, options.default_value(package, ""), is_own)
 	#File(
 		name         = path,
 		package      = contents.package,
 		dependency   = contents.imports,
-		message_type = types_in(known, contents, contents.package),
+		message_type = types_in(registry, contents, contents.package),
 		enum_type    = enums_in(contents, contents.package),
 		service      = arrays.map(contents.services, service_of),
 		syntax       = @if(contents.is_old, "proto2", "proto3"),
 	)
 }
 
-types_in = (known : #Registry, contents : definitions.#File, owner : String) -> Array[#Type] {
+types_in = (registry : #Registry, contents : definitions.#File, owner : String) -> Array[#Type] {
 	arrays.choose(
 		contents.inner(owner),
-		(message : #Message) { #Some(type_of(known, contents, message)) } & (_ : #Enum) { #None() },
+		(message : #Message) { #Some(type_of(registry, contents, message)) } & (_ : #Enum) { #None() },
 	)
 }
 
@@ -243,7 +243,7 @@ service_of = (service : #Service) -> #ServiceDescriptor {
 	}))
 }
 
-type_of = (known : #Registry, contents : definitions.#File, message : #Message) -> #Type {
+type_of = (registry : #Registry, contents : definitions.#File, message : #Message) -> #Type {
 	choice_names = arrays.distinct(arrays.choose(message.fields, (field) { field.choice }))
 	// In the present form of the language, a field that can be absent is the only one of a choice.
 	is_alone = (field : #Field) { not(contents.is_old) && field.label == "optional" && field.choice == #None() }
@@ -251,15 +251,15 @@ type_of = (known : #Registry, contents : definitions.#File, message : #Message) 
 	all_choices = arrays.append(choice_names, alone)
 	place_of = (choice : String) { arrays.find_index(all_choices, (other) { other == choice }) }
 	entries = arrays.choose(message.fields, (field) {
-		field.type |> (#Dictionary(key, value)) { #Some(entry_of(known, field.name, key, value)) } & (_) { #None() }
+		field.type |> (#Dictionary(key, value)) { #Some(entry_of(registry, field.name, key, value)) } & (_) { #None() }
 	})
 	#Type(
 		name = definitions.local_name(message.name),
 		field = arrays.map(message.fields, (field) {
 			(number, type) = field.type
 				|> (_ : #Dictionary) { (11, #Some("." <> message.name <> "." <> entry_name(field.name))) }
-				 & (type : definitions.Scalar | #Reference) { number_of(known, type) }
-			packs = field.label == "repeated" && definitions.can_pack(known, field.type) && field.is_packed == contents.is_old
+				 & (type : definitions.Scalar | #Reference) { number_of(registry, type) }
+			packs = field.label == "repeated" && definitions.can_pack(registry, field.type) && field.is_packed == contents.is_old
 			#Part(
 				name   = field.name,
 				number = field.number,
@@ -275,7 +275,7 @@ type_of = (known : #Registry, contents : definitions.#File, message : #Message) 
 				proto3_optional = @if(is_alone(field), #Some(#True()), #None()),
 			)
 		}),
-		nested_type = arrays.append(types_in(known, contents, message.name), entries),
+		nested_type = arrays.append(types_in(registry, contents, message.name), entries),
 		enum_type   = enums_in(contents, message.name),
 		options     = #None(),
 		oneof_decl  = arrays.map(all_choices, (choice) { (name = choice) }),
@@ -284,13 +284,13 @@ type_of = (known : #Registry, contents : definitions.#File, message : #Message) 
 
 // A map is written as a message for each of its entries.
 entry_of = (
-	known : #Registry,
-	name  : String,
-	key   : definitions.Scalar,
-	value : definitions.Scalar | #Reference,
+	registry : #Registry,
+	name     : String,
+	key      : definitions.Scalar,
+	value    : definitions.Scalar | #Reference,
 ) -> #Type {
 	entry_field = (name : String, number : Int, type : definitions.Scalar | #Reference) {
-		(kind, type_name) = number_of(known, type)
+		(kind, type_name) = number_of(registry, type)
 		#Part(
 			name            = name,
 			number          = number,
@@ -323,7 +323,7 @@ json_name = (name : String) -> String {
 	strings.join(words, "")
 }
 
-number_of = (known : #Registry, type : definitions.Scalar | #Reference) -> (Int, Option[String]) {
+number_of = (registry : #Registry, type : definitions.Scalar | #Reference) -> (Int, Option[String]) {
 	number = type
 		|> ("double") { 1 }
 		 & ("float") { 2 }
@@ -334,7 +334,7 @@ number_of = (known : #Registry, type : definitions.Scalar | #Reference) -> (Int,
 		 & ("fixed32") { 7 }
 		 & ("bool") { 8 }
 		 & ("string") { 9 }
-		 & (#Reference(name)) { @if(maps.contains_key(known.enums, name), 14, 11) }
+		 & (#Reference(name)) { @if(maps.contains_key(registry.enums, name), 14, 11) }
 		 & ("bytes") { 12 }
 		 & ("uint32") { 13 }
 		 & ("sfixed32") { 15 }
