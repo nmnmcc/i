@@ -10,10 +10,10 @@
 // See 'std/sql' for what a function can do with it. SQLite has no decimal numbers: a column of them is
 // 'decimaltext collate decimal', which holds the text of each and orders it as the number. Its arithmetic is that of
 // 'Float', so compute in the program what must be exact.
-// A database has one writer at a time: the writers of a program take
-// turns in the order in which they come, so that none waits while later ones go first, and readers do not wait. A writer
-// waits for up to five seconds for its turn, or for another program, and then fails with '#Busy'. Foreign keys are
-// checked. A transaction is always '#Serializable'.
+//
+// A database has one writer at a time: the writers of a program take turns in the order in which they come, so that
+// none waits while later ones go first, and readers do not wait. A writer waits for up to five seconds for its turn, or
+// for another program, and then fails with '#Busy'. Foreign keys are checked. A transaction is always '#Serializable'.
 
 (
 	std/collections/arrays,
@@ -23,8 +23,8 @@
 	std/data/strings,
 	(csharp) = std/languages,
 	(#None, #Some) = std/options,
-	results = (#Error, #Ok, Result) = std/results,
-	(#Answer, #Connection, #Dialect, #Sql, SqlError, Value) = std/sql,
+	(Result) = std/results,
+	(#Sql, SqlError) = std/sql,
 )
 
 (
@@ -569,18 +569,18 @@ private static ValueTask<Result<object, (long, string)>> Opened(string file) => 
 
 public static void Disconnect(object connection) => ((Connection)connection).Close();
 
-// The columns, the rows, the number of rows that have changed, and the last identifier. 'V' is a value of i in a cell, so
-// a row reaches i without a copy.
-public static ValueTask<Result<(string[], ImmutableArray<ImmutableArray<V>>, long, long), (long, string)>> RunOn<V>(
+// The columns, the rows, the number of rows that have changed, and the last identifier. 'A' is a value of i in a cell,
+// so a row reaches i without a copy.
+public static ValueTask<Result<(string[], ImmutableArray<ImmutableArray<A>>, long, long), (long, string)>> RunOn<A>(
     object connection, string text, ImmutableArray<object> values, object nothing) =>
-    Attempt(() => ((Connection)connection).Run<V>(text, values, nothing));
+    Attempt(() => ((Connection)connection).Run<A>(text, values, nothing));
 
-public static ValueTask<Result<ValueTuple, (long, string)>> StreamOn<V>(
+public static ValueTask<Result<ValueTuple, (long, string)>> StreamOn<A>(
     object connection,
     string text,
     ImmutableArray<object> values,
     object nothing,
-    Func<string[], ImmutableArray<ImmutableArray<V>>, ValueTask> action) => Attempt<ValueTuple>(async () =>
+    Func<string[], ImmutableArray<ImmutableArray<A>>, ValueTask> action) => Attempt<ValueTuple>(async () =>
 {
     await ((Connection)connection).Stream(text, values, nothing, action);
     return default;
@@ -606,70 +606,78 @@ private static async ValueTask<Result<T, (long, string)>> Attempt<T>(Func<ValueT
 }
 
 --- i
-// Opens the database in a file, which is created if it is not there, and calls 'body' with it. At most 'connections'
-// statements run at once; while a transaction writes, others can still read.
+// open opens the database in the file at 'path', which is created if it is not there, and calls 'body' with it. At most
+// 'connections' statements run at once, and while a transaction writes, others can still read.
 open = [A, N](path : String, body : () <- (..N, #Sql) -> A, connections : Int = 8) <- (foreign : #Foreign) -> A {
-	during(() { connect(path) <- (foreign) }, connections, body)
+	open_with(() { connect(path) <- (foreign) }, body, connections)
 }
 
-// Calls 'body' with a new database in memory, which is gone when 'body' returns.
-memory = [A, N](body : () <- (..N, #Sql) -> A) -> A { during(connect_memory, 1, body) }
+// memory calls 'body' with a new database in memory, which is gone when 'body' returns.
+memory = [A, N](body : () <- (..N, #Sql) -> A) -> A { open_with(connect_memory, body, connections = 1) }
 
-// The code and the message with which SQLite refuses an operation.
-Refused = (Int, String)
+// The extended code of SQLite and the message with which it refuses an operation.
+Refusal = (Int, String)
 
-during = [A, N](link : () -> Result[Any, Refused], connections : Int, body : () <- (..N, #Sql) -> A) -> A {
-	driver = sql.#Driver(connect = () { connected(answer(link())) }, dialect = dialect)
-	sql.open(driver, body, connections)
+// Calls 'body' with a database whose connections 'link' makes.
+open_with = [A, N](link : () -> Result[Any, Refusal], body : () <- (..N, #Sql) -> A, connections : Int) -> A {
+	driver = sql.#Driver(connect = () { connection(or_raise(link())) }, dialect = dialect)
+	sql.open(driver, body, connections = connections)
 }
 
-connected = (handle : Any) -> #Connection {
-	#Connection(
-		run = (statement : String, values : Array[Value]) -> #Answer {
-			(columns, rows, changed, id) = answer(run_on[Value](handle, statement, values, nothing))
+// The connection of 'std/sql' for a handle of the region.
+connection = (handle : Any) -> sql.#Connection {
+	sql.#Connection(
+		run = (statement, values) {
+			(columns, rows, changed, id) = or_raise(run_on[sql.Value](handle, statement, values, null_cell))
 			// SQLite says 0 where nothing has been inserted.
-			#Answer(columns = columns, rows = rows, changed = changed, id = @if(id == 0, #None(), #Some(id)))
+			sql.#Answer(columns = columns, rows = rows, changed = changed, id = @if(id == 0, #None(), #Some(id)))
 		},
-		stream = [N](statement : String, values : Array[Value], action : (#Answer) <- (..N) -> ()) {
-			answer(stream_on(handle, statement, values, nothing, (columns : Array[String], rows : Array[Array[Value]]) {
-				action(#Answer(columns = columns, rows = rows, changed = 0, id = #None()))
+		stream = [N](statement : String, values : Array[sql.Value], action : (sql.#Answer) <- (..N) -> ()) {
+			or_raise(stream_on(handle, statement, values, null_cell, (columns : Array[String], rows : Array[Array[sql.Value]]) {
+				action(sql.#Answer(columns = columns, rows = rows, changed = 0, id = #None()))
 			}))
 		},
-		script = (statements : String) { answer(script_on(handle, statements)) },
-		works  = (_ : Int) { #True() },
+		script = (statements) { or_raise(script_on(handle, statements)) },
+		works  = (_) { #True() },
 		close  = () { disconnect(handle) },
 	)
 }
 
 // What an operation has made. It fails with what a refusal means.
-answer = [A](result : Result[A, Refused]) <- (_ : #Fail[SqlError]) -> A {
-	result |> results.map_error(((code : Int, message : String)) -> SqlError { problem(code, message) }) |> results.or_raise()
+or_raise = [A](result : Result[A, Refusal]) <- (_ : #Fail[SqlError]) -> A {
+	result |> results.map_error(((code, message)) { failure_of(code, message) }) |> results.or_raise
 }
 
-nothing : Any = #Null()
+// What a cell holds for NULL.
+null_cell : Any = #Null()
 
-problem = (code : Int, message : String) -> SqlError {
+// The failure that a refusal of SQLite means.
+failure_of = (code : Int, message : String) -> SqlError {
 	code % 256
-	|> (_ : 5 | 6) -> SqlError { sql.#Busy(message = message) }
-	 & (19) -> SqlError { sql.#Violation(message = message, constraint = constraint_of(code)) }
-	 & (_) -> SqlError { sql.#Rejected(message = message) }
+	|> (_ : 5 | 6) { sql.#Busy(message = message) }
+	 & (19) { sql.#Violation(message = message, constraint = constraint_of(code)) }
+	 & (_) { sql.#Rejected(message = message) }
 }
 
-kind_of = (kind : sql.Kind, _ : Int) -> String {
+// The type of a column of the kind. SQLite limits the length of no text.
+type_name = (kind : sql.Kind, _length : Int) -> String {
 	kind
 	|> (_ : "integer" | "boolean") { "integer" }
 	 & ("float") { "real" }
 	 & ("decimal") { decimal_type }
 	 & ("bytes") { "blob" }
-	 & (_) { "text" }
+	 & (_ : "text" | "json" | "time" | "date" | "uuid") { "text" }
 }
 
-// A column of decimals, whose values are texts. 'pragma_table_info' does not say the collation of a column, so the name of
-// its type does.
+// A column of decimals, whose values are texts. 'pragma_table_info' does not say the collation of a column, so the name
+// of its type does.
 decimal_type = "decimaltext collate decimal"
 
+// Affinity is how SQLite keeps and compares the values of a column.
+Affinity = "integer" | "text" | "blob" | "real" | "numeric"
+
 // What SQLite makes of the name of a type: the first of these that the name contains decides.
-affinities = arrays.of(
+affinities : Array[(String, Affinity)] = arrays.of(
 	("int", "integer"),
 	("char", "text"),
 	("clob", "text"),
@@ -680,51 +688,57 @@ affinities = arrays.of(
 	("doub", "real"),
 )
 
-affinity = (declaration : String) -> String {
+affinity = (declaration : String) -> Affinity {
 	name = strings.to_lower(declaration)
-	arrays.find(affinities, (rule : (String, String)) -> Bool { strings.contains(name, rule.0) })
-	|> (#Some(rule)) { rule.1 }
-	 & (#None()) { name |> ("") { "blob" } & (_) { "numeric" } }
+	arrays.find(affinities, ((part, _)) { strings.contains(name, part) })
+	|> (#Some((_, known))) { known }
+	 & (#None()) { @if(name == "", "blob", "numeric") }
 }
 
-// The extended codes of SQLite.
-constraint_of = (code : Int) -> sql.Constraint {
-	code |> (_ : 1555 | 2067) { "unique" } & (787) { "foreign key" } & (1299) { "not null" } & (275) { "check" } & (_) { "other" }
-}
+// The constraint that an extended code of SQLite names.
+constraint_of : (Int) -> sql.Constraint =
+	  (_ : 1555 | 2067) { "unique" }
+	& (787) { "foreign key" }
+	& (1299) { "not null" }
+	& (275) { "check" }
+	& (_) { "other" }
 
-// Defined last, because it uses the functions above.
-// Keys are "autoincrement", without which SQLite gives the number of the last removed row again, unlike other databases.
-dialect = #Dialect(
+// Defined last, because it uses the functions above. Keys are "autoincrement", without which SQLite gives the number of
+// the last removed row again, unlike other databases.
+dialect = sql.#Dialect(
 	name = "sqlite",
 	// A writer takes its place at once, so that two cannot wait for each other.
-	begin            = (_ : sql.Isolation) { "begin immediate" },
+	begin            = (_) { "begin immediate" },
 	commit           = "commit",
 	lock             = "",
 	unlock           = "",
 	locks_rows       = #False(),
 	returning        = #True(),
 	no_values        = "default values",
-	kind             = kind_of,
+	kind             = type_name,
 	key              = "integer primary key autoincrement",
 	declares_indexes = #False(),
 	options          = "",
-	fits = (wanted : String, actual : String) -> Bool {
-		(left, right) = (affinity(wanted), affinity(actual))
+	fits = (wanted, actual) {
+		(wanted_affinity, actual_affinity) = (affinity(wanted), affinity(actual))
 		// Without its collation, a column of decimals would compare them as texts.
-		wanted == decimal_type
-		|> (#True()) { strings.to_lower(actual) == "decimaltext" }
-		 & (#False()) { left == right || right == "numeric" && { left == "integer" || left == "real" } }
+		@if(
+			wanted == decimal_type,
+			strings.to_lower(actual) == "decimaltext",
+			wanted_affinity == actual_affinity
+				|| actual_affinity == "numeric" && { wanted_affinity == "integer" || wanted_affinity == "real" },
+		)
 	},
 	// Times are compared as texts, so all of them have as many digits.
 	time    = "yyyy-MM-ddTHH:mm:ss.fffZ",
-	decimal = (number) { decimals.to_text(number) },
+	decimal = decimals.to_text,
 	text    = sql.quoted,
-	bytes   = (digits : String) -> String { "x'" <> digits <> "'" },
+	bytes   = (digits) { "x'" <> digits <> "'" },
 	// SQLite does not say of the key that it is never NULL.
 	columns      = "select name, type, \"notnull\" or pk > 0, pk > 0 from pragma_table_info(?)",
 	indexes      = "select i.name, i.\"unique\", c.name from pragma_index_list(?) i, pragma_index_info(i.name) c where not i.partial order by i.name, c.seqno",
 	foreign_keys = "select \"from\", \"table\", \"to\" from pragma_foreign_key_list(?)",
 	alters_keys  = #False(),
 	instead      = sql.on_conflict,
-	proposed     = (column : String) -> String { "excluded." <> column },
+	proposed     = (column) { "excluded." <> column },
 )
