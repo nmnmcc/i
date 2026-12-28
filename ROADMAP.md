@@ -94,7 +94,8 @@ Work outlives a program. `std/jobs` keeps jobs in the database until they are do
 schedule, and lets a job take steps that are not repeated and wait for days; `caches` keeps what a program computes.
 
 One command installs a release of `i` for Linux (glibc and musl), macOS, or Windows on x64 or ARM64, and `i upgrade`
-installs the latest one. Pushing a tag `v<version>` publishes a release once every platform has installed it.
+installs the latest one. Pushing a tag `v<version>` publishes a release once every platform has installed it. Nix builds
+`i` from source on Linux and macOS: a flake runs it and builds projects with it, and a devenv module adds it to a shell.
 
 The [style guide](style/README.md) says how i code is written. It is modeled on the Go Style Guide of Google, in three
 documents of which the first governs the others, and the i code of the repository follows it. The tests compile and

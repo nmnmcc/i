@@ -64,7 +64,81 @@ needs ICU (`libicu`, or `icu-libs` on Alpine). `i publish` needs the
 To remove `i`, delete `~/.i` and `~/.local/bin/i`; on Windows, run `cmd /c rmdir %USERPROFILE%\.i\dotnet`, which
 removes the link and not the SDK, then delete `%USERPROFILE%\.i` and take its directory out of your `PATH`.
 
-From a clone of the repository, with [devenv](https://devenv.sh):
+### Nix and devenv
+
+On Linux (x64 and Arm64), and on macOS with Apple silicon, Nix provides `i` with its .NET SDK. It builds `i` from source,
+which takes a few minutes the first time.
+
+```console
+$ nix run github:nmnmcc/i -- --version
+$ nix profile add github:nmnmcc/i
+```
+
+With [devenv](https://devenv.sh), add `i` to `devenv.yaml`:
+
+```yaml
+inputs:
+  i:
+    url: github:nmnmcc/i
+    flake: false
+imports:
+  - i/nix/devenv
+```
+
+and enable it in `devenv.nix`:
+
+```nix
+{
+  languages.i.enable = true;
+}
+```
+
+The shell then has `i`, git, and on Linux what `i publish` links with. `devenv update i` takes a newer `i`. To format the
+files of `i` that each commit changes, add `git-hooks.hooks.i-fmt.enable = true;`, after
+`devenv inputs add git-hooks github:cachix/git-hooks.nix --follows nixpkgs`.
+
+A flake takes the overlay, in which `i-lang` is the toolchain and `buildIProgram` builds a project, as `buildGoModule`
+builds one of Go:
+
+```nix
+{
+  inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
+  inputs.i.url = "github:nmnmcc/i";
+  inputs.i.inputs.nixpkgs.follows = "nixpkgs";
+
+  outputs =
+    { nixpkgs, i, ... }:
+    let
+      pkgs = nixpkgs.legacyPackages.x86_64-linux.extend i.overlays.default;
+    in
+    {
+      # 'nix develop': i, git, and zlib, which 'i publish' links with.
+      devShells.x86_64-linux.default = pkgs.mkShell {
+        packages = [ pkgs.i-lang pkgs.git ];
+        buildInputs = [ pkgs.zlib ];
+      };
+
+      # 'nix build': the program of the project beside this file.
+      packages.x86_64-linux.default = pkgs.buildIProgram {
+        pname = "hello";
+        version = "1.0.0";
+        src = ./.;
+        # The hash of what the project depends on, or null if it depends on nothing. With a dependency, set
+        # pkgs.lib.fakeHash, build, and take the hash that the error names.
+        depsHash = null;
+      };
+    };
+}
+```
+
+A program that `buildIProgram` builds runs on the .NET of Nix. A native program that `i publish` links in a Nix shell
+uses the libraries of the Nix store, so publish outside Nix for other machines. Visual Studio Code finds the `i` of a
+shell that it loads, such as with the direnv extension. `i upgrade` does not update an `i` of Nix: update it as you
+added it.
+
+### From a clone of the repository
+
+With [devenv](https://devenv.sh):
 
 ```console
 $ devenv shell

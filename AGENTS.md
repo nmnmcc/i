@@ -46,6 +46,8 @@ If the change makes or reverses a decision, change `DESIGN.md` as well.
 - Format i code with `i fmt`. The tests fail if a `.i` file of the repository is not formatted.
 - `dotnet test` must pass. Warnings are errors. The tests of `i publish` are skipped where the C compiler and linker
   of the platform are missing; change the compiler, the runtime, or the standard library with them present.
+- Nix builds the toolchain from the sources in [`nix/`](nix). After a change of its NuGet packages, write
+  `nix/deps.json` again, as `nix/package.nix` says.
 - Use an established library of the .NET and F# ecosystem before you write your own. The compiler uses FParsec and
   Tomlyn, the languages of foreign regions use Roslyn and FSharp.Compiler.Service, the command line uses Argu and StreamJsonRpc, and the
   tests use xunit and ILVerify.
