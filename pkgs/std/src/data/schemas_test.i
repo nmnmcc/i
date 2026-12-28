@@ -4,12 +4,12 @@
 (
 	std/collections/arrays,
 	(#Map) = std/collections/maps,
+	(if, show) = std/core,
 	(Bytes) = std/data/bytes,
 	std/data/encoding,
 	(Json) = std/data/json,
 	std/data/schemas,
 	std/data/strings,
-	(catch) = std/failures,
 	(#None, #Some, Option) = std/options,
 	(#Error, #Ok) = std/results,
 	std/system/time,
@@ -34,7 +34,7 @@
 	a_schema_of_a_type_reads_and_writes,
 	a_part_of_a_type_has_a_schema,
 	recursive_types_have_a_schema,
-	text_is_read,
+	what_cannot_be_decoded_is_raised,
 	a_schema_describes_its_shape,
 	named_data_is_defined_once,
 	cases_are_described,
@@ -69,16 +69,16 @@ shape = @schemas.of(
 	#Nowhere(),
 )
 
-#Page = [T](items = Array[T], next = Option[String])
+#Page = [A](items = Array[A], next = Option[String])
 
-page = [T](item : schemas.#Schema[T]) {
+page = [A](item : schemas.#Schema[A]) {
 	@schemas.of(#Page(items = schemas.array(item), next = schemas.optional(schemas.string)))
 }
 
-#Loaded = [T](value = T)
+#Loaded = [A](value = A)
 #Missing = (message = String)
 
-outcome = [T](item : schemas.#Schema[T]) {
+outcome = [A](item : schemas.#Schema[A]) {
 	@schemas.of(#Loaded(value = item), #Missing(message = schemas.string))
 }
 
@@ -114,9 +114,9 @@ simple_values_are_read_and_written = () {
 integers_are_numbers_without_a_fraction = () {
 	testing.equal(through(schemas.int, "-9223372036854775808"), "-9223372036854775808")
 	testing.equal(through(schemas.int, "2.0"), "2")
-	testing.equal(through(schemas.int, "1.5"), "$: Expected an integer, but found 1.5.")
-	testing.equal(through(schemas.int, "1e30"), "$: Expected an integer, but found 1.0e30.")
-	testing.equal(through(schemas.int, "9223372036854775808"), "$: Expected an integer, but found 9.223372036854776e18.")
+	testing.equal(through(schemas.int, "1.5"), "$: Expected an integer, but found '1.5'.")
+	testing.equal(through(schemas.int, "1e30"), "$: Expected an integer, but found '1.0e30'.")
+	testing.equal(through(schemas.int, "9223372036854775808"), "$: Expected an integer, but found '9.223372036854776e18'.")
 }
 
 members_are_read_and_written = () {
@@ -166,7 +166,10 @@ sets_are_objects_and_arrays = () {
 	testing.equal(schemas.parse(pair, "[1, \"one\"]"), (1, "one"))
 	testing.equal(through(pair, "[1, 'one']"), "[1,'one']")
 	testing.equal(through(pair, "[1]"), "$: Expected 2 elements, but found 1.")
-	testing.equal(through(pair, "['one', 1]"), "$[0]: Expected an integer, but found a string.\n$[1]: Expected a string, but found an integer.")
+	testing.equal(
+		through(pair, "['one', 1]"),
+		"$[0]: Expected an integer, but found a string.\n$[1]: Expected a string, but found an integer.",
+	)
 }
 
 a_nominal_type_with_one_position_is_what_it_holds = () {
@@ -179,7 +182,10 @@ constraints_are_checked = () {
 	id = schemas.string |> schemas.pattern("^[a-z]+-[0-9]+$")
 	testing.equal(through(id, "'user-12'"), "'user-12'")
 	testing.equal(through(id, "'12'"), "$: Expected a string that matches ^[a-z]+-[0-9]+$.")
-	testing.equal(schemas.validate(id, "user-12\n") |> results.is_error, #True())
+	testing.equal(
+		schemas.validate(id, "user-12\n"),
+		#Error(arrays.of(schemas.#Issue(path = "$", message = "Expected a string that matches ^[a-z]+-[0-9]+$."))),
+	)
 	// A pair of surrogates is one character.
 	testing.equal(through(schemas.string |> schemas.max_length(1), "'😀'"), "'😀'")
 	testing.equal(through(schemas.string |> schemas.max_length(1), "'ab'"), "$: Expected at most 1 character.")
@@ -191,15 +197,19 @@ constraints_are_checked = () {
 a_dictionary_has_any_names = () {
 	scores = schemas.dictionary(schemas.int)
 	testing.equal(schemas.parse(scores, "{\"b\": 2, \"a\": 1}"), maps.from_array(arrays.of(("a", 1), ("b", 2))))
-	testing.equal(through(scores, "{'ada': 1, 'grace hopper': '2'}"), "$['grace hopper']: Expected an integer, but found a string.")
+	testing.equal(
+		through(scores, "{'ada': 1, 'grace hopper': '2'}"),
+		"$['grace hopper']: Expected an integer, but found a string.",
+	)
 }
 
 values_are_transformed = () {
 	doubled = schemas.transform(schemas.int, (n) { n * 2 }, (n) { n / 2 })
-	testing.equal((schemas.parse(doubled, "4"), through(doubled, "4")), (8, "4"))
+	testing.equal(schemas.parse(doubled, "4"), 8)
+	testing.equal(through(doubled, "4"), "4")
 	positive = schemas.transform_or_fail(
 		schemas.int,
-		(n : Int) { n > 0 |> (#True()) { #Ok(n) } & (#False()) { #Error("Expected a positive number.") } },
+		(n) { @if(n > 0, #Ok(n), #Error("Expected a positive number.")) },
 		(n : Int) { n },
 	)
 	testing.equal((through(positive, "4"), through(positive, "-4")), ("4", "$: Expected a positive number."))
@@ -210,8 +220,11 @@ cases_are_told_apart = () {
 		through(schemas.array(shape), "[{'$type': 'Circle', 'radius': 1}, 'Nowhere', {'$type': 'Nowhere'}]"),
 		"[{'$type':'Circle','radius':1.0},'Nowhere','Nowhere']",
 	)
-	testing.equal(schemas.parse(shape, "{\"$type\": \"Rectangle\", \"width\": 2, \"height\": 3}"), #Rectangle(width = 2.0, height = 3.0))
-	testing.equal(through(shape, "{'$type': 'Oval'}"), "$: Expected one of Circle, Rectangle, Nowhere, but found Oval.")
+	testing.equal(
+		schemas.parse(shape, "{\"$type\": \"Rectangle\", \"width\": 2, \"height\": 3}"),
+		#Rectangle(width = 2.0, height = 3.0),
+	)
+	testing.equal(through(shape, "{'$type': 'Oval'}"), "$: Expected one of Circle, Rectangle, Nowhere, but found 'Oval'.")
 	testing.equal(through(shape, "{'radius': 1}"), "$: Expected a member '$type' that is one of Circle, Rectangle, Nowhere.")
 	testing.equal(through(shape, "1"), "$: Expected a string or an object, but found an integer.")
 }
@@ -294,32 +307,42 @@ recursive_types_have_a_schema = () {
 	testing.equal(through(@schemas.of[#Tree](), text), text)
 	testing.equal(through(@schemas.of[Rose[Int]](), text), text)
 	testing.equal(schemas.json_schema(@schemas.of[#Tree]()), schemas.json_schema(tree()))
-	testing.equal(schemas.parse(@schemas.of[#Even](), "{\"next\": {\"next\": {}}}"), #Even(next = #Some(#Odd(next = #Some(#Even(next = #None()))))))
+	testing.equal(
+		schemas.parse(@schemas.of[#Even](), "{\"next\": {\"next\": {}}}"),
+		#Even(next = #Some(#Odd(next = #Some(#Even(next = #None()))))),
+	)
 }
 
-text_is_read = () {
-	schemas.#Invalid(issues) = testing.raises(() { schemas.decode(point, json.object()) })
-	testing.equal(schemas.report(issues), "$.x: This member is required.\n$.y: This member is required.")
-	testing.equal(testing.raises(() { schemas.parse(schemas.string, "{") }) |> (json.#InvalidJson(line = line, ..)) { line } & (_) { 0 }, 1)
+what_cannot_be_decoded_is_raised = () {
+	testing.equal(
+		testing.raises(() { schemas.decode(point, json.object()) }),
+		schemas.#Invalid(issues = arrays.of(
+			schemas.#Issue(path = "$.x", message = "This member is required."),
+			schemas.#Issue(path = "$.y", message = "This member is required."),
+		)),
+	)
+	testing.raises(() { schemas.parse(schemas.string, "{") })
+	|> (json.#InvalidJson(line = line, ..)) { testing.equal(line, 1) }
+	 & (other : schemas.#Invalid) { testing.fail("Expected 'json.#InvalidJson', but got " <> show(other) <> ".") }
 }
 
-typed = (name : String) -> json.Json { json.object(type = name) }
+type_schema = (name : String) -> json.Json { json.object(type = name) }
 
 a_schema_describes_its_shape = () {
-	testing.equal(schemas.json_schema(schemas.array(schemas.int)), json.object(type = "array", items = typed("integer")))
+	testing.equal(schemas.json_schema(schemas.array(schemas.int)), json.object(type = "array", items = type_schema("integer")))
 	testing.equal(
 		schemas.json_schema(schemas.dictionary(schemas.int)),
-		json.object(("type", "object"), ("additionalProperties", typed("integer"))),
+		json.object(("type", "object"), ("additionalProperties", type_schema("integer"))),
 	)
 	testing.equal(
 		schemas.json_schema(schemas.optional(schemas.string)),
-		json.object(("anyOf", arrays.of(typed("string"), typed("null")))),
+		json.object(("anyOf", arrays.of(type_schema("string"), type_schema("null")))),
 	)
 	testing.equal(
 		schemas.json_schema(@schemas.of((schemas.int, schemas.string))),
 		json.object(
 			("type", "array"),
-			("prefixItems", arrays.of(typed("integer"), typed("string"))),
+			("prefixItems", arrays.of(type_schema("integer"), type_schema("string"))),
 			("items", #False()),
 			("minItems", 2),
 		),
@@ -352,7 +375,7 @@ named_data_is_defined_once = () {
 			("$defs", json.object(("Tree", json.object(
 				type = "object",
 				properties = json.object(
-					value    = typed("integer"),
+					value    = type_schema("integer"),
 					children = json.object(type = "array", items = reference),
 				),
 				required = arrays.of("value", "children"),
@@ -375,7 +398,7 @@ cases_are_described = () {
 		arrays.at(cases, 0),
 		json.object(
 			type       = "object",
-			properties = json.object(("$type", json.object(enum = arrays.of("Circle"))), ("radius", typed("number"))),
+			properties = json.object(("$type", json.object(enum = arrays.of("Circle"))), ("radius", type_schema("number"))),
 			required   = arrays.of("$type", "radius"),
 		),
 	)
@@ -383,31 +406,54 @@ cases_are_described = () {
 
 // Variables of the environment and parameters of a request are text.
 text_becomes_json_by_the_shape = () {
-	of = [A](codec : schemas.#Schema[A], text : String) { schemas.from_text(codec.shape, text) }
-	testing.equal((of(schemas.string, "1"), of(schemas.int, "1"), of(schemas.int, "x")), ("1", 1, "x"))
-	testing.equal((of(schemas.float, "1"), of(schemas.float, "NaN")), (1.0, "NaN"))
-	testing.equal((of(schemas.bool, "true"), of(schemas.bool, "yes")), (#True(), "yes"))
-	testing.equal(of(schemas.array(schemas.int), "1, 2"), arrays.of(1, 2))
-	testing.equal(of(schemas.array(schemas.int), " "), arrays.of())
-	testing.equal(of(schemas.optional(schemas.int), "3"), 3)
-	testing.equal(of(schemas.one_of(1, 2), "2"), 2)
-	testing.equal(of(point, "{\"x\": 1}"), json.object(x = 1))
+	from_text = [A](codec : schemas.#Schema[A], text : String) { schemas.from_text(codec.shape, text) }
+	testing.equal(
+		(from_text(schemas.string, "1"), from_text(schemas.int, "1"), from_text(schemas.int, "x")),
+		("1", 1, "x"),
+	)
+	testing.equal((from_text(schemas.float, "1"), from_text(schemas.float, "NaN")), (1.0, "NaN"))
+	testing.equal((from_text(schemas.bool, "true"), from_text(schemas.bool, "yes")), (#True(), "yes"))
+	testing.equal(from_text(schemas.array(schemas.int), "1, 2"), arrays.of(1, 2))
+	testing.equal(from_text(schemas.array(schemas.int), " "), arrays.of())
+	testing.equal(from_text(schemas.optional(schemas.int), "3"), 3)
+	testing.equal(from_text(schemas.one_of(1, 2), "2"), 2)
+	testing.equal(from_text(point, "{\"x\": 1}"), json.object(x = 1))
 }
 
+// What 'schemas.parse' raises for a value that is wrong as a whole.
+invalid = (message : String) { schemas.#Invalid(issues = arrays.of(schemas.#Issue(path = "$", message = message))) }
+
 a_value_of_another_kind_is_named = () {
-	issue = [A](codec : schemas.#Schema[A], text : String) {
-		catch(() { schemas.parse(codec, text) }) |> (#Error(schemas.#Invalid(issues))) { arrays.at(issues, 0).message } & (_) { "" }
-	}
-	testing.equal(issue(schemas.bool, "1"), "Expected a boolean, but found an integer.")
-	testing.equal(issue(schemas.string, "true"), "Expected a string, but found a boolean.")
-	testing.equal(issue(schemas.array(schemas.int), "{}"), "Expected an array, but found an object.")
-	testing.equal(issue(schemas.dictionary(schemas.int), "[]"), "Expected an object, but found an array.")
-	testing.equal(issue(@schemas.of((schemas.int, schemas.int)), "\"a\""), "Expected an array, but found a string.")
+	testing.equal(
+		testing.raises(() { schemas.parse(schemas.bool, "1") }),
+		invalid("Expected a boolean, but found an integer."),
+	)
+	testing.equal(
+		testing.raises(() { schemas.parse(schemas.string, "true") }),
+		invalid("Expected a string, but found a boolean."),
+	)
+	testing.equal(
+		testing.raises(() { schemas.parse(schemas.array(schemas.int), "{}") }),
+		invalid("Expected an array, but found an object."),
+	)
+	testing.equal(
+		testing.raises(() { schemas.parse(schemas.dictionary(schemas.int), "[]") }),
+		invalid("Expected an object, but found an array."),
+	)
+	testing.equal(
+		testing.raises(() { schemas.parse(@schemas.of((schemas.int, schemas.int)), "\"a\"") }),
+		invalid("Expected an array, but found a string."),
+	)
+	missing = schemas.as_case(@schemas.of(#Missing(message = schemas.string)))
+	testing.equal(
+		testing.raises(() { schemas.parse(missing, "\"Loaded\"") }),
+		invalid("Expected 'Missing', but found 'Loaded'."),
+	)
 }
 
 a_choice_can_be_of_any_simple_kind = () {
 	codec = schemas.one_of("a", 1, 2.5, #True())
-	arrays.each(arrays.of("\"a\"", "1", "2.5", "true"), (text) {
+	testing.each(arrays.of("\"a\"", "1", "2.5", "true"), (text) {
 		testing.equal(schemas.stringify(codec, schemas.parse(codec, text)), text)
 	})
 	testing.equal(
@@ -421,11 +467,14 @@ a_sequence_describes_its_size = () {
 		schemas.json_schema(schemas.array(schemas.anything) |> schemas.min_items(1) |> schemas.max_items(3)),
 		json.object(("type", "array"), ("items", json.object()), ("minItems", 1), ("maxItems", 3)),
 	)
-	testing.equal(schemas.json_schema(schemas.bool), typed("boolean"))
+	testing.equal(schemas.json_schema(schemas.bool), type_schema("boolean"))
 }
 
 two_kinds_of_data_can_have_one_name = () {
-	pair = @schemas.of((left = schemas.named(schemas.int, "Size"), right = schemas.named(schemas.string, "Size", identity = "text")))
+	pair = @schemas.of((
+		left  = schemas.named(schemas.int, "Size"),
+		right = schemas.named(schemas.string, "Size", identity = "text"),
+	))
 	(described, defined) = schemas.json_schemas(arrays.of(pair.shape), "#/$defs/")
 	testing.equal(maps.keys(defined), arrays.of("Size", "Size2"))
 	testing.equal(arrays.length(described), 1)

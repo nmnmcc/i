@@ -43,7 +43,7 @@ json_is_written = () {
 	value = json.object(b = arrays.of(1, 2.0, 1.0e30, #True(), json.#Null()), a = "\"é\"\n")
 	testing.equal(json.stringify(value), "{\"a\":\"\\\"é\\\"\\n\",\"b\":[1,2.0,1E+30,true,null]}")
 	testing.equal(json.stringify("\"é😀☃\u{1}"), "\"\\\"é😀☃\\u0001\"")
-	testing.check(testing.panics(() { json.stringify(math.nan) }) != "", "It says something.")
+	testing.equal(testing.panics(() { json.stringify(math.nan) }), "json.stringify: JSON has no NaN.")
 }
 
 json_is_written_on_lines = () {
@@ -95,12 +95,12 @@ values_have_kinds = () {
 
 a_mistake_has_a_place = () {
 	cases = arrays.of(
-		("", 1, 1),
-		("{\n  \"a\": tru }", 2, 11),
-		("[1, 2", 1, 6),
-		("[\"é\", x]", 1, 7),
-		("[1,\n\"é\", 1e999]", 2, 6),
-		("1 2", 1, 3),
+		(text = "", line = 1, column = 1),
+		(text = "{\n  \"a\": tru }", line = 2, column = 11),
+		(text = "[1, 2", line = 1, column = 6),
+		(text = "[\"é\", x]", line = 1, column = 7),
+		(text = "[1,\n\"é\", 1e999]", line = 2, column = 6),
+		(text = "1 2", line = 1, column = 3),
 	)
 	testing.each(cases, ((text, line, column)) {
 		found = testing.raises(() { json.parse(text) })

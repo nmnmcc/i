@@ -1,13 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-i-runtime-exception
 // See RUNTIME-EXCEPTION for the additional permission for your programs.
 
-// The part of 'std/data/decimals' that 'std/data/schemas' needs as well: the type and its operations. It cannot be in
-// 'std/data/decimals', whose schema needs 'std/data/schemas'. It has the name of that module, which is what messages call
-// its type.
+// The type of a decimal number and its operations, which 'std/data/decimals' exports. Not for other packages: import
+// 'std/data/decimals'.
 
 (
 	std/collections/arrays,
-	(show) = std/core,
+	(if, show) = std/core,
 	(csharp) = std/languages,
 	(#None, #Some, Option) = std/options,
 )
@@ -38,35 +37,41 @@
 	sum,
 )
 
-// A decimal number, which has every digit that is written: there is no rounding but where 'divide' and 'round' say so.
-// Its parts are its sign, the power of ten above its first digit, and its digits without zeros at the end, written so
-// that the parts order as the numbers do. So '==', 'compare', sorting, and maps need nothing of their own: of a negative
-// number the power is negated, each digit is 9 minus the digit, and ':', which follows '9', ends them.
+// 'std/data/schemas' needs these as well, so they cannot be in 'std/data/decimals', whose schema needs
+// 'std/data/schemas'. The module has the name of that one, which is what messages call its type.
+
+// The keys of a '#Decimal' are its sign, the power of ten above its first digit, and its digits without zeros at the
+// end, written so that the keys order as the numbers do: of a negative number the power is negated, each digit is 9
+// minus the digit, and ':', which follows '9', ends them. So '==', 'compare', sorting, and maps need nothing of their
+// own.
+
+// A #Decimal is a decimal number with every digit that is written: there is no rounding but where 'divide' and 'round'
+// say so.
 #Decimal = (Int, Int, String)
 
-// How 'round' and 'divide' round: to the nearest number with the places, and from a half away from zero ('#HalfUp') or
-// to the even one of the two ('#HalfEven'); or to the one toward zero ('#Down'), toward minus infinity ('#Floor'), or
-// toward plus infinity ('#Ceiling').
+// Rounding is how 'round' and 'divide' round: to the nearest number with the places, and from a half away from zero
+// ('#HalfUp') or to the even one of the two ('#HalfEven'); or to the one toward zero ('#Down'), toward minus infinity
+// ('#Floor'), or toward plus infinity ('#Ceiling').
+Rounding = #HalfUp | #HalfEven | #Down | #Floor | #Ceiling
+
 #HalfUp = ()
 #HalfEven = ()
 #Down = ()
 #Floor = ()
 #Ceiling = ()
-Rounding = #HalfUp | #HalfEven | #Down | #Floor | #Ceiling
 
 --- csharp pure
 using System;
 using System.Collections.Immutable;
 using System.Globalization;
 using System.Numerics;
-using System.Threading.Tasks;
 
 // The most digits that a number can have before or after the point, so that a short text cannot take all the memory.
-private const int Range = 200_000;
+private const int MaxDigits = 200_000;
 
 private static readonly BigInteger Ten = 10;
 
-public static Option<(long, long, string)> Parsed(string text)
+public static Option<(long, long, string)> ParseParts(string text)
 {
     var at = 0;
     var negative = false;
@@ -91,7 +96,7 @@ public static Option<(long, long, string)> Parsed(string text)
     if (at != text.Length) return new None();
     var digits = (whole + fraction).TrimStart('0');
     if (digits.Length == 0) return new Some<(long, long, string)>((0, 0, ""));
-    if (digits.Length > Range || Math.Abs(exponent) > Range) return new None();
+    if (digits.Length > MaxDigits || Math.Abs(exponent) > MaxDigits) return new None();
     exponent -= fraction.Length;
     var coefficient = BigInteger.Parse(digits, CultureInfo.InvariantCulture);
     return new Some<(long, long, string)>(Encoded(negative ? -coefficient : coefficient, exponent));
@@ -99,7 +104,7 @@ public static Option<(long, long, string)> Parsed(string text)
 
 public static (long, long, string) FromInteger(long number) => Encoded(number, 0);
 
-public static Option<long> Whole((long, long, string) value)
+public static Option<long> ToWhole((long, long, string) value)
 {
     var (coefficient, exponent) = Decoded(value);
     // The last digit of a number with a fraction is not zero.
@@ -108,9 +113,9 @@ public static Option<long> Whole((long, long, string) value)
     return whole < long.MinValue || whole > long.MaxValue ? new None() : new Some<long>((long)whole);
 }
 
-public static double Nearest((long, long, string) value) => double.Parse(Written(value), CultureInfo.InvariantCulture);
+public static double NearestFloat((long, long, string) value) => double.Parse(PlainText(value), CultureInfo.InvariantCulture);
 
-public static string Written((long, long, string) value)
+public static string PlainText((long, long, string) value)
 {
     var (sign, first, digits) = value;
     if (sign == 0) return "0";
@@ -121,9 +126,10 @@ public static string Written((long, long, string) value)
     return minus + digits[..(int)first] + "." + digits[(int)first..];
 }
 
-public static string Formatted((long, long, string) value, long places, long rounding)
+public static string FixedText((long, long, string) value, long places, long rounding)
 {
-    var text = Written(Rounded(value, places, rounding));
+    CheckPlaces(places, "format");
+    var text = PlainText(Rounded(value, places, rounding));
     if (places <= 0) return text;
     var point = text.IndexOf('.');
     var written = point < 0 ? 0 : text.Length - point - 1;
@@ -155,9 +161,10 @@ public static (long, long, string) Quotient((long, long, string) a, (long, long,
     var (y, j) = Decoded(b);
     if (y.IsZero) throw new InvalidOperationException("decimals.divide: division by zero.");
     // The quotient with the places is 'x / y' times this power of ten, as a whole number.
-    var shift = i - j + Places(places);
-    if (shift >= 0) x *= Power(shift);
-    else y *= Power(-shift);
+    CheckPlaces(places, "divide");
+    var shift = i - j + places;
+    if (shift >= 0) x *= PowerOfTen(shift);
+    else y *= PowerOfTen(-shift);
     return Encoded(Divided(x, y, rounding), -places);
 }
 
@@ -170,9 +177,10 @@ public static (long, long, string) Opposite((long, long, string) value)
 public static (long, long, string) Rounded((long, long, string) value, long places, long rounding)
 {
     var (coefficient, exponent) = Decoded(value);
-    var dropped = -Places(places) - exponent;
+    CheckPlaces(places, "round");
+    var dropped = -places - exponent;
     if (dropped <= 0) return value;
-    return Encoded(Divided(coefficient, Power(dropped), rounding), -places);
+    return Encoded(Divided(coefficient, PowerOfTen(dropped), rounding), -places);
 }
 
 public static (long, long, string) Total(ImmutableArray<(long, long, string)> values)
@@ -187,17 +195,21 @@ public static (long, long, string) Total(ImmutableArray<(long, long, string)> va
     return Encoded(sum, exponent);
 }
 
-private static long Places(long places) =>
-    places >= -Range && places <= Range ? places : throw new InvalidOperationException("decimal: there are too many places.");
+// Stops the program if 'places' is beyond 'MaxDigits', in the name of the function 'decimals.<function>'.
+private static void CheckPlaces(long places, string function)
+{
+    if (places < -MaxDigits || places > MaxDigits)
+        throw new InvalidOperationException($"decimals.{function}: there are too many places.");
+}
 
-private static BigInteger Power(long exponent) => BigInteger.Pow(Ten, checked((int)exponent));
+private static BigInteger PowerOfTen(long exponent) => BigInteger.Pow(Ten, checked((int)exponent));
 
 private static (BigInteger, BigInteger, long) Aligned((BigInteger, long) a, (BigInteger, long) b)
 {
     var (x, i) = a;
     var (y, j) = b;
     var exponent = Math.Min(i, j);
-    return (x * Power(i - exponent), y * Power(j - exponent), exponent);
+    return (x * PowerOfTen(i - exponent), y * PowerOfTen(j - exponent), exponent);
 }
 
 // 'n / d' rounded to a whole number as 'rounding' says: 0 to 4 for the cases of 'Rounding' in their order.
@@ -246,77 +258,80 @@ private static string Complement(string digits) =>
 
 --- i
 
-// The number that a text writes, such as "12.50", "-3", or "1.5e3", if it writes one. Spaces and separators of
-// thousands are not a part of a number.
-parse = (text : String) -> Option[#Decimal] {
-	parsed(text)
-	|> (#Some(found)) { #Some(made(found)) }
-	 & (#None()) { #None() }
-}
+// parse returns the number that a text writes, such as "12.50", "-3", or "1.5e3", or '#None' if it writes none. Spaces
+// and separators of thousands are not a part of a number, and a number with more than 200,000 digits, or with an
+// exponent beyond 200,000, is not read.
+parse = (text : String) -> Option[#Decimal] { options.map(parse_parts(text), from_parts) }
 
-// The number that a text writes, such as 'decimals.of("12.50")'. A text that writes none stops the program.
+// of returns the number that 'text' writes, as 'parse' reads it, such as 'decimals.of("12.50")'. It stops the program
+// if the text writes none.
 of = (text : String) -> #Decimal {
 	parse(text)
-	|> (#Some(found)) { found }
-	 & (#None()) { panic("decimals.of: " <> show(text) <> " is not a decimal number.") }
+	|> (#Some(number)) { number }
+	 & (#None()) { panic("decimals.of: '" <> text <> "' is not a decimal number.") }
 }
 
-from_int = (number : Int) -> #Decimal { made(from_integer(number)) }
+// from_int returns the decimal of a whole number.
+from_int = (number : Int) -> #Decimal { from_parts(from_integer(number)) }
 
-// The number as an 'Int', if it has no fraction and an 'Int' can hold it.
-to_int = (value : #Decimal) -> Option[Int] { whole(parts(value)) }
+// to_int returns the number as an 'Int', or '#None' if it has a fraction or an 'Int' cannot hold it.
+to_int = (value : #Decimal) -> Option[Int] { to_whole(parts(value)) }
 
-// The nearest 'Float', which loses the digits that it cannot hold.
-to_float = (value : #Decimal) -> Float { nearest(parts(value)) }
+// to_float returns the nearest 'Float', which loses the digits that it cannot hold.
+to_float = (value : #Decimal) -> Float { nearest_float(parts(value)) }
 
-// The number with all its digits and without an exponent, such as "-0.5" or "1500".
-to_text = (value : #Decimal) -> String { written(parts(value)) }
+// to_text returns the number with all its digits and without an exponent, such as "-0.5" or "1500".
+to_text = (value : #Decimal) -> String { plain_text(parts(value)) }
 
-// The number rounded to this many places, with zeros up to them, such as "12.50".
+// format returns the number rounded to 'places' places after the point, with zeros up to them, such as "12.50".
+// Negative places round to tens, hundreds, and so on. It stops the program if there are more than 200,000 places.
 format = (value : #Decimal, places : Int, rounding : Rounding = #HalfUp()) -> String {
-	formatted(parts(value), places, code(rounding))
+	fixed_text(parts(value), places, code_of(rounding))
 }
 
-add = (first : #Decimal, second : #Decimal) -> #Decimal { made(sum_of(parts(first), parts(second))) }
+// add returns the exact sum of the numbers.
+add = (first : #Decimal, second : #Decimal) -> #Decimal { from_parts(sum_of(parts(first), parts(second))) }
 
-subtract = (first : #Decimal, second : #Decimal) -> #Decimal { made(difference(parts(first), parts(second))) }
+// subtract returns 'first' minus 'second', exactly.
+subtract = (first : #Decimal, second : #Decimal) -> #Decimal { from_parts(difference(parts(first), parts(second))) }
 
-multiply = (first : #Decimal, second : #Decimal) -> #Decimal { made(product(parts(first), parts(second))) }
+// multiply returns the exact product of the numbers.
+multiply = (first : #Decimal, second : #Decimal) -> #Decimal { from_parts(product(parts(first), parts(second))) }
 
-// The quotient rounded to this many places. Dividing by zero stops the program.
+// divide returns the quotient rounded to 'places' places. It stops the program if the divisor is zero, or if there are
+// more than 200,000 places.
 divide = (dividend : #Decimal, divisor : #Decimal, places : Int, rounding : Rounding = #HalfUp()) -> #Decimal {
-	made(quotient(parts(dividend), parts(divisor), places, code(rounding)))
+	from_parts(quotient(parts(dividend), parts(divisor), places, code_of(rounding)))
 }
 
-negate = (value : #Decimal) -> #Decimal { made(opposite(parts(value))) }
+// negate returns the number with the other sign.
+negate = (value : #Decimal) -> #Decimal { from_parts(opposite(parts(value))) }
 
-abs = (value : #Decimal) -> #Decimal { sign(value) < 0 |> (#True()) { negate(value) } & (#False()) { value } }
+// abs returns the number without its sign.
+abs = (value : #Decimal) -> #Decimal { @if(sign(value) < 0, negate(value), value) }
 
-// -1, 0, or 1, as the number is below, equal to, or above zero.
+// sign returns -1, 0, or 1, as the number is below, equal to, or above zero.
 sign = (#Decimal(sign, _, _)) -> Int { sign }
 
-// The number rounded to this many places after the point. Negative places round to tens, hundreds, and so on.
+// round returns the number rounded to 'places' places after the point. Negative places round to tens, hundreds, and so
+// on. It stops the program if there are more than 200,000 places.
 round = (value : #Decimal, places : Int = 0, rounding : Rounding = #HalfUp()) -> #Decimal {
-	made(rounded(parts(value), places, code(rounding)))
+	from_parts(rounded(parts(value), places, code_of(rounding)))
 }
 
-// The sum of the numbers, which is zero for none.
-sum = (values : Array[#Decimal]) -> #Decimal {
-	made(total(arrays.map(values, parts)))
-}
+// sum returns the exact sum of the numbers, which is zero for none.
+sum = (values : Array[#Decimal]) -> #Decimal { from_parts(total(arrays.map(values, parts))) }
 
-// What 'show' writes for a number.
+// to_source is what 'show' writes for a number.
 to_source = (value : #Decimal) -> String { "decimals.of(" <> show(to_text(value)) <> ")" }
 
 parts = (#Decimal(sign, power, digits)) -> (Int, Int, String) { (sign, power, digits) }
 
-made = (found : (Int, Int, String)) -> #Decimal { #Decimal(found.0, found.1, found.2) }
+from_parts = (values : (Int, Int, String)) -> #Decimal { #Decimal(..values) }
 
-code = (rounding : Rounding) -> Int {
-	rounding
-	|> (#HalfUp()) { 0 }
-	 & (#HalfEven()) { 1 }
-	 & (#Down()) { 2 }
-	 & (#Floor()) { 3 }
-	 & (#Ceiling()) { 4 }
-}
+code_of : (Rounding) -> Int =
+	  (#HalfUp()) { 0 }
+	& (#HalfEven()) { 1 }
+	& (#Down()) { 2 }
+	& (#Floor()) { 3 }
+	& (#Ceiling()) { 4 }

@@ -4,7 +4,7 @@
 (
 	std/collections/arrays,
 	std/collections/maps,
-	(show) = std/core,
+	(not, show) = std/core,
 	std/data/bytes,
 	std/data/json,
 	std/data/math,
@@ -27,6 +27,7 @@
 	a_pattern_has_texts,
 	a_pattern_without_texts_stops_the_program,
 	a_check_that_accepts_nothing_stops_the_program,
+	a_schema_that_refuses_its_own_shape_stops_the_program,
 	every_format_has_texts,
 	a_mistake_in_a_pattern_is_named,
 )
@@ -37,7 +38,7 @@ Tree = #Leaf | #Node
 
 tree = () -> schemas.#Schema[Tree] { @schemas.of(#Node(left = schemas.lazy(tree), right = schemas.lazy(tree)), #Leaf(schemas.int)) }
 
-// One of each kind of data, which the tests of the library also use.
+// One of each kind of data.
 everything = @schemas.of((
 	number   = schemas.int,
 	ratio    = schemas.float,
@@ -62,15 +63,21 @@ everything = @schemas.of((
 simplest = random.#Random(below = (_) { 0 })
 
 many = [A](described : schemas.#Schema[A], count : Int = 500) <- (_ : random.#Random) -> Array[A] {
-	arrays.init(count, (_ : Int) { samples.of(described) })
+	arrays.init(count, (_) { samples.of(described) })
 }
 
 the_simplest_choices_give_the_simplest_value = () {
-	found = samples.of(everything) <- (simplest)
-	testing.equal((found.number, found.ratio, found.flag, found.text), (0, 0.0, #False(), ""))
-	testing.equal((found.data, found.any, found.list, found.by_name), (bytes.empty(), json.#Null(), arrays.of(), maps.empty()))
-	testing.equal((found.pair, found.choice, found.usual, found.children), ((0, ""), "a", 3, #None()))
-	testing.equal((time.format(found.moment), found.short, found.few, found.even), ("1970-01-01T00:00:00Z", "aa", arrays.of(0), 0))
+	value = samples.of(everything) <- (simplest)
+	testing.equal((value.number, value.ratio, value.flag, value.text), (0, 0.0, #False(), ""))
+	testing.equal(
+		(value.data, value.any, value.list, value.by_name),
+		(bytes.empty(), json.#Null(), arrays.of(), maps.empty()),
+	)
+	testing.equal((value.pair, value.choice, value.usual, value.children), ((0, ""), "a", 3, #None()))
+	testing.equal(
+		(time.format(value.moment), value.short, value.few, value.even),
+		("1970-01-01T00:00:00Z", "aa", arrays.of(0), 0),
+	)
 	testing.equal(samples.of(schemas.int |> schemas.minimum(5)) <- (simplest), 5)
 	testing.equal(samples.of(schemas.int |> schemas.maximum(-5)) <- (simplest), -5)
 }
@@ -80,26 +87,34 @@ a_schema_accepts_its_samples = () { testing.equal(arrays.length(many(everything)
 
 samples_are_varied = () {
 	texts = many(schemas.string)
-	testing.each(arrays.of("a", "\"", "\n", "\u{0}", "é", "😀"), (part : String) {
-		testing.check(arrays.exists(texts, (text) { strings.contains(text, part) }), "No text contains it.")
+	testing.each(arrays.of("a", "\"", "\n", "\u{0}", "é", "😀"), (part) {
+		testing.check(arrays.exists(texts, (text) { strings.contains(text, part) }), "No text contains '" <> part <> "'.")
 	})
 	lists = many(schemas.array(schemas.int))
-	testing.check(arrays.exists(lists, (list) { arrays.is_empty(list) }), "An array can be empty.")
-	testing.check(arrays.exists(lists, (list) { arrays.length(list) > 20 }), "An array can be long.")
-	small = many(schemas.int)
-	testing.check(arrays.count(small, (n) { math.max(n, 0 - math.max(n, -100)) <= 100 }) > 50, "Small numbers are not rare.")
+	testing.check(arrays.exists(lists, arrays.is_empty), "No array is empty.")
+	testing.check(arrays.exists(lists, (list) { arrays.length(list) > 20 }), "No array has more than 20 elements.")
+	numbers = many(schemas.int)
+	small = arrays.count(numbers, (n) { math.max(n, 0 - math.max(n, -100)) <= 100 })
+	testing.check(small > 50, "Only " <> show(small) <> " of the numbers are small.")
 	// The same choices give the same values.
 	draw = () { random.seeded(1, () { many(everything, count = 3) }) }
 	testing.equal(draw(), draw())
 }
 
 numbers_reach_their_bounds = () {
-	testing.each(arrays.of((math.min_int, math.max_int), (-3, 4), (7, 7), (5, math.max_int), (math.min_int, -5)), ((low, high)) {
-		found = many(schemas.int |> schemas.minimum(low) |> schemas.maximum(high))
-		testing.equal((arrays.min(found), arrays.max(found)), (#Some(low), #Some(high)))
+	bounds = arrays.of(
+		(low = math.min_int, high = math.max_int),
+		(low = -3, high = 4),
+		(low = 7, high = 7),
+		(low = 5, high = math.max_int),
+		(low = math.min_int, high = -5),
+	)
+	testing.each(bounds, ((low, high)) {
+		integers = many(schemas.int |> schemas.minimum(low) |> schemas.maximum(high))
+		testing.equal((arrays.min(integers), arrays.max(integers)), (#Some(low), #Some(high)))
 	})
-	found = many(schemas.float |> schemas.minimum(-1.5) |> schemas.maximum(0.25))
-	testing.equal((arrays.min(found), arrays.max(found)), (#Some(-1.5), #Some(0.25)))
+	floats = many(schemas.float |> schemas.minimum(-1.5) |> schemas.maximum(0.25))
+	testing.equal((arrays.min(floats), arrays.max(floats)), (#Some(-1.5), #Some(0.25)))
 }
 
 depth = (#Leaf(_)) -> Int { 0 } & (#Node(left = left, right = right)) -> Int { 1 + math.max(depth(left), depth(right)) }
@@ -107,7 +122,8 @@ depth = (#Leaf(_)) -> Int { 0 } & (#Node(left = left, right = right)) -> Int { 1
 recursive_data_comes_to_an_end = () {
 	depths = arrays.map(many(tree()), depth)
 	testing.equal(arrays.min(depths), #Some(0))
-	testing.check(arrays.max(depths) |> (#Some(most)) { most > 2 && most < 10 } & (#None()) { #False() }, "Some are deep.")
+	deepest = arrays.max(depths) |> options.default_value(0)
+	testing.check(deepest > 2 && deepest < 10, "The deepest tree has a depth of " <> show(deepest) <> ".")
 }
 
 a_pattern_has_texts = () {
@@ -129,58 +145,66 @@ a_pattern_has_texts = () {
 			"^x{,2}{$",
 			"^.$|^..$",
 		),
-		(pattern : String) {
-			found = many(schemas.string |> schemas.pattern(pattern), count = 50)
-			testing.check(arrays.all(found, (text) { regex.is_match(text, pattern) }), show(found))
+		(pattern) {
+			texts = many(schemas.string |> schemas.pattern(pattern), count = 50)
+			testing.equal(arrays.filter(texts, (text) { not(regex.is_match(text, pattern)) }), arrays.of())
 		},
 	)
 	// Text around the match is a part of what the pattern accepts.
 	around = many(schemas.string |> schemas.pattern("b"))
-	testing.check(arrays.exists(around, (text) { strings.length(text) > 3 }), "Something can be around it.")
+	testing.check(arrays.exists(around, (text) { strings.length(text) > 3 }), "No text has anything around the 'b'.")
 }
 
 a_pattern_without_texts_stops_the_program = () {
 	testing.each(
 		arrays.of(
-			("(a)\\1", "'\\1'"),
-			("\\p{L}", "'\\p'"),
-			("[^\\w\\W]", "a class that excludes every usual character"),
+			(pattern = "(a)\\1", construct = "'\\1'"),
+			(pattern = "\\p{L}", construct = "'\\p'"),
+			(pattern = "[^\\w\\W]", construct = "a class that excludes every usual character"),
 		),
-		((pattern, what)) {
+		((pattern, construct)) {
 			testing.equal(
 				testing.panics(() { samples.of(schemas.string |> schemas.pattern(pattern)) }),
-				"samples: no text is made for the pattern '" <> pattern <> "', because of " <> what <> ".",
+				"samples.of: no text is made for the pattern '" <> pattern <> "', because of " <> construct <> ".",
 			)
 		},
 	)
 }
 
 a_check_that_accepts_nothing_stops_the_program = () {
-	said = testing.panics(() { samples.of(schemas.int |> schemas.check((_) { #False() }, "Never.")) })
-	testing.check(strings.starts_with(said, "samples: a check of the schema refused 1,000 values in a row."), said)
+	testing.equal(
+		testing.panics(() { samples.of(schemas.int |> schemas.check((_) { #False() }, "Never.")) }),
+		"samples.of: a check of the schema refused 1,000 values in a row. Bounds or a pattern would guide the choice.",
+	)
+}
+
+a_schema_that_refuses_its_own_shape_stops_the_program = () {
+	odd = schemas.#Schema(shape = schemas.int.shape, read = schemas.string.read, write = schemas.string.write)
+	testing.equal(
+		testing.panics(() { samples.of(odd) }),
+		"samples.of: the schema does not accept what its shape says. $: Expected a string, but found an integer.",
+	)
 }
 
 every_format_has_texts = () {
-	testing.each(arrays.of("byte", "date", "date-time", "email", "uri", "uuid"), (name : String) {
-		found = many(schemas.string |> schemas.format(name))
-		testing.check(arrays.length(arrays.distinct(found)) > 50, show(found))
-		pattern = name
-			|> ("byte") { "^[A-Za-z0-9+/]*=*$" }
-			 & ("date") { "^\\d{4}-\\d\\d-\\d\\d$" }
-			 & ("date-time") { "^\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\d(\\.\\d+)?Z$" }
-			 & ("email") { "^[^@ ]+@[^@ ]+$" }
-			 & ("uri") { "^https?://[^ ]+$" }
-			 & (_) { "^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$" }
-		testing.check(arrays.all(found, (text) { regex.is_match(text, pattern) }), show(found))
+	formats = arrays.of(
+		(format = "byte", pattern = "^[A-Za-z0-9+/]*=*$"),
+		(format = "date", pattern = "^\\d{4}-\\d\\d-\\d\\d$"),
+		(format = "date-time", pattern = "^\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\d(\\.\\d+)?Z$"),
+		(format = "email", pattern = "^[^@ ]+@[^@ ]+$"),
+		(format = "uri", pattern = "^https?://[^ ]+$"),
+		(format = "uuid", pattern = "^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$"),
+	)
+	testing.each(formats, ((format, pattern)) {
+		texts = many(schemas.string |> schemas.format(format))
+		distinct = arrays.length(arrays.distinct(texts))
+		testing.check(distinct > 50, "Only " <> show(distinct) <> " of the texts differ.")
+		testing.equal(arrays.filter(texts, (text) { not(regex.is_match(text, pattern)) }), arrays.of())
 	})
 }
 
 a_mistake_in_a_pattern_is_named = () {
-	testing.each(
-		arrays.of("a)", "(a", "[a", "a\\", "(?P<n>a)"),
-		(pattern : String) {
-			message = testing.panics(() { samples.of(schemas.string |> schemas.pattern(pattern)) })
-			testing.check(strings.contains(message, pattern), message)
-		},
-	)
+	testing.each(arrays.of("a)", "(a", "[a", "a\\", "(?P<n>a)"), (pattern) {
+		testing.contains(testing.panics(() { samples.of(schemas.string |> schemas.pattern(pattern)) }), pattern)
+	})
 }

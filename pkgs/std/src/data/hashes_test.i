@@ -7,7 +7,6 @@
 	std/data/bytes,
 	std/data/encoding,
 	std/data/hashes,
-	std/data/strings,
 	std/testing,
 )
 
@@ -47,26 +46,30 @@ keyed_digests_are_those_of_the_standard = () {
 
 only_equal_digests_are_the_same = () {
 	digest = hashes.sha256("abc")
-	testing.check(hashes.is_same(digest, hashes.sha256("abc")), "They are digests of the same text.")
-	testing.check(not(hashes.is_same(digest, hashes.sha256("abd"))), "They are digests of different texts.")
-	testing.check(not(hashes.is_same(digest, bytes.from_array(arrays.of(1, 2)))), "A part is not the whole.")
+	testing.check(hashes.is_same(digest, hashes.sha256("abc")), "Two digests of 'abc' are not the same.")
+	testing.check(not(hashes.is_same(digest, hashes.sha256("abd"))), "The digests of 'abc' and 'abd' are the same.")
+	testing.check(not(hashes.is_same(digest, bytes.from_array(arrays.of(1, 2)))), "A digest is the same as two bytes.")
 }
 
 a_password_is_verified_against_its_hash = () {
 	first = hashes.hash_password("correct horse", iterations = 1000)
 	second = hashes.hash_password("correct horse", iterations = 1000)
-	testing.check(not(first == second), "Each hash has a salt of its own.")
-	testing.check(hashes.verify_password("correct horse", first), "The password is verified.")
-	testing.check(not(hashes.verify_password("correct horse ", first)), "Another password is not.")
-	testing.check(strings.starts_with(hashes.hash_password(""), "$pbkdf2-sha256$i=600000$"), "OWASP asks for 600,000.")
+	testing.not_equal(first, second)
+	testing.check(hashes.verify_password("correct horse", first), "The password of a hash is not verified.")
+	testing.check(not(hashes.verify_password("correct horse ", first)), "A password with a space more is verified.")
+	// OWASP asks for 600,000 iterations.
+	testing.contains(hashes.hash_password(""), "$pbkdf2-sha256$i=600000$")
 }
 
 // The test vectors of PBKDF2 with HMAC-SHA-256, for the password "password" and the salt "salt".
 password_hashes_are_those_of_pbkdf2 = () {
-	testing.check(hashes.verify_password("password", "$pbkdf2-sha256$i=1$c2FsdA$Eg+2z/z4syxD5yJSVsT4N6hlSMkszDVICAWYfLcL4Xs"), "One iteration.")
+	testing.check(
+		hashes.verify_password("password", "$pbkdf2-sha256$i=1$c2FsdA$Eg+2z/z4syxD5yJSVsT4N6hlSMkszDVICAWYfLcL4Xs"),
+		"The vector of one iteration is not verified.",
+	)
 	testing.check(
 		hashes.verify_password("password", "$pbkdf2-sha256$i=4096$c2FsdA$xeR41ZKIyEGqUw22hFxMjZYok6ABzk4RpJY4c6qYE0o"),
-		"4096 iterations.",
+		"The vector of 4096 iterations is not verified.",
 	)
 	testing.each(
 		arrays.of(
@@ -75,6 +78,6 @@ password_hashes_are_those_of_pbkdf2 = () {
 			"$pbkdf2-sha1$i=1$c2FsdA$Eg+2z/z4syxD5yJSVsT4N6hlSMkszDVICAWYfLcL4Xs",
 			"$pbkdf2-sha256$i=1$c2FsdA$",
 		),
-		(stored) { testing.check(not(hashes.verify_password("password", stored)), "Nothing else is verified.") },
+		(stored) { testing.check(not(hashes.verify_password("password", stored)), "'" <> stored <> "' was verified.") },
 	)
 }

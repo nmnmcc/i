@@ -6,11 +6,11 @@
 // made by ordinary functions; '@schemas.of' only writes the calls for data with names.
 //
 //     user = @schemas.of((name = schemas.string, born = schemas.int))
-//     someone = schemas.parse(user, "{\"name\": \"Ada\", \"born\": 1815}")     // (name = String, born = Int)
+//     someone = schemas.parse(user, "{\"name\": \"Ada\", \"born\": 1815}") // (name = String, born = Int)
 
 (
 	std/collections/arrays,
-	maps = (#Map) = std/collections/maps,
+	(#Map) = std/collections/maps,
 	(compare, if, not, show, to_float, to_int) = std/core,
 	binary = (Bytes) = std/data/bytes,
 	std/data/decimals/decimals,
@@ -27,68 +27,6 @@
 )
 
 (
-	of,
-	#Schema(..),
-	#Issue(..),
-	#Invalid(..),
-	string,
-	int,
-	float,
-	bool,
-	bytes,
-	instant,
-	duration,
-	decimal,
-	anything,
-	nothing,
-	array,
-	dictionary,
-	optional,
-	default,
-	one_of,
-	transform,
-	transform_or_fail,
-	check,
-	minimum,
-	maximum,
-	min_length,
-	max_length,
-	pattern,
-	min_items,
-	max_items,
-	describe,
-	format,
-	keyword,
-	named,
-	renamed,
-	camel_case,
-	lazy,
-	#Fields(..),
-	member,
-	record,
-	tuple,
-	#Variant(..),
-	variant,
-	tagged,
-	union,
-	as_case,
-	validate,
-	decode,
-	parse,
-	encode,
-	stringify,
-	report,
-	json_schema,
-	json_schemas,
-	plain,
-	members,
-	is_nothing,
-	is_small,
-	notes,
-	omissible,
-	shape_name,
-	from_text,
-	to_text,
 	Shape,
 	#Anything(..),
 	#Boolean(..),
@@ -118,6 +56,68 @@
 	#Default(..),
 	#Accepts(..),
 	#Keyword(..),
+	#Issue(..),
+	#Invalid(..),
+	#Schema(..),
+	#Fields(..),
+	#Variant(..),
+	string,
+	int,
+	float,
+	bool,
+	bytes,
+	anything,
+	array,
+	dictionary,
+	optional,
+	default,
+	one_of,
+	transform,
+	transform_or_fail,
+	check,
+	minimum,
+	maximum,
+	min_length,
+	max_length,
+	pattern,
+	min_items,
+	max_items,
+	describe,
+	format,
+	instant,
+	duration,
+	decimal,
+	keyword,
+	named,
+	lazy,
+	renamed,
+	camel_case,
+	member,
+	record,
+	nothing,
+	tuple,
+	variant,
+	tagged,
+	union,
+	as_case,
+	validate,
+	decode,
+	parse,
+	encode,
+	stringify,
+	report,
+	json_schema,
+	json_schemas,
+	plain,
+	shape_name,
+	members,
+	notes,
+	is_small,
+	is_nothing,
+	from_text,
+	to_text,
+	omissible,
+	of,
 )
 
 --- csharp pure
@@ -132,6 +132,12 @@ public static long Characters(string text)
 --- i
 // ---- Shapes: what a schema describes, as data ----
 
+// Shape is the shape of the data that a schema describes, from which documents and tables follow. A '#Noted' is a shape
+// with a note about it, and a '#Named' is one with a name in documents.
+Shape =
+	#Anything | #Boolean | #Integer | #Number | #Text | #Sequence | #Dictionary | #Nullable | #Object | #Tuple |
+	#Choice | #Union | #Named | #Lazy | #Noted
+
 #Anything = ()
 #Boolean = ()
 #Integer = ()
@@ -142,15 +148,20 @@ public static long Characters(string text)
 #Nullable = (Shape)
 #Object = (Array[(String, Shape)])
 #Tuple = (Array[Shape])
+// A #Choice is data that is one of the values.
 #Choice = (Array[Json])
 #Union = (Array[(String, Shape)])
+// A #Named has the name of its data and an identity, which tells apart data that has the same name.
 #Named = (String, String, Shape)
+// A #Lazy is a shape that is made when it is used, as that of recursive data is.
 #Lazy = (() -> Shape)
 #Noted = (Shape, Note)
 
-Shape =
-	#Anything | #Boolean | #Integer | #Number | #Text | #Sequence | #Dictionary | #Nullable | #Object | #Tuple |
-	#Choice | #Union | #Named | #Lazy | #Noted
+// Note is what a schema says about its shape: a description, bounds, a format, a default, a check, or a member of the
+// JSON Schema.
+Note =
+	#Description | #Minimum | #Maximum | #MinLength | #MaxLength | #Pattern | #MinItems | #MaxItems | #Format |
+	#Default | #Accepts | #Keyword
 
 #Description = (String)
 #Minimum = (Json)
@@ -162,30 +173,27 @@ Shape =
 #MaxItems = (Int)
 #Format = (String)
 #Default = (Json)
-// What a function decides, which no document can say.
+// An #Accepts is what a function decides, which no document can say.
 #Accepts = ((Json) -> Bool)
 #Keyword = (String, Json)
 
-Note =
-	#Description | #Minimum | #Maximum | #MinLength | #MaxLength | #Pattern | #MinItems | #MaxItems | #Format |
-	#Default | #Accepts | #Keyword
-
 // ---- Schemas ----
 
-// One thing that is wrong with a value, at a place such as '$.users[0].name'.
+// An #Issue is one thing that is wrong with a value, at a place such as '$.users[0].name'.
 #Issue = (path = String, message = String)
 
-// A value that a schema does not accept, with everything that is wrong with it.
+// An #Invalid says that a schema does not accept a value, with everything that is wrong with it.
 #Invalid = (issues = Array[#Issue])
 
-// 'read' takes a value, and 'write' is its reverse. The place of an issue starts at that value, and what reads a value
-// that contains it says where that is.
+// A #Schema describes data. 'read' makes a value of the program from JSON, and 'write' is its reverse. The place of an
+// issue starts at the value that is read, and what reads a value that contains it says where that is.
 #Schema = [A](
 	shape = Shape,
 	read  = (Json) -> Result[A, Array[#Issue]],
 	write = (A) -> Json,
 )
 
+// string is the schema of a text.
 string = #Schema(
 	shape = #Text(),
 	read = (value : Json) -> Result[String, Array[#Issue]] {
@@ -194,17 +202,19 @@ string = #Schema(
 	write = (text : String) -> Json { text },
 )
 
+// int is the schema of an integer. It accepts a number without a fraction.
 int = #Schema(
 	shape = #Integer(),
 	read = (value : Json) -> Result[Int, Array[#Issue]] {
 		value
 		|> (number : Int) { #Ok(number) }
-		 & (number : Float) { whole(number) }
+		 & (number : Float) { whole_number(number) }
 		 & (_) { mismatch(value, "an integer") }
 	},
 	write = (number : Int) -> Json { number },
 )
 
+// float is the schema of a number, which accepts an integer too.
 float = #Schema(
 	shape = #Number(),
 	read = (value : Json) -> Result[Float, Array[#Issue]] {
@@ -216,6 +226,7 @@ float = #Schema(
 	write = (number : Float) -> Json { number },
 )
 
+// bool is the schema of a Boolean.
 bool = #Schema(
 	shape = #Boolean(),
 	read = (value : Json) -> Result[Bool, Array[#Issue]] {
@@ -224,111 +235,112 @@ bool = #Schema(
 	write = (flag : Bool) -> Json { flag },
 )
 
-// Bytes, which JSON writes in Base64.
+// bytes is the schema of bytes, which JSON writes in Base64.
 bytes = #Schema(
 	shape = #Noted(#Text(), #Format("byte")),
 	read = (value : Json) -> Result[Bytes, Array[#Issue]] {
 		value
 		|> (text : String) {
 			encoding.from_base64(text)
-			|> (#Some(found)) { #Ok(found) }
-			 & (#None()) { failed("Expected bytes in Base64.") }
+			|> (#Some(data)) { #Ok(data) }
+			 & (#None()) { failure("Expected bytes in Base64.") }
 		}
 		 & (_) { mismatch(value, "a string") }
 	},
-	write = (data : Bytes) -> Json { encoding.to_base64(data) },
+	write = encoding.to_base64,
 )
 
-// Any JSON, as it is.
+// anything is the schema of any JSON, as it is.
 anything = #Schema(
 	shape = #Anything(),
 	read  = (value : Json) -> Result[Json, Array[#Issue]] { #Ok(value) },
 	write = (value : Json) -> Json { value },
 )
 
-// An array whose elements the given schema accepts.
+// array returns the schema of an array whose elements 'element' accepts.
 array = [A](element : #Schema[A]) -> #Schema[Array[A]] {
 	#Schema(
 		shape = #Sequence(element.shape),
 		read = (value : Json) -> Result[Array[A], Array[#Issue]] {
 			value
 			|> (items : Array[Json]) {
-				every(arrays.map_indexed(items, (index : Int, item : Json) -> Result[A, Array[#Issue]] {
-					read = element.read(item)
-					read |> (#Ok(_)) { read } & (#Error(issues)) { #Error(moved(issues, element_of(show(index)))) }
+				collect(arrays.map_indexed(items, (index, item) {
+					results.map_error(element.read(item), (issues) { moved(issues, element_path(show(index))) })
 				}))
 			}
 			 & (_) { mismatch(value, "an array") }
 		},
-		write = (values : Array[A]) -> Json { arrays.map(values, (item : A) -> Json { element.write(item) }) },
+		write = (values : Array[A]) -> Json { arrays.map(values, element.write) },
 	)
 }
 
-// An object with any names, each of whose members the given schema accepts.
+// dictionary returns the schema of an object with any names, each of whose members 'member' accepts.
 dictionary = [A](member : #Schema[A]) -> #Schema[#Map[String, A]] {
 	#Schema(
 		shape = #Dictionary(member.shape),
 		read = (value : Json) -> Result[#Map[String, A], Array[#Issue]] {
 			value
 			|> (members : #Map[String, Json]) {
-				read = arrays.map(maps.to_array(members), (pair : (String, Json)) -> Result[(String, A), Array[#Issue]] {
-					member.read(pair.1)
-					|> (#Ok(found)) { #Ok((pair.0, found)) }
-					 & (#Error(issues)) { #Error(moved(issues, member_of(pair.0))) }
+				read = arrays.map(maps.to_array(members), ((name, content)) {
+					member.read(content)
+					|> results.map((made) { (name, made) })
+					|> results.map_error((issues) { moved(issues, member_path(name)) })
 				})
-				results.map(every(read), (pairs : Array[(String, A)]) -> #Map[String, A] { maps.from_array(pairs) })
+				results.map(collect(read), maps.from_array)
 			}
 			 & (_) { mismatch(value, "an object") }
 		},
-		write = (values : #Map[String, A]) -> Json { maps.map(values, (item : A) -> Json { member.write(item) }) },
+		write = (values : #Map[String, A]) -> Json { maps.map(values, member.write) },
 	)
 }
 
-// A value that can be absent. 'null' and a member that is not there are '#None'.
+// optional returns the schema of a value that can be absent. 'null' and a member that is not there are '#None'.
 optional = [A](schema : #Schema[A]) -> #Schema[Option[A]] {
 	#Schema(
 		shape = #Nullable(schema.shape),
 		read = (value : Json) -> Result[Option[A], Array[#Issue]] {
 			value
 			|> (#Null()) { #Ok(#None()) }
-			 & (_) { results.map(schema.read(value), (found : A) -> Option[A] { #Some(found) }) }
+			 & (_) { results.map(schema.read(value), #Some) }
 		},
 		write = (option : Option[A]) -> Json {
-			option |> (#Some(found)) { schema.write(found) } & (#None()) { #Null() }
+			option |> (#Some(content)) { schema.write(content) } & (#None()) { #Null() }
 		},
 	)
 }
 
-// The given value where the data has none: for 'null' and for a member that is not there.
+// default returns 'schema' with 'value' where the data has none: for 'null' and for a member that is not there.
 default = [A](schema : #Schema[A], value : A) -> #Schema[A] {
 	#Schema(
 		shape = #Noted(schema.shape, #Default(schema.write(value))),
-		read = (found : Json) -> Result[A, Array[#Issue]] {
-			found |> (#Null()) { #Ok(value) } & (_) { schema.read(found) }
+		read = (document : Json) -> Result[A, Array[#Issue]] {
+			document |> (#Null()) { #Ok(value) } & (_) { schema.read(document) }
 		},
 		write = schema.write,
 	)
 }
 
-// One of the given strings or numbers. 'schemas.one_of("GET", "POST")' is a '#Schema["GET" | "POST"]'.
+// one_of returns the schema of one of the given strings, numbers, or Booleans: 'schemas.one_of("GET", "POST")' is a
+// '#Schema["GET" | "POST"]'. It stops the program for a value of another kind.
 one_of = [A](..values : A) -> #Schema[A] {
 	known = arrays.of(..values)
-	choices = arrays.map(known, (value : A) -> Json { literal(value) })
+	choices = arrays.map(known, literal)
 	#Schema(
 		shape = #Choice(choices),
 		read = (value : Json) -> Result[A, Array[#Issue]] {
-			arrays.find_index(choices, (choice : Json) -> Bool { choice == value })
+			arrays.find_index(choices, (choice) { choice == value })
 			|> (#Some(index)) { #Ok(arrays.at(known, index)) }
 			 & (#None()) {
-				expected = arrays.map(choices, (choice : Json) -> String { json.stringify(choice) }) |> strings.join(", ")
-				failed("Expected one of " <> expected <> ".")
+				expected = arrays.map(choices, (choice) { json.stringify(choice) }) |> strings.join(", ")
+				failure("Expected one of " <> expected <> ".")
 			 }
 		},
-		write = (value : A) -> Json { literal(value) },
+		write = literal,
 	)
 }
 
-// The same JSON as another type. 'to' makes the value of the program, and 'from' is its reverse.
+// transform returns a schema of the same JSON as another type. 'to' makes the value of the program, and 'from' is its
+// reverse.
 transform = [A, B](schema : #Schema[A], to : (A) -> B, from : (B) -> A) -> #Schema[B] {
 	#Schema(
 		shape = schema.shape,
@@ -337,127 +349,126 @@ transform = [A, B](schema : #Schema[A], to : (A) -> B, from : (B) -> A) -> #Sche
 	)
 }
 
-// As 'transform', but 'to' can refuse a value and say why.
+// transform_or_fail returns a schema as 'transform' does, but 'to' can refuse a value and say why.
 transform_or_fail = [A, B](schema : #Schema[A], to : (A) -> Result[B, String], from : (B) -> A) -> #Schema[B] {
 	judged(#Schema(
 		shape = schema.shape,
 		read = (value : Json) -> Result[B, Array[#Issue]] {
-			schema.read(value)
-			|> (#Ok(found)) {
-				to(found) |> (#Ok(made)) { #Ok(made) } & (#Error(message)) { failed(message) }
-			}
-			 & (#Error(issues)) { #Error(issues) }
+			results.flat_map(schema.read(value), (source) { results.map_error(to(source), root_issues) })
 		},
 		write = (value : B) -> Json { schema.write(from(value)) },
 	))
 }
 
-// Only the values that 'accepts' accepts. The message says what is expected.
+// check returns 'schema' with only the values that 'accepts' accepts. 'message' says what is expected.
 check = [A](schema : #Schema[A], accepts : (A) -> Bool, message : String) -> #Schema[A] {
-	judged(refined(schema, accepts, message))
+	judged(refined(schema, message, accepts))
 }
 
-refined = [A](schema : #Schema[A], accepts : (A) -> Bool, message : String) -> #Schema[A] {
+refined = [A](schema : #Schema[A], message : String, accepts : (A) -> Bool) -> #Schema[A] {
 	#Schema(
 		shape = schema.shape,
 		read = (value : Json) -> Result[A, Array[#Issue]] {
-			read = schema.read(value)
-			read |> (#Ok(found)) { @if(accepts(found), read, failed(message)) } & (#Error(_)) { read }
+			results.flat_map(schema.read(value), (made) { @if(accepts(made), #Ok(made), failure(message)) })
 		},
 		write = schema.write,
 	)
 }
 
-// At least the bound, by the order of 'compare'.
+// minimum returns 'schema' with only the values of at least 'bound', by the order of 'compare'.
 minimum = [A](schema : #Schema[A & Data], bound : A & Data) -> #Schema[A & Data] {
 	accepts = (value : A & Data) -> Bool { compare(value, bound) >= 0 }
-	constrained(schema, #Minimum(schema.write(bound)), accepts, "Expected at least " <> show(bound) <> ".")
+	constrained(schema, #Minimum(schema.write(bound)), "Expected at least " <> show(bound) <> ".", accepts)
 }
 
-// At most the bound.
+// maximum returns 'schema' with only the values of at most 'bound', by the order of 'compare'.
 maximum = [A](schema : #Schema[A & Data], bound : A & Data) -> #Schema[A & Data] {
 	accepts = (value : A & Data) -> Bool { compare(value, bound) <= 0 }
-	constrained(schema, #Maximum(schema.write(bound)), accepts, "Expected at most " <> show(bound) <> ".")
+	constrained(schema, #Maximum(schema.write(bound)), "Expected at most " <> show(bound) <> ".", accepts)
 }
 
-// A string of at least this many characters.
+// min_length returns 'schema' with only the strings of at least 'length' characters, as JSON Schema counts them.
 min_length = (schema : #Schema[String], length : Int) -> #Schema[String] {
 	accepts = (text : String) -> Bool { characters(text) >= length }
-	constrained(schema, #MinLength(length), accepts, "Expected at least " <> counted(length, "character") <> ".")
+	constrained(schema, #MinLength(length), "Expected at least " <> quantity(length, "character") <> ".", accepts)
 }
 
-// A string of at most this many characters.
+// max_length returns 'schema' with only the strings of at most 'length' characters, as JSON Schema counts them.
 max_length = (schema : #Schema[String], length : Int) -> #Schema[String] {
 	accepts = (text : String) -> Bool { characters(text) <= length }
-	constrained(schema, #MaxLength(length), accepts, "Expected at most " <> counted(length, "character") <> ".")
+	constrained(schema, #MaxLength(length), "Expected at most " <> quantity(length, "character") <> ".", accepts)
 }
 
-// A string that the regular expression matches. Write '^' and '$' to match all of it.
+// pattern returns 'schema' with only the strings that the regular expression matches. Write '^' and '$' to match all of
+// a string. An expression that is not valid stops the program when a string is checked.
 pattern = (schema : #Schema[String], expression : String) -> #Schema[String] {
 	accepts = (text : String) -> Bool { regex.is_match(text, expression) }
-	constrained(schema, #Pattern(expression), accepts, "Expected a string that matches " <> expression <> ".")
+	constrained(schema, #Pattern(expression), "Expected a string that matches " <> expression <> ".", accepts)
 }
 
-// An array of at least this many elements.
+// min_items returns 'schema' with only the arrays of at least 'count' elements.
 min_items = [A](schema : #Schema[Array[A]], count : Int) -> #Schema[Array[A]] {
 	accepts = (items : Array[A]) -> Bool { arrays.length(items) >= count }
-	constrained(schema, #MinItems(count), accepts, "Expected at least " <> counted(count, "element") <> ".")
+	constrained(schema, #MinItems(count), "Expected at least " <> quantity(count, "element") <> ".", accepts)
 }
 
-// An array of at most this many elements.
+// max_items returns 'schema' with only the arrays of at most 'count' elements.
 max_items = [A](schema : #Schema[Array[A]], count : Int) -> #Schema[Array[A]] {
 	accepts = (items : Array[A]) -> Bool { arrays.length(items) <= count }
-	constrained(schema, #MaxItems(count), accepts, "Expected at most " <> counted(count, "element") <> ".")
+	constrained(schema, #MaxItems(count), "Expected at most " <> quantity(count, "element") <> ".", accepts)
 }
 
-// What the data means, for its documentation.
+// describe returns 'schema' with 'description', which says what the data means, for its documentation.
 describe = [A](schema : #Schema[A], description : String) -> #Schema[A] { noted(schema, #Description(description)) }
 
-// The name of a format of JSON Schema, such as "email" or "uuid", for the documentation. It checks nothing.
+// format returns 'schema' with the name of a format of JSON Schema, such as "email" or "uuid", for the documentation.
+// It checks nothing.
 format = [A](schema : #Schema[A], name : String) -> #Schema[A] { noted(schema, #Format(name)) }
 
-// An instant of 'std/system/time', as a text of ISO 8601.
+// instant is the schema of an instant of 'std/system/time', as a text of ISO 8601.
 instant = string
 	|> format("date-time")
 	|> transform_or_fail(
 		(text : String) {
 			time.parse(text)
-			|> (#Some(found)) { #Ok(found) }
+			|> (#Some(moment)) { #Ok(moment) }
 			 & (#None()) { #Error("Expected a date and time, such as 2026-12-24T18:30:00Z.") }
 		},
-		(moment : time.#Instant) -> String { time.format(moment) },
+		time.format,
 	)
 
-// A duration of 'std/system/time', as a number of milliseconds.
+// duration is the schema of a duration of 'std/system/time', as a number of milliseconds.
 duration = int
 	|> transform(
 		(count : Int) -> time.#Duration { time.#Duration(milliseconds = count) },
 		(length : time.#Duration) -> Int { length.milliseconds },
 	)
 
-// A decimal of 'std/data/decimals', as a text, which keeps the digits that a number of JSON would lose.
+// decimal is the schema of a decimal of 'std/data/decimals', as a text, which keeps the digits that a number of JSON
+// would lose.
 decimal = string
 	|> format("decimal")
 	|> transform_or_fail(
 		(text : String) {
 			decimals.parse(text)
-			|> (#Some(found)) { #Ok(found) }
+			|> (#Some(number)) { #Ok(number) }
 			 & (#None()) { #Error("Expected a decimal number, such as \"12.50\".") }
 		},
-		(number : decimals.#Decimal) -> String { decimals.to_text(number) },
+		decimals.to_text,
 	)
 
-// Any other member of the JSON Schema of the data, such as "examples", "title", or one that a protocol defines. It checks
-// nothing.
+// keyword returns 'schema' with another member of the JSON Schema of the data, such as "examples", "title", or one that
+// a protocol defines. It checks nothing.
 keyword = [A](schema : #Schema[A], name : String, value : Json) -> #Schema[A] { noted(schema, #Keyword(name, value)) }
 
-// The name of the data in documents. A nominal type has the name of its constructor. 'identity' tells apart two kinds
-// of data that have the same name, such as types of two modules; a document numbers the later one.
+// named returns 'schema' with the name of the data in documents. A nominal type has the name of its constructor.
+// 'identity' tells apart two kinds of data that have the same name, such as types of two modules; a document numbers
+// the later one.
 named = [A](schema : #Schema[A], name : String, identity : String = name) -> #Schema[A] {
 	#Schema(shape = #Named(name, identity, schema.shape), read = schema.read, write = schema.write)
 }
 
-// A schema that is made when it is used, so that the schema of recursive data can refer to itself:
+// lazy returns a schema that is made when it is used, so that the schema of recursive data can refer to itself:
 // 'tree = () { @schemas.of(#Tree(children = schemas.array(schemas.lazy(tree)))) }'.
 lazy = [A](schema : () -> #Schema[A]) -> #Schema[A] {
 	#Schema(
@@ -467,42 +478,43 @@ lazy = [A](schema : () -> #Schema[A]) -> #Schema[A] {
 	)
 }
 
-// The same record, or cases, with other names for the members in JSON, which 'rename' makes of the names here. It is for
-// data of others, such as that of a service that writes "createdAt":
+// renamed returns the schema of a record, or of cases, with other names for the members in JSON, which 'rename' makes
+// of the names here. It is for data of others, such as that of a service that writes "createdAt":
 //
 //     event = @schemas.of((created_at = schemas.string)) |> schemas.renamed(schemas.camel_case)
 //
-// It does not change the members of these members, which have schemas of their own.
-renamed = [A](schema : #Schema[A], rename : (String) -> String) -> #Schema[A] {
+// It does not change the members of these members, which have schemas of their own. It stops the program for another
+// schema, or where two members get one name in JSON.
+renamed = [A, N](schema : #Schema[A], rename : (String) <- (..N) -> String) -> #Schema[A] {
 	(shape, names) = other_names(schema.shape, rename)
 	there = maps.from_array(names)
-	here = maps.from_array(arrays.map(names, (pair : (String, String)) -> (String, String) { (pair.1, pair.0) }))
+	here = maps.from_array(arrays.map(names, ((name, other)) { (other, name) }))
 	@if(
 		maps.size(there) == maps.size(here),
 		(),
 		panic("schemas.renamed: two members have the same name in JSON."),
 	)
-	with_names = (value : Json, names : #Map[String, String], others : (String) -> Bool) -> Json {
+	with_names = (value : Json, renames : #Map[String, String], keep : (String) -> Bool) -> Json {
 		value
-		|> (members : #Map[String, Json]) -> Json {
-			arrays.choose(maps.to_array(members), (member : (String, Json)) -> Option[(String, Json)] {
-				maps.get(names, member.0)
-				|> (#Some(name)) { #Some((name, member.1)) }
-				 & (#None()) { @if(others(member.0), #Some(member), #None()) }
+		|> (members : #Map[String, Json]) {
+			arrays.choose(maps.to_array(members), ((name, content)) {
+				maps.get(renames, name)
+				|> (#Some(new_name)) { #Some((new_name, content)) }
+				 & (#None()) { @if(keep(name), #Some((name, content)), #None()) }
 			})
 			|> maps.from_array
 		}
-		 & (_) -> Json { value }
+		 & (_) { value }
 	}
 	// The place of an issue is one in the JSON.
 	placed = (issue : #Issue) -> #Issue {
-		arrays.find(names, (pair : (String, String)) -> Bool {
-			start = "$." <> pair.0
+		arrays.find(names, ((name, _)) {
+			start = "$." <> name
 			rest = strings.skip(issue.path, strings.length(start))
 			strings.starts_with(issue.path, start) && arrays.contains(arrays.of("", ".", "["), strings.take(rest, 1))
 		})
-		|> (#Some((own, other))) {
-			#Issue(path = member_of(other) <> strings.skip(issue.path, strings.length(own) + 2), message = issue.message)
+		|> (#Some((name, other))) {
+			#Issue(path = member_path(other) <> strings.skip(issue.path, strings.length(name) + 2), message = issue.message)
 		}
 		 & (#None()) { issue }
 	}
@@ -510,20 +522,20 @@ renamed = [A](schema : #Schema[A], rename : (String) -> String) -> #Schema[A] {
 		shape = shape,
 		read = (value : Json) -> Result[A, Array[#Issue]] {
 			// A name that is only one here is not known there.
-			schema.read(with_names(value, here, (name : String) -> Bool { not(maps.contains_key(there, name)) }))
-			|> results.map_error((issues : Array[#Issue]) -> Array[#Issue] { arrays.map(issues, placed) })
+			schema.read(with_names(value, here, (name) { not(maps.contains_key(there, name)) }))
+			|> results.map_error((issues) { arrays.map(issues, placed) })
 		},
-		write = (value : A) -> Json { with_names(schema.write(value), there, (_ : String) -> Bool { #True() }) },
+		write = (value : A) -> Json { with_names(schema.write(value), there, (_) { #True() }) },
 	)
 }
 
 // The shape with other names for its members, and each name with the other one.
-other_names = (shape : Shape, rename : (String) -> String) -> (Shape, Array[(String, String)]) {
-	both = (members : Array[(String, Shape)]) -> Array[(String, String)] {
-		arrays.map(members, (member : (String, Shape)) -> (String, String) { (member.0, rename(member.0)) })
+other_names = [N](shape : Shape, rename : (String) <- (..N) -> String) -> (Shape, Array[(String, String)]) {
+	both = (members : Array[(String, Shape)]) {
+		arrays.map(members, ((name, _)) { (name, rename(name)) })
 	}
-	changed = (members : Array[(String, Shape)]) -> Array[(String, Shape)] {
-		arrays.map(members, (member : (String, Shape)) -> (String, Shape) { (rename(member.0), member.1) })
+	changed = (members : Array[(String, Shape)]) {
+		arrays.map(members, ((name, content)) { (rename(name), content) })
 	}
 	shape
 	|> (#Named(name, identity, inner)) {
@@ -536,120 +548,121 @@ other_names = (shape : Shape, rename : (String) -> String) -> (Shape, Array[(Str
 	 }
 	 & (#Object(members)) { (#Object(changed(members)), both(members)) }
 	 & (#Union(cases)) {
-		others = arrays.map(cases, (case : (String, Shape)) -> (String, Shape) { (case.0, other_names(case.1, rename).0) })
-		names = arrays.flat_map(cases, (case : (String, Shape)) -> Array[(String, String)] { other_names(case.1, rename).1 })
+		others = arrays.map(cases, ((name, content)) { (name, other_names(content, rename).0) })
+		names = arrays.flat_map(cases, ((_, content)) { other_names(content, rename).1 })
 		(#Union(others), arrays.distinct(names))
 	 }
 	 & (_) { panic("schemas.renamed: only a record and cases have members.") }
 }
 
-// A name as many write it in JSON: "created_at" is "createdAt".
+// camel_case returns a name as many write it in JSON: "created_at" is "createdAt".
 camel_case = (name : String) -> String {
 	parts = strings.split(name, "_")
 	first = arrays.at(parts, 0)
-	rest = arrays.map(arrays.skip(parts, 1), (part : String) -> String {
-		strings.to_upper(strings.take(part, 1)) <> strings.skip(part, 1)
-	})
+	rest = arrays.map(arrays.skip(parts, 1), (part) { strings.to_upper(strings.take(part, 1)) <> strings.skip(part, 1) })
 	first <> strings.join(rest, "")
 }
 
 // ---- Objects and tuples ----
 
-// The members of an object: their names and shapes, how to read them all, and how to write them. 'read' receives the
-// members and the place of a member with a name.
+// A #Fields is the members of an object: their names and shapes, how to read them all, and how to write them. 'read'
+// receives the members and the place of a member with a name.
 #Fields = [A](
 	shapes = Array[(String, Shape)],
 	read   = (#Map[String, Json], (String) -> String) -> Result[A, Array[#Issue]],
 	write  = (A) -> Array[(String, Json)],
 )
 
-// One of the members of an object, with the place of each. It can be absent if its schema is 'optional' or has a
-// 'default'.
-member = [A](
+// member returns the value of one of the members of an object, with the place of each. It can be absent if its schema
+// is 'optional' or has a 'default'.
+member = [A, N](
 	members : #Map[String, Json],
-	place   : (String) -> String,
+	place   : (String) <- (..N) -> String,
 	name    : String,
 	schema  : #Schema[A],
 ) -> Result[A, Array[#Issue]] {
-	found = maps.get(members, name)
+	content = maps.get(members, name)
 		|> (#Some(value)) { schema.read(value) }
-		 & (#None()) { @if(omissible(schema.shape), schema.read(#Null()), failed("This member is required.")) }
-	found |> (#Ok(_)) { found } & (#Error(issues)) { #Error(moved(issues, place(name))) }
+		 & (#None()) { @if(omissible(schema.shape), schema.read(#Null()), failure("This member is required.")) }
+	results.map_error(content, (issues) { moved(issues, place(name)) })
 }
 
-// An object with these members.
+// record returns the schema of an object with these members.
 record = [A](fields : #Fields[A]) -> #Schema[A] {
 	#Schema(
 		shape = #Object(fields.shapes),
 		read = (value : Json) -> Result[A, Array[#Issue]] {
 			value
-			|> (members : #Map[String, Json]) { fields.read(members, member_of) }
+			|> (members : #Map[String, Json]) { fields.read(members, member_path) }
 			 & (_) { mismatch(value, "an object") }
 		},
 		write = (value : A) -> Json { object_of(fields, value) },
 	)
 }
 
-// Data of which there is none, such as the body of a request that has none: an empty object.
+// nothing is the schema of data of which there is none, such as the body of a request that has none: an empty object.
 nothing = record(#Fields(
 	shapes = arrays.of(),
 	read   = (_ : #Map[String, Json], _ : (String) -> String) -> Result[(), Array[#Issue]] { #Ok(()) },
 	write  = (_ : ()) -> Array[(String, Json)] { arrays.of() },
 ))
 
-// As 'record', for data that JSON writes as an array. The names of the fields are the positions.
+// tuple returns a schema as 'record' does, for data that JSON writes as an array. The names of the fields are the
+// positions.
 tuple = [A](fields : #Fields[A]) -> #Schema[A] {
 	count = arrays.length(fields.shapes)
 	#Schema(
-		shape = #Tuple(arrays.map(fields.shapes, (entry : (String, Shape)) -> Shape { entry.1 })),
+		shape = #Tuple(arrays.map(fields.shapes, ((_, shape)) { shape })),
 		read = (value : Json) -> Result[A, Array[#Issue]] {
 			value
 			|> (items : Array[Json]) {
 				@if(
 					arrays.length(items) == count,
-					fields.read(positions(items), element_of),
-					failed("Expected " <> counted(count, "element") <> ", but found " <> show(arrays.length(items)) <> "."),
+					fields.read(positions(items), element_path),
+					failure("Expected " <> quantity(count, "element") <> ", but found " <> show(arrays.length(items)) <> "."),
 				)
 			}
 			 & (_) { mismatch(value, "an array") }
 		},
 		write = (value : A) -> Json {
-			arrays.map(fields.write(value), (entry : (String, Json)) -> Json { entry.1 })
+			arrays.map(fields.write(value), ((_, content)) { content })
 		},
 	)
 }
 
 // ---- Unions ----
 
-// One case of a union, with the name that the data gives it.
+// A #Variant is one case of a union, with the name that the data gives it.
 #Variant = [A](
 	name   = String,
 	shapes = Array[(String, Shape)],
 	read   = (#Map[String, Json]) -> Result[A, Array[#Issue]],
 )
 
-// The case with this name and these members.
+// variant returns the case with this name and these members.
 variant = [A](name : String, fields : #Fields[A]) -> #Variant[A] {
 	#Variant(
 		name   = name,
 		shapes = fields.shapes,
-		read   = (members : #Map[String, Json]) -> Result[A, Array[#Issue]] { fields.read(members, member_of) },
+		read   = (members : #Map[String, Json]) -> Result[A, Array[#Issue]] { fields.read(members, member_path) },
 	)
 }
 
-// How a case is written: its name if it has no members, and otherwise an object whose member '$type' is the name.
+// tagged returns how a case is written: its name if it has no members, and otherwise an object whose member '$type' is
+// the name.
 tagged = [A](name : String, fields : #Fields[A], value : A) -> Json {
 	@if(arrays.is_empty(fields.shapes), name, maps.insert(object_of(fields, value), "$type", name))
 }
 
-// Data that is one of several cases. 'write' matches on the value and calls 'tagged' for its case.
+// union returns the schema of data that is one of several cases. 'write' matches on the value and calls 'tagged' for
+// its case.
 union = [A](..variants : #Variant[A], write = write : (A) -> Json) -> #Schema[A] {
 	known = arrays.of(..variants)
-	names = arrays.map(known, (entry : #Variant[A]) -> String { entry.name }) |> strings.join(", ")
+	names = arrays.map(known, (entry : #Variant[A]) { entry.name }) |> strings.join(", ")
 	select = (name : String, members : #Map[String, Json]) -> Result[A, Array[#Issue]] {
-		arrays.find(known, (entry : #Variant[A]) -> Bool { entry.name == name })
+		arrays.find(known, (entry : #Variant[A]) { entry.name == name })
 		|> (#Some(entry)) { entry.read(members) }
-		 & (#None()) { failed("Expected one of " <> names <> ", but found " <> name <> ".") }
+		 & (#None()) { failure("Expected one of " <> names <> ", but found '" <> name <> "'.") }
 	}
 	#Schema(
 		shape = #Union(arrays.map(known, (entry : #Variant[A]) -> (String, Shape) {
@@ -661,7 +674,7 @@ union = [A](..variants : #Variant[A], write = write : (A) -> Json) -> #Schema[A]
 			 & (members : #Map[String, Json]) {
 				maps.get(members, "$type")
 				|> (#Some(name : String)) { select(name, members) }
-				 & (_) { failed("Expected a member '$type' that is one of " <> names <> ".") }
+				 & (_) { failure("Expected a member '$type' that is one of " <> names <> ".") }
 			 }
 			 & (_) { mismatch(value, "a string or an object") }
 		},
@@ -669,25 +682,25 @@ union = [A](..variants : #Variant[A], write = write : (A) -> Json) -> #Schema[A]
 	)
 }
 
-// The schema of a value of a nominal type as one of several cases: what it writes has the member '$type', as a union of
-// it and others writes it, or is its name if it has no members. So a case can be added later without changing how this
-// one is written, which 'std/rpc' does with the errors of a procedure. It also reads what has no '$type'. Another schema,
-// such as one of cases already, is returned as it is.
+// as_case returns the schema of a value of a nominal type as one of several cases: what it writes has the member
+// '$type', as a union of it and others writes it, or is its name if it has no members. So a case can be added later
+// without changing how this one is written, which 'std/rpc' does with the errors of a procedure. It also reads what has
+// no '$type'. Another schema, such as one of cases already, is returned as it is.
 as_case = [A](schema : #Schema[A]) -> #Schema[A] {
 	name = shape_name(schema.shape)
-	is_record = plain(schema.shape) |> (#Object(_)) { #True() } & (_) { #False() }
 	@if(
-		name == "" || not(is_record),
-		schema,
+		name != "" && options.is_some(members(schema.shape)),
 		#Schema(
 			shape = case_shape(schema.shape),
 			read = (document : Json) -> Result[A, Array[#Issue]] {
 				document
-				|> (text : String) { @if(text == name, schema.read(object()), failed("Expected " <> name <> ", but found " <> text <> ".")) }
-				 & (found : #Map[String, Json]) {
-					maps.get(found, "$type")
-					|> (#Some(other) ? other != name) { failed("Expected a member '$type' that is " <> name <> ".") }
-					 & (_) { schema.read(found) }
+				|> (text : String) {
+					@if(text == name, schema.read(object()), failure("Expected '" <> name <> "', but found '" <> text <> "'."))
+				}
+				 & (members : #Map[String, Json]) {
+					maps.get(members, "$type")
+					|> (#Some(other) ? other != name) { failure("Expected a member '$type' that is " <> name <> ".") }
+					 & (_) { schema.read(members) }
 				 }
 				 & (_) { schema.read(document) }
 			},
@@ -697,6 +710,7 @@ as_case = [A](schema : #Schema[A]) -> #Schema[A] {
 				 & (other) { other }
 			},
 		),
+		schema,
 	)
 }
 
@@ -706,7 +720,9 @@ case_shape = (shape : Shape) -> Shape {
 	|> (#Noted(inner, note)) -> Shape { #Noted(case_shape(inner), note) }
 	 & (#Named(name, identity, inner)) -> Shape {
 		plain(inner)
-		|> (#Object(found)) -> Shape { #Named(name, identity <> "$type", #Union(arrays.of((name, #Object(found))))) }
+		|> (#Object(entries)) -> Shape {
+			#Named(name, identity <> "$type", #Union(arrays.of((name, #Object(entries)))))
+		}
 		 & (_) -> Shape { shape }
 	 }
 	 & (_) -> Shape { shape }
@@ -714,100 +730,97 @@ case_shape = (shape : Shape) -> Shape {
 
 // ---- Using a schema ----
 
-// The value that the JSON describes, or everything that is wrong with it.
+// validate returns the value that the JSON describes, or everything that is wrong with it.
 validate = [A](schema : #Schema[A], value : Json) -> Result[A, Array[#Issue]] { schema.read(value) }
 
-// The value that the JSON describes. What is wrong with it is raised.
+// decode returns the value that the JSON describes. It raises '#Invalid' for JSON that the schema does not accept.
 decode = [A](schema : #Schema[A], value : Json) -> A {
 	validate(schema, value)
-	|> (#Ok(found)) { found }
+	|> (#Ok(made)) { made }
 	 & (#Error(issues)) { raise(#Invalid(issues = issues)) }
 }
 
-// The value that a text describes. Text that is not JSON, and JSON that the schema does not accept, are raised.
+// parse returns the value that a text describes. It raises 'json.#InvalidJson' for text that is not JSON, and
+// '#Invalid' for JSON that the schema does not accept.
 parse = [A](schema : #Schema[A], text : String) -> A { decode(schema, json.parse(text)) }
 
-// The JSON of a value.
+// encode returns the JSON of a value.
 encode = [A](schema : #Schema[A], value : A) -> Json { schema.write(value) }
 
-// The text of the JSON of a value. See 'json.stringify' for 'indent'.
+// stringify returns the text of the JSON of a value. See 'json.stringify' for 'indent'.
 stringify = [A](schema : #Schema[A], value : A, indent : String = "") -> String {
-	json.stringify(schema.write(value), indent)
+	json.stringify(schema.write(value), indent = indent)
 }
 
-// The issues as lines of text, such as '$.born: Expected an integer, but found a string.'.
+// report returns the issues as lines of text, such as '$.born: Expected an integer, but found a string.'.
 report = (issues : Array[#Issue]) -> String {
-	arrays.map(issues, (issue : #Issue) -> String { issue.path <> ": " <> issue.message }) |> strings.join("\n")
+	arrays.map(issues, (issue) { issue.path <> ": " <> issue.message }) |> strings.join("\n")
 }
 
 // ---- JSON Schema ----
 
-// The shape of the data as a JSON Schema (2020-12). Named data is defined once, under '$defs'.
+// json_schema returns the shape of the data as a JSON Schema (2020-12). Named data is defined once, under '$defs'.
 json_schema = [A](schema : #Schema[A]) -> Json {
-	(body, state) = document(schema.shape, (prefix = "#/$defs/", definitions = maps.empty(), keys = maps.empty()))
-	@if(maps.is_empty(state.definitions), body, maps.insert(body, "$defs", state.definitions))
+	(body, registry) = document(schema.shape, (prefix = "#/$defs/", definitions = maps.empty(), keys = maps.empty()))
+	@if(maps.is_empty(registry.definitions), body, maps.insert(body, "$defs", registry.definitions))
 }
 
-// The JSON Schemas of several shapes, which refer to named data as 'prefix' and a key, and the definitions of those
-// keys. A document of another kind, such as OpenAPI, keeps them where 'prefix' says.
+// json_schemas returns the JSON Schemas of several shapes, which refer to named data as 'prefix' and a key, and the
+// definitions of those keys. A document of another kind, such as OpenAPI, keeps them where 'prefix' says.
 json_schemas = (shapes : Array[Shape], prefix : String) -> (Array[Json], #Map[String, Json]) {
-	(found, state) = documents(shapes, (prefix = prefix, definitions = maps.empty(), keys = maps.empty()))
-	(found, state.definitions)
+	(bodies, registry) = documents(shapes, (prefix = prefix, definitions = maps.empty(), keys = maps.empty()))
+	(bodies, registry.definitions)
 }
 
 // Where definitions are referred to, the definitions that a document needs so far, and the key of each by the identity
 // of its data.
-Found = (prefix = String, definitions = #Map[String, Json], keys = #Map[String, String])
+Registry = (prefix = String, definitions = #Map[String, Json], keys = #Map[String, String])
 
 // The schema of a shape, and the definitions that it and the earlier ones need.
-document = (shape : Shape, found : Found) -> (#Map[String, Json], Found) {
+document = (shape : Shape, registry : Registry) -> (#Map[String, Json], Registry) {
 	shape
-	|> (#Anything()) { (object(), found) }
-	 & (#Boolean()) { (typed("boolean"), found) }
-	 & (#Integer()) { (typed("integer"), found) }
-	 & (#Number()) { (typed("number"), found) }
-	 & (#Text()) { (typed("string"), found) }
+	|> (#Anything()) { (object(), registry) }
+	 & (#Boolean()) { (type_schema("boolean"), registry) }
+	 & (#Integer()) { (type_schema("integer"), registry) }
+	 & (#Number()) { (type_schema("number"), registry) }
+	 & (#Text()) { (type_schema("string"), registry) }
 	 & (#Sequence(element)) {
-		(inner, more) = document(element, found)
-		(maps.insert(typed("array"), "items", inner), more)
+		(inner, more) = document(element, registry)
+		(maps.insert(type_schema("array"), "items", inner), more)
 	 }
 	 & (#Dictionary(member)) {
-		(inner, more) = document(member, found)
-		(maps.insert(typed("object"), "additionalProperties", inner), more)
+		(inner, more) = document(member, registry)
+		(maps.insert(type_schema("object"), "additionalProperties", inner), more)
 	 }
 	 & (#Nullable(inner)) {
-		(written, more) = document(inner, found)
-		(object(("anyOf", arrays.of(written, typed("null")))), more)
+		(body, more) = document(inner, registry)
+		(object(("anyOf", arrays.of(body, type_schema("null")))), more)
 	 }
-	 & (#Object(members)) { object_schema(members, found) }
+	 & (#Object(members)) { object_schema(members, registry) }
 	 & (#Tuple(items)) {
-		(written, more) = documents(items, found)
+		(bodies, more) = documents(items, registry)
 		count = arrays.length(items)
-		body = object(("type", "array"), ("prefixItems", written), ("items", #False()), ("minItems", count))
+		body = object(("type", "array"), ("prefixItems", bodies), ("items", #False()), ("minItems", count))
 		(body, more)
 	 }
-	 & (#Choice(values)) { (object(("enum", values)), found) }
-	 & (#Union(cases) ? arrays.length(cases) == 1) { case_schema(arrays.at(cases, 0).0, arrays.at(cases, 0).1, found) }
+	 & (#Choice(values)) { (object(("enum", values)), registry) }
+	 & (#Union(cases) ? arrays.length(cases) == 1) { case_schema(arrays.at(cases, 0).0, arrays.at(cases, 0).1, registry) }
 	 & (#Union(cases)) {
-		(written, more) = arrays.fold(
-			cases,
-			(arrays.of(), found),
-			(state : (Array[Json], Found), entry : (String, Shape)) -> (Array[Json], Found) {
-				(body, after) = case_schema(entry.0, entry.1, state.1)
-				(arrays.append(state.0, arrays.of(body)), after)
-			},
-		)
-		(object(("oneOf", written)), more)
+		(bodies, more) = arrays.fold(cases, (arrays.of(), registry), ((bodies, earlier), (name, content)) {
+			(body, after) = case_schema(name, content, earlier)
+			(arrays.append(bodies, arrays.of(body)), after)
+		})
+		(object(("oneOf", bodies)), more)
 	 }
 	 & (#Named(name, identity, inner)) {
-		maps.get(found.keys, identity)
-		|> (#Some(key)) { (reference(found.prefix, key), found) }
-		 & (#None()) { define(free_key(name, found.definitions), identity, inner, found) }
+		maps.get(registry.keys, identity)
+		|> (#Some(key)) { (reference(registry.prefix, key), registry) }
+		 & (#None()) { define(free_key(name, registry.definitions), identity, inner, registry) }
 	 }
-	 & (#Lazy(later)) { document(later(), found) }
+	 & (#Lazy(later)) { document(later(), registry) }
 	 & (#Noted(inner, note)) {
-		(body, more) = document(inner, found)
-		(documented(note) |> (#Some(member)) { maps.insert(body, member.0, member.1) } & (#None()) { body }, more)
+		(body, more) = document(inner, registry)
+		(keyword_of(note) |> (#Some((key, value))) { maps.insert(body, key, value) } & (#None()) { body }, more)
 	 }
 }
 
@@ -816,58 +829,54 @@ reference = (prefix : String, key : String) -> #Map[String, Json] { object(("$re
 // The name, or the name with the first number that no other data has.
 free_key = (name : String, definitions : #Map[String, Json], number : Int = 1) -> String {
 	key = @if(number == 1, name, name <> show(number))
-	@if(maps.contains_key(definitions, key), free_key(name, definitions, number + 1), key)
+	@if(maps.contains_key(definitions, key), free_key(name, definitions, number = number + 1), key)
 }
 
 // The key is taken before the definition is made, so that data can refer to itself.
-define = (key : String, identity : String, shape : Shape, found : Found) -> (#Map[String, Json], Found) {
+define = (key : String, identity : String, shape : Shape, registry : Registry) -> (#Map[String, Json], Registry) {
 	taken = (
-		prefix      = found.prefix,
-		definitions = maps.insert(found.definitions, key, object()),
-		keys        = maps.insert(found.keys, identity, key),
+		prefix      = registry.prefix,
+		definitions = maps.insert(registry.definitions, key, object()),
+		keys        = maps.insert(registry.keys, identity, key),
 	)
 	(body, more) = document(shape, taken)
 	completed = (prefix = more.prefix, definitions = maps.insert(more.definitions, key, body), keys = more.keys)
-	(reference(found.prefix, key), completed)
+	(reference(registry.prefix, key), completed)
 }
 
-documents = (shapes : Array[Shape], found : Found) -> (Array[Json], Found) {
-	arrays.fold(
-		shapes,
-		(arrays.of(), found),
-		(state : (Array[Json], Found), shape : Shape) -> (Array[Json], Found) {
-			(body, more) = document(shape, state.1)
-			(arrays.append(state.0, arrays.of(body)), more)
-		},
-	)
+documents = (shapes : Array[Shape], registry : Registry) -> (Array[Json], Registry) {
+	arrays.fold(shapes, (arrays.of(), registry), ((bodies, earlier), shape) {
+		(body, more) = document(shape, earlier)
+		(arrays.append(bodies, arrays.of(body)), more)
+	})
 }
 
-object_schema = (members : Array[(String, Shape)], found : Found) -> (#Map[String, Json], Found) {
-	(written, more) = documents(arrays.map(members, (entry : (String, Shape)) -> Shape { entry.1 }), found)
-	names = arrays.map(members, (entry : (String, Shape)) -> String { entry.0 })
-	required = arrays.filter(members, (entry : (String, Shape)) -> Bool { not(omissible(entry.1)) })
+object_schema = (members : Array[(String, Shape)], registry : Registry) -> (#Map[String, Json], Registry) {
+	(bodies, more) = documents(arrays.map(members, ((_, shape)) { shape }), registry)
+	names = arrays.map(members, ((name, _)) { name })
+	required = arrays.filter(members, ((_, shape)) { not(omissible(shape)) })
 	body = object(
 		("type", "object"),
-		("properties", maps.from_array(arrays.zip(names, written))),
-		("required", arrays.map(required, (entry : (String, Shape)) -> Json { entry.0 })),
+		("properties", maps.from_array(arrays.zip(names, bodies))),
+		("required", arrays.map(required, ((name, _)) { name })),
 	)
 	(body, more)
 }
 
-case_schema = (name : String, shape : Shape, found : Found) -> (#Map[String, Json], Found) {
+case_schema = (name : String, shape : Shape, registry : Registry) -> (#Map[String, Json], Registry) {
 	shape
 	|> (#Object(members)) {
 		@if(
 			arrays.is_empty(members),
-			(object(("const", name)), found),
-			object_schema(arrays.append(arrays.of(("$type", #Choice(arrays.of(name)))), members), found),
+			(object(("const", name)), registry),
+			object_schema(arrays.append(arrays.of(("$type", #Choice(arrays.of(name)))), members), registry),
 		)
 	}
-	 & (_) { document(shape, found) }
+	 & (_) { document(shape, registry) }
 }
 
 // What a document says of a note, if it can say it.
-documented : (Note) -> Option[(String, Json)] =
+keyword_of : (Note) -> Option[(String, Json)] =
 	  (#Description(text)) { #Some(("description", text)) }
 	& (#Minimum(bound)) { #Some(("minimum", bound)) }
 	& (#Maximum(bound)) { #Some(("maximum", bound)) }
@@ -883,57 +892,57 @@ documented : (Note) -> Option[(String, Json)] =
 
 object = (..members : (String, Json)) -> #Map[String, Json] { maps.from_array(arrays.of(..members)) }
 
-typed = (name : String) -> #Map[String, Json] { object(("type", name)) }
+type_schema = (name : String) -> #Map[String, Json] { object(("type", name)) }
 
 // ---- Text ----
 
-// The shape without its name and its constraints.
-plain = (shape : Shape) -> Shape {
-	shape
-	|> (#Named(_, _, inner)) { plain(inner) }
-	 & (#Noted(inner, _)) { plain(inner) }
-	 & (_) { shape }
-}
+// plain returns the shape without its name and its notes.
+plain : (Shape) -> Shape =
+	  (#Named(_, _, inner)) { plain(inner) }
+	& (#Noted(inner, _)) { plain(inner) }
+	& (shape) { shape }
 
-// The name of the data, or an empty text if it has none.
-shape_name = (shape : Shape) -> String {
-	shape |> (#Named(name, _, _)) { name } & (#Noted(inner, _)) { shape_name(inner) } & (_) { "" }
-}
+// shape_name returns the name of the data, or an empty text if it has none.
+shape_name : (Shape) -> String =
+	  (#Named(name, _, _)) { name }
+	& (#Noted(inner, _)) { shape_name(inner) }
+	& (_) { "" }
 
-// The members of a record, and '#None' for a shape that is not one.
+// members returns the members of a record, or '#None' for a shape that is not one.
 members = (shape : Shape) -> Option[Array[(String, Shape)]] {
-	plain(shape) |> (#Object(found)) { #Some(found) } & (_) { #None() }
+	plain(shape) |> (#Object(entries)) { #Some(entries) } & (_) { #None() }
 }
 
-// The notes of a shape, of which the outermost come first.
-notes = (shape : Shape) -> Array[Note] {
-	shape
-	|> (#Noted(inner, note)) { arrays.append(arrays.of(note), notes(inner)) }
-	 & (#Named(_, _, inner)) { notes(inner) }
-	 & (_) { arrays.of() }
-}
+// notes returns the notes of a shape, of which the outermost come first.
+notes : (Shape) -> Array[Note] =
+	  (#Noted(inner, note)) { arrays.append(arrays.of(note), notes(inner)) }
+	& (#Named(_, _, inner)) { notes(inner) }
+	& (_) { arrays.of() }
 
-// Whether the shape is that of an integer whose bounds say that it has 32 bits.
+// is_small reports whether the shape is that of an integer whose bounds say that it has 32 bits.
 is_small = (shape : Shape) -> Bool {
-	found = notes(shape)
-	least = arrays.exists(found, (#Minimum(bound : Int)) -> Bool { bound >= -2147483648 } & (_) -> Bool { #False() })
-	most = arrays.exists(found, (#Maximum(bound : Int)) -> Bool { bound <= 2147483647 } & (_) -> Bool { #False() })
+	around = notes(shape)
+	least = arrays.exists(around, (#Minimum(bound : Int)) { bound >= -2147483648 } & (_) { #False() })
+	most = arrays.exists(around, (#Maximum(bound : Int)) { bound <= 2147483647 } & (_) { #False() })
 	plain(shape) |> (#Integer()) { least && most } & (_) { #False() }
 }
 
-// Whether the shape is that of 'nothing', which has no data.
+// is_nothing reports whether the shape is that of 'nothing', which has no data.
 is_nothing = (shape : Shape) -> Bool {
-	members(shape) |> (#Some(found)) { arrays.is_empty(found) } & (#None()) { #False() }
+	members(shape) |> (#Some(entries)) { arrays.is_empty(entries) } & (#None()) { #False() }
 }
 
-// The JSON that a text stands for where the data has this shape, such as a variable of the environment or a parameter
-// of a request. A sequence is written with commas, and data of other shapes as JSON. A text that does not fit stays a
-// string, so that the schema says what it expected.
+// from_text returns the JSON that a text stands for where the data has this shape, such as a variable of the
+// environment or a parameter of a request. A sequence is written with commas, and data of other shapes as JSON. A text
+// that does not fit stays a string, so that the schema says what it expected.
 from_text = (shape : Shape, text : String) -> Json {
 	plain(shape)
 	|> (#Text()) { text }
 	 & (#Boolean()) {
-		text |> ("true") { #True() } & ("false") { #False() } & (_) { text }
+		text
+		|> ("true") { #True() }
+		 & ("false") { #False() }
+		 & (_) { text }
 	 }
 	 & (#Integer()) { integer_text(text) }
 	 & (#Number()) {
@@ -942,120 +951,106 @@ from_text = (shape : Shape, text : String) -> Json {
 	 & (#Choice(values)) { @if(arrays.contains(values, text), text, integer_text(text)) }
 	 & (#Nullable(inner)) { from_text(inner, text) }
 	 & (#Sequence(element)) {
-		arrays.map(parts(text), (part : String) -> Json { from_text(element, part) })
+		arrays.map(split_values(text), (part) { from_text(element, part) })
 	 }
 	 & (#Tuple(elements)) {
-		arrays.map(
-			arrays.indexed(parts(text)),
-			(part : (Int, String)) -> Json {
-				part.0 < arrays.length(elements)
-				|> (#True()) { from_text(arrays.at(elements, part.0), part.1) }
-				 & (#False()) { part.1 }
-			},
-		)
+		arrays.map_indexed(split_values(text), (index, part) {
+			@if(index < arrays.length(elements), from_text(arrays.at(elements, index), part), part)
+		})
 	 }
-	 & (_) {
-		catch(() { json.parse(text) }) |> (#Ok(found)) { found } & (#Error(_)) { text }
+	 & (_ : #Anything | #Dictionary | #Object | #Union | #Named | #Lazy | #Noted) {
+		catch(() { json.parse(text) }) |> (#Ok(value)) { value } & (#Error(_ : json.#InvalidJson)) { text }
 	 }
 }
 
-// The text of the JSON of a value, which 'from_text' reads: a string is itself, a sequence has commas, and nothing is an
-// empty text.
-to_text = (value : Json) -> String {
-	value
-	|> (text : String) { text }
-	 & (items : Array[Json]) { arrays.map(items, to_text) |> strings.join(",") }
-	 & (#Null()) { "" }
-	 & (other) { json.stringify(other) }
-}
+// to_text returns the text of the JSON of a value, which 'from_text' reads: a string is itself, a sequence has commas,
+// and 'null' is an empty text.
+to_text : (Json) -> String =
+	  (value : String) { value }
+	& (value : Array[Json]) { arrays.map(value, to_text) |> strings.join(",") }
+	& (#Null()) { "" }
+	& (value : Bool | Int | Float | #Map[String, Json]) { json.stringify(value) }
 
 integer_text = (text : String) -> Json {
 	strings.parse_int(text) |> (#Some(number)) { number } & (#None()) { text }
 }
 
 // The values of a sequence, which commas separate.
-parts = (text : String) -> Array[String] {
-	@if(
-		strings.trim(text) == "",
-		arrays.of(),
-		arrays.map(strings.split(text, ","), (part : String) -> String { strings.trim(part) }),
-	)
+split_values = (text : String) -> Array[String] {
+	@if(strings.trim(text) == "", arrays.of(), arrays.map(strings.split(text, ","), strings.trim))
 }
 
 // ---- Helpers ----
 
-failed = (message : String) { #Error(arrays.of(#Issue(path = "$", message = message))) }
+failure = (message : String) { #Error(root_issues(message)) }
+
+// The one issue of a value itself.
+root_issues = (message : String) -> Array[#Issue] { arrays.of(#Issue(path = "$", message = message)) }
 
 // The issues of a value, as those of the value that has it at this place.
 moved = (issues : Array[#Issue], place : String) -> Array[#Issue] {
-	arrays.map(issues, (issue : #Issue) -> #Issue {
-		#Issue(path = place <> strings.skip(issue.path, 1), message = issue.message)
-	})
+	arrays.map(issues, (issue) { #Issue(path = place <> strings.skip(issue.path, 1), message = issue.message) })
 }
 
-counted = (count : Int, unit : String) -> String { show(count) <> " " <> unit <> @if(count == 1, "", "s") }
+quantity = (count : Int, unit : String) -> String { show(count) <> " " <> unit <> @if(count == 1, "", "s") }
 
 mismatch = (value : Json, expected : String) {
-	failed("Expected " <> expected <> ", but found " <> json.kind(value) <> ".")
+	failure("Expected " <> expected <> ", but found " <> json.kind(value) <> ".")
 }
 
-// The place of a member of an object, and that of an element of an array.
-member_of = (name : String) -> String {
+// The place of a member of an object.
+member_path = (name : String) -> String {
 	@if(regex.is_match(name, "^[A-Za-z_][A-Za-z0-9_]*$"), "$." <> name, "$[" <> json.stringify(name) <> "]")
 }
 
-element_of = (index : String) -> String { "$[" <> index <> "]" }
+// The place of an element of an array.
+element_path = (index : String) -> String { "$[" <> index <> "]" }
 
-whole = (number : Float) -> Result[Int, Array[#Issue]] {
+whole_number = (number : Float) -> Result[Int, Array[#Issue]] {
 	// Converting a number outside the range of Int would stop the program.
 	in_range = number >= -9223372036854775808.0 && number < 9223372036854775808.0
 	@if(
 		in_range && number == to_float(to_int(number)),
 		#Ok(to_int(number)),
-		failed("Expected an integer, but found " <> show(number) <> "."),
+		failure("Expected an integer, but found '" <> show(number) <> "'."),
 	)
 }
 
 // The values of results that all succeeded, or the issues of all that failed.
-every = [A](read : Array[Result[A, Array[#Issue]]]) -> Result[Array[A], Array[#Issue]] {
+collect = [A](reads : Array[Result[A, Array[#Issue]]]) -> Result[Array[A], Array[#Issue]] {
 	@if(
-		arrays.all(read, (result : Result[A, Array[#Issue]]) -> Bool { result |> (#Ok(_)) { #True() } & (_) { #False() } }),
-		#Ok(arrays.map(read, (result : Result[A, Array[#Issue]]) -> A { results.or_panic(result) })),
-		#Error(arrays.flat_map(read, (result : Result[A, Array[#Issue]]) -> Array[#Issue] { issues_of(result) })),
+		arrays.all(reads, results.is_ok),
+		#Ok(arrays.map(reads, results.or_panic)),
+		#Error(arrays.flat_map(reads, issues_of)),
 	)
 }
 
-issues_of = [A](result : Result[A, Array[#Issue]]) -> Array[#Issue] {
-	result |> (#Ok(_)) { arrays.of() } & (#Error(issues)) { issues }
+issues_of : [A](Result[A, Array[#Issue]]) -> Array[#Issue] =
+	  (#Ok(_)) { arrays.of() }
+	& (#Error(issues)) { issues }
+
+issues_of_all = (..reads : Result[Any, Array[#Issue]]) -> Array[#Issue] {
+	arrays.flat_map(arrays.of(..reads), issues_of)
 }
 
-issues_of_all = (..results : Result[Any, Array[#Issue]]) -> Array[#Issue] {
-	arrays.flat_map(arrays.of(..results), (result : Result[Any, Array[#Issue]]) -> Array[#Issue] { issues_of(result) })
-}
-
-literal = (value : Any) -> Json {
-	value
-	|> (text : String) { text }
-	 & (number : Int) { number }
-	 & (number : Float) { number }
-	 & (flag : Bool) { flag }
-	 & (_) { panic("schemas.one_of: a choice is a string, a number, or a boolean.") }
-}
+literal : (Any) -> Json =
+	  (value : String | Int | Float | Bool) { value }
+	& (_) { panic("schemas.one_of: a choice is a string, a number, or a boolean.") }
 
 noted = [A](schema : #Schema[A], note : Note) -> #Schema[A] {
 	#Schema(shape = #Noted(schema.shape, note), read = schema.read, write = schema.write)
 }
 
-constrained = [A](schema : #Schema[A], note : Note, accepts : (A) -> Bool, message : String) -> #Schema[A] {
-	noted(refined(schema, accepts, message), note)
+constrained = [A](schema : #Schema[A], note : Note, message : String, accepts : (A) -> Bool) -> #Schema[A] {
+	noted(refined(schema, message, accepts), note)
 }
 
 // A schema that says of its own shape which values it reads.
 judged = [A](schema : #Schema[A]) -> #Schema[A] {
-	noted(schema, #Accepts((value : Json) -> Bool { schema.read(value) |> (#Ok(_)) { #True() } & (#Error(_)) { #False() } }))
+	noted(schema, #Accepts((value) { results.is_ok(schema.read(value)) }))
 }
 
-// Whether a member with this shape can be absent.
+// omissible reports whether a member with this shape can be absent.
 omissible : (Shape) -> Bool =
 	  (#Nullable(_)) { #True() }
 	& (#Noted(_, #Default(_))) { #True() }
@@ -1065,36 +1060,35 @@ omissible : (Shape) -> Bool =
 	& (_) { #False() }
 
 // Whether a member with this shape is left out when its value is 'null'.
-nullable : (Shape) -> Bool =
+is_nullable : (Shape) -> Bool =
 	  (#Nullable(_)) { #True() }
-	& (#Noted(inner, _)) { nullable(inner) }
-	& (#Named(_, _, inner)) { nullable(inner) }
-	& (#Lazy(later)) { nullable(later()) }
+	& (#Noted(inner, _)) { is_nullable(inner) }
+	& (#Named(_, _, inner)) { is_nullable(inner) }
+	& (#Lazy(later)) { is_nullable(later()) }
 	& (_) { #False() }
 
 // The object with the members of a value. An absent value has no member.
 object_of = [A](fields : #Fields[A], value : A) -> #Map[String, Json] {
-	written = arrays.filter(
-		arrays.zip(fields.shapes, fields.write(value)),
-		(pair : ((String, Shape), (String, Json))) -> Bool { not(nullable(pair.0.1) && pair.1.1 == #Null()) },
-	)
-	maps.from_array(arrays.map(written, (pair : ((String, Shape), (String, Json))) -> (String, Json) { pair.1 }))
+	present = arrays.filter(arrays.zip(fields.shapes, fields.write(value)), (((_, shape), (_, content))) {
+		not(is_nullable(shape) && content == #Null())
+	})
+	maps.from_array(arrays.map(present, ((_, entry)) { entry }))
 }
 
 positions = (items : Array[Json]) -> #Map[String, Json] {
-	maps.from_array(arrays.map_indexed(items, (index : Int, item : Json) -> (String, Json) { (show(index), item) }))
+	maps.from_array(arrays.map_indexed(items, (index, item) { (show(index), item) }))
 }
 
 // ---- The macro ----
 
-// '@schemas.of' writes a schema for what it receives:
+// of writes a schema for what '@schemas.of' receives:
 // - '(name = s, ...)': an object, as a set with these labels;
 // - '(s, t)': a tuple, which JSON writes as an array;
 // - '#User(name = s, ...)': an object, as a value of the nominal type '#User';
 // - '#Circle(radius = s), #Square(side = t)': a union of nominal types, told apart by the member '$type'.
 //
-// '@schemas.of[#User]()' writes the schemas as well, which follow from the definition of the type. A key can have another
-// one: '@schemas.of[#User](name = schemas.string |> schemas.min_length(1))'.
+// '@schemas.of[#User]()' writes the schemas as well, which follow from the definition of the type. A key can have
+// another one: '@schemas.of[#User](name = schemas.string |> schemas.min_length(1))'.
 of = (..written : #Syntax, .. = labeled : #Syntax) -> #Syntax {
 	cases = arrays.of(..written)
 	keys = maps.of(..labeled)
@@ -1102,21 +1096,17 @@ of = (..written : #Syntax, .. = labeled : #Syntax) -> #Syntax {
 	cases
 	|> (_ ? is_single && arrays.at(cases, 0).0 == "Type") { type_syntax(arrays.at(cases, 0), arrays.of(), keys) }
 	 & (_ ? not(maps.is_empty(keys))) { syntax.error(usage) }
-	 & (_) { @if(is_single, one(arrays.at(cases, 0)), several(cases)) }
+	 & (_) { @if(is_single, single_syntax(arrays.at(cases, 0)), several_syntax(cases)) }
 }
 
-one = (written : #Syntax) -> #Syntax {
+single_syntax = (written : #Syntax) -> #Syntax {
 	body = syntax.unbraced(written)
 	body
 	|> (#Syntax("Set", _, _)) {
 		@if(
 			is_labeled(body),
-			object_syntax(syntax.fields(body), (values : Array[(String, #Syntax)]) -> #Syntax { syntax.labeled(values) }),
-			@if(
-				is_positional(body),
-				tuple_syntax(syntax.elements(body), (values : Array[#Syntax]) -> #Syntax { syntax.set(values) }),
-				syntax.error(usage),
-			),
+			object_syntax(syntax.fields(body), syntax.labeled),
+			@if(is_positional(body), tuple_syntax(syntax.elements(body), syntax.set), syntax.error(usage)),
 		)
 	}
 	 & (#Syntax("Call", _, _)) {
@@ -1132,13 +1122,13 @@ usage = "'@schemas.of' takes a type, as in '@schemas.of[#User]()', a set such as
 // Whether every item of a set has a label. A set without items has.
 is_labeled = (set : #Syntax) -> Bool {
 	items = arrays.at(set.2, 0).2
-	arrays.all(items, (item : #Syntax) -> Bool { item.0 == "Field" })
+	arrays.all(items, (item) { item.0 == "Field" })
 }
 
 // Whether every item of a set has its place only.
 is_positional = (set : #Syntax) -> Bool {
 	items = arrays.at(set.2, 0).2
-	arrays.all(items, (item : #Syntax) -> Bool { item.0 == "Elem" })
+	arrays.all(items, (item) { item.0 == "Elem" })
 }
 
 // The name of the constructor that a call calls, and the set of its arguments, if it is a call of a constructor whose
@@ -1174,9 +1164,7 @@ members_of = (set : #Syntax) -> (labeled = Bool, members = Array[(String, #Synta
 }
 
 numbered = (values : Array[#Syntax]) -> Array[(String, #Syntax)] {
-	arrays.map_indexed(values, (index : Int, value : #Syntax) -> (String, #Syntax) {
-		(@if(arrays.length(values) == 1, "value", show(index)), value)
-	})
+	arrays.map_indexed(values, (index, value) { (@if(arrays.length(values) == 1, "value", show(index)), value) })
 }
 
 // The '#Fields' of these members. 'make' writes the value from those of its members, and 'reach' a member of the value:
@@ -1199,43 +1187,39 @@ fields_syntax = (
 	make    : (Array[#Syntax]) -> #Syntax,
 	reach   : (#Syntax, Int) -> #Syntax,
 ) -> #Syntax {
-	each = [A](make : (Int, String) -> A) -> Array[A] {
-		arrays.map_indexed(members, (index : Int, member : (String, #Syntax)) -> A { make(index, member.0) })
+	map_members = [A](change : (Int, String) -> A) -> Array[A] {
+		arrays.map_indexed(members, (index, (name, _)) { change(index, name) })
 	}
-	names = (prefix : String) -> Array[#Syntax] {
-		each((index : Int, _ : String) -> #Syntax { syntax.fresh(prefix <> show(index)) })
-	}
+	names = (prefix : String) -> Array[#Syntax] { map_members((index, _) { syntax.fresh(prefix <> show(index)) }) }
 	schemas = names("schema")
-	results = names("read")
+	reads = names("read")
 	values = names("x")
-	given = syntax.fresh("members")
+	input = syntax.fresh("members")
 	place = syntax.fresh("place")
 	value = syntax.fresh("value")
-	shapes = each((index : Int, name : String) -> #Syntax {
+	shapes = map_members((index, name) {
 		syntax.set(arrays.of(syntax.text(name), syntax.get(arrays.at(schemas, index), "shape")))
 	})
-	read = each((index : Int, name : String) -> (#Syntax, #Syntax) {
-		(arrays.at(results, index), syntax.call(`member, arrays.of(given, place, syntax.text(name), arrays.at(schemas, index))))
+	read = map_members((index, name) {
+		(arrays.at(reads, index), syntax.call(`member, arrays.of(input, place, syntax.text(name), arrays.at(schemas, index))))
 	})
-	written = each((index : Int, name : String) -> #Syntax {
+	written = map_members((index, name) {
 		write = syntax.get(arrays.at(schemas, index), "write")
 		syntax.set(arrays.of(syntax.text(name), syntax.call(write, arrays.of(reach(value, index)))))
 	})
 	made = syntax.call(`#Ok, arrays.of(make(values)))
-	accepted = arrays.map(values, (value : #Syntax) -> #Syntax { syntax.constructed({ `#Ok }.1, arrays.of(value), arrays.of()) })
-	refused = syntax.call(`#Error, arrays.of(syntax.call(`issues_of_all, results)))
+	accepted = arrays.map(values, (value) { syntax.constructed({ `#Ok }.1, arrays.of(value), arrays.of()) })
+	refused = syntax.call(`#Error, arrays.of(syntax.call(`issues_of_all, reads)))
 	result = @if(
 		arrays.is_empty(members),
 		made,
-		syntax.call(syntax.function(arrays.of((accepted, made), (results, refused))), results),
+		syntax.call(syntax.function(arrays.of((accepted, made), (reads, refused))), reads),
 	)
 	syntax.block(
-		arrays.map_indexed(members, (index : Int, member : (String, #Syntax)) -> (#Syntax, #Syntax) {
-			(arrays.at(schemas, index), member.1)
-		}),
+		arrays.map_indexed(members, (index, (_, schema)) { (arrays.at(schemas, index), schema) }),
 		syntax.apply(`#Fields, arrays.of(), arrays.of(
 			("shapes", syntax.call(`{ arrays.of }, shapes)),
-			("read", syntax.function(arrays.of((arrays.of(given, place), syntax.block(read, result))))),
+			("read", syntax.function(arrays.of((arrays.of(input, place), syntax.block(read, result))))),
 			("write", syntax.function(arrays.of((arrays.of(value), syntax.call(`{ arrays.of }, written))))),
 		)),
 	)
@@ -1245,14 +1229,14 @@ object_syntax = (
 	members : Array[(String, #Syntax)],
 	finish  : (Array[(String, #Syntax)]) -> #Syntax,
 ) -> #Syntax {
-	names = arrays.map(members, (member : (String, #Syntax)) -> String { member.0 })
+	names = arrays.map(members, ((name, _)) { name })
 	make = (values : Array[#Syntax]) -> #Syntax { finish(arrays.zip(names, values)) }
 	reach = (value : #Syntax, index : Int) -> #Syntax { syntax.get(value, arrays.at(names, index)) }
 	syntax.call(`record, arrays.of(fields_syntax(members, make, reach)))
 }
 
 tuple_syntax = (items : Array[#Syntax], finish : (Array[#Syntax]) -> #Syntax) -> #Syntax {
-	members = arrays.map_indexed(items, (index : Int, item : #Syntax) -> (String, #Syntax) { (show(index), item) })
+	members = arrays.map_indexed(items, (index, item) { (show(index), item) })
 	syntax.call(`tuple, arrays.of(fields_syntax(members, finish, syntax.at)))
 }
 
@@ -1260,13 +1244,11 @@ nominal_syntax = (constructor : (name = String, set = #Syntax)) -> #Syntax {
 	callee = syntax.var(constructor.name)
 	body = @if(
 		is_labeled(constructor.set),
-		object_syntax(syntax.fields(constructor.set), (values : Array[(String, #Syntax)]) -> #Syntax {
-			syntax.apply(callee, arrays.of(), values)
-		}),
+		object_syntax(syntax.fields(constructor.set), (values) { syntax.apply(callee, arrays.of(), values) }),
 		positional_syntax(callee, syntax.elements(constructor.set)),
 	)
-	labels = arrays.of(("identity", syntax.text(constructor.name)))
-	syntax.apply(`named, arrays.of(body, syntax.text(tag_of(constructor.name))), labels)
+	identity = arrays.of(("identity", syntax.text(constructor.name)))
+	syntax.apply(`named, arrays.of(body, syntax.text(tag_of(constructor.name))), identity)
 }
 
 // A nominal type with one position is written as what it holds, and with several as an array.
@@ -1274,7 +1256,7 @@ positional_syntax = (callee : #Syntax, items : Array[#Syntax]) -> #Syntax {
 	@if(
 		arrays.length(items) == 1,
 		newtype_syntax(callee, arrays.at(items, 0)),
-		tuple_syntax(items, (values : Array[#Syntax]) -> #Syntax { syntax.call(callee, values) }),
+		tuple_syntax(items, (values) { syntax.call(callee, values) }),
 	)
 }
 
@@ -1282,14 +1264,14 @@ newtype_syntax = (callee : #Syntax, item : #Syntax) -> #Syntax {
 	inner = syntax.fresh("inner")
 	value = syntax.fresh("value")
 	make = syntax.function(arrays.of((arrays.of(inner), syntax.call(callee, arrays.of(inner)))))
-	take = syntax.function(arrays.of((arrays.of(value), syntax.at(value, 0))))
-	syntax.call(`transform, arrays.of(item, make, take))
+	unwrap = syntax.function(arrays.of((arrays.of(value), syntax.at(value, 0))))
+	syntax.call(`transform, arrays.of(item, make, unwrap))
 }
 
-several = (written : Array[#Syntax]) -> #Syntax {
-	constructors = arrays.choose(written, (item : #Syntax) { constructor_of(syntax.unbraced(item)) })
+several_syntax = (written : Array[#Syntax]) -> #Syntax {
+	constructors = arrays.choose(written, (item) { constructor_of(syntax.unbraced(item)) })
 	// What is wrong with a case has been said already.
-	arrays.find(written, (item : #Syntax) -> Bool { item.0 == "Error" })
+	arrays.find(written, (item) { item.0 == "Error" })
 	|> (#Some(mistake)) { mistake }
 	 & (#None()) {
 		@if(arrays.length(constructors) < arrays.length(written), syntax.error(usage), union_syntax(constructors))
@@ -1297,14 +1279,12 @@ several = (written : Array[#Syntax]) -> #Syntax {
 }
 
 union_syntax = (constructors : Array[(name = String, set = #Syntax)]) -> #Syntax {
-	cases = arrays.map_indexed(constructors, (index : Int, constructor : (name = String, set = #Syntax)) -> Case {
+	cases = arrays.map_indexed(constructors, (index, constructor) {
 		case_syntax(constructor, syntax.fresh("fields" <> show(index)))
 	})
-	bindings = arrays.map(cases, (item : Case) -> (#Syntax, #Syntax) { item.binding })
-	variants = arrays.map(cases, (item : Case) -> #Syntax { item.variant })
-	write = syntax.function(arrays.map(cases, (item : Case) -> (Array[#Syntax], #Syntax) {
-		(arrays.of(item.pattern), item.body)
-	}))
+	bindings = arrays.map(cases, (item) { item.binding })
+	variants = arrays.map(cases, (item) { item.variant })
+	write = syntax.function(arrays.map(cases, (item) { (arrays.of(item.pattern), item.body) }))
 	syntax.block(bindings, syntax.apply(`union, variants, arrays.of(("write", write))))
 }
 
@@ -1313,7 +1293,7 @@ Case = (binding = (#Syntax, #Syntax), variant = #Syntax, pattern = #Syntax, body
 
 case_syntax = (constructor : (name = String, set = #Syntax), fields : #Syntax) -> Case {
 	(labeled, members) = members_of(constructor.set)
-	labels = arrays.map(members, (member : (String, #Syntax)) -> String { member.0 })
+	labels = arrays.map(members, ((label, _)) { label })
 	tag = syntax.text(tag_of(constructor.name))
 	callee = syntax.var(constructor.name)
 	make = (values : Array[#Syntax]) -> #Syntax {
@@ -1322,7 +1302,7 @@ case_syntax = (constructor : (name = String, set = #Syntax), fields : #Syntax) -
 	reach = (value : #Syntax, index : Int) -> #Syntax {
 		@if(labeled, syntax.get(value, arrays.at(labels, index)), syntax.at(value, index))
 	}
-	names = arrays.map_indexed(members, (index : Int, _ : (String, #Syntax)) -> #Syntax { syntax.fresh("x" <> show(index)) })
+	names = arrays.map_indexed(members, (index, _) { syntax.fresh("x" <> show(index)) })
 	pattern = @if(
 		labeled,
 		syntax.constructed(constructor.name, arrays.of(), arrays.zip(labels, names)),
@@ -1338,17 +1318,17 @@ case_syntax = (constructor : (name = String, set = #Syntax), fields : #Syntax) -
 
 // ---- The schemas of types ----
 
-// The schema of a type, whose keys have the schemas that are given, and otherwise those of their types. 'around' has the
-// types whose schemas are being written, each with the name of a function that returns the schema: data can contain data
-// of its own type.
+// The schema of a type, whose keys have the schemas that are given, and otherwise those of their types. 'around' has
+// the types whose schemas are being written, each with the name of a function that returns the schema: data can contain
+// data of its own type.
 type_syntax = (type : #Syntax, around : Array[(#Syntax, #Syntax)], overrides : #Map[String, #Syntax]) -> #Syntax {
 	bare = syntax.bare(type)
-	arrays.find(around, (entry : (#Syntax, #Syntax)) -> Bool { entry.0 == bare })
+	arrays.find(around, ((inner, _)) { inner == bare })
 	|> (#Some((_, make))) { syntax.call(`lazy, arrays.of(make)) }
 	 & (#None()) {
 		make = syntax.fresh("schema_of" <> show(arrays.length(around)))
 		inside = arrays.append(around, arrays.of((bare, make)))
-		written = form_syntax(type, (part : #Syntax) -> #Syntax { type_syntax(part, inside, maps.of()) }, overrides)
+		written = form_syntax(type, overrides, (part) { type_syntax(part, inside, maps.of()) })
 		@if(
 			syntax.mentions(written, make),
 			`{
@@ -1361,17 +1341,19 @@ type_syntax = (type : #Syntax, around : Array[(#Syntax, #Syntax)], overrides : #
 }
 
 // 'of' writes the schema of a part of the type.
-form_syntax = (type : #Syntax, of : (#Syntax) -> #Syntax, overrides : #Map[String, #Syntax]) -> #Syntax {
+form_syntax = (type : #Syntax, overrides : #Map[String, #Syntax], of : (#Syntax) -> #Syntax) -> #Syntax {
 	syntax.form_of(type)
 	|> (syntax.#Keys(positions, labels)) {
-		keyed(type, positions, labels, of, overrides)
-		|> (#Ok((items, members))) { one(@if(arrays.is_empty(items), syntax.labeled(members), syntax.set(items))) }
+		key_schemas(type, positions, labels, overrides, of)
+		|> (#Ok((items, members))) { single_syntax(@if(arrays.is_empty(items), syntax.labeled(members), syntax.set(items))) }
 		 & (#Error(mistake)) { mistake }
 	}
 	 & (syntax.#Name(name, ..) ? maps.is_empty(overrides) && name == instant_name) { `instant }
 	 & (syntax.#Name(name, ..) ? maps.is_empty(overrides) && name == duration_name) { `duration }
 	 & (syntax.#Name(name, ..) ? maps.is_empty(overrides) && name == decimal_name) { `decimal }
-	 & (syntax.#Name(name, ..) ? strings.starts_with(name, "#") && name != map_name) { one(called(type, of, overrides)) }
+	 & (syntax.#Name(name, ..) ? strings.starts_with(name, "#") && name != map_name) {
+		single_syntax(constructor_call(type, overrides, of))
+	 }
 	 & (_ ? not(maps.is_empty(overrides))) {
 		syntax.error("@schemas.of: '" <> syntax.type_text(type) <> "' has no keys, so none can have a schema of its own.")
 	 }
@@ -1402,36 +1384,34 @@ form_syntax = (type : #Syntax, of : (#Syntax) -> #Syntax, overrides : #Map[Strin
 
 // The schema of a type that is a part of another one, whose values 'narrow' tells and 'widen' returns as they are.
 part = [A, B](schema : #Schema[A], narrow : (A) -> Option[B], widen : (B) -> A, message : String) -> #Schema[B] {
-	narrowed = (value : A) -> Result[B, String] { narrow(value) |> (#Some(found)) { #Ok(found) } & (#None()) { #Error(message) } }
+	narrowed = (value : A) -> Result[B, String] { results.from_option(narrow(value), message) }
 	transform_or_fail(schema, narrowed, widen)
 }
 
 either_syntax = (type : #Syntax, members : Array[#Syntax], of : (#Syntax) -> #Syntax) -> #Syntax {
 	forms = arrays.map(members, syntax.form_of)
-	values = arrays.choose(forms, (form : syntax.Form) -> Option[#Syntax] {
-		form |> (syntax.#Literal(value)) { #Some(value) } & (_) { #None() }
-	})
+	values = arrays.choose(forms, (form) { form |> (syntax.#Literal(value)) { #Some(value) } & (_) { #None() } })
 	names = names_of(members)
-	is_whole = [A](found : Array[A]) -> Bool { arrays.length(found) == arrays.length(members) }
+	covers = [A](items : Array[A]) -> Bool { arrays.length(items) == arrays.length(members) }
 	forms
 	|> (_ ? arrays.map(members, syntax.bare) == json_members) { `anything }
-	 & (_ ? is_whole(values)) { syntax.call(`one_of, values) }
+	 & (_ ? covers(values)) { syntax.call(`one_of, values) }
 	 & (_ ? names == bool_names) { `bool }
 	 & (_ ? names == option_names) {
-		arguments = arrays.flat_map(forms, (form : syntax.Form) -> Array[#Syntax] {
+		arguments = arrays.flat_map(forms, (form) {
 			form |> (syntax.#Name(arguments, ..)) { arguments } & (_) { arrays.of() }
 		})
 		syntax.call(`optional, arrays.map(arguments, of))
 	 }
-	 & (_ ? is_whole(names)) {
-		several(arrays.map(members, (member : #Syntax) -> #Syntax { called(member, of, maps.of()) }))
+	 & (_ ? covers(names)) {
+		several_syntax(arrays.map(members, (member) { constructor_call(member, maps.of(), of) }))
 	 }
 	 & (_) { no_schema(type) }
 }
 
 // The names of the members of a union that have one, sorted.
 names_of = (members : Array[#Syntax]) -> Array[String] {
-	arrays.choose(members, (member : #Syntax) -> Option[String] {
+	arrays.choose(members, (member) {
 		syntax.form_of(member) |> (syntax.#Name(name, ..)) { #Some(name) } & (_) { #None() }
 	})
 	|> arrays.sort
@@ -1453,10 +1433,10 @@ duration_name = arrays.at(names_of(@members_of_type[time.#Duration]()), 0)
 decimal_name = arrays.at(names_of(@members_of_type[decimals.#Decimal]()), 0)
 
 // The call of the constructor of a nominal type, with a schema for each key.
-called = (type : #Syntax, of : (#Syntax) -> #Syntax, overrides : #Map[String, #Syntax]) -> #Syntax {
+constructor_call = (type : #Syntax, overrides : #Map[String, #Syntax], of : (#Syntax) -> #Syntax) -> #Syntax {
 	(syntax.form_of(type), options.map(syntax.contents(type), syntax.form_of))
 	|> ((syntax.#Name(name, ..), #Some(syntax.#Keys(positions, labels)))) {
-		keyed(type, positions, labels, of, overrides)
+		key_schemas(type, positions, labels, overrides, of)
 		|> (#Ok((items, members))) { syntax.apply(syntax.var(name), items, members) }
 		 & (#Error(mistake)) { mistake }
 	}
@@ -1464,19 +1444,19 @@ called = (type : #Syntax, of : (#Syntax) -> #Syntax, overrides : #Map[String, #S
 }
 
 // The schemas of the keys of a set type, by position and by label, or what is wrong.
-keyed = (
+key_schemas = (
 	type      : #Syntax,
 	positions : Array[#Syntax],
 	labels    : Array[(String, #Syntax)],
-	of        : (#Syntax) -> #Syntax,
 	overrides : #Map[String, #Syntax],
+	of        : (#Syntax) -> #Syntax,
 ) -> Result[(Array[#Syntax], Array[(String, #Syntax)]), #Syntax] {
-	known = arrays.map(labels, (member : (String, #Syntax)) -> String { member.0 })
-	arrays.find(maps.keys(overrides), (key : String) -> Bool { not(arrays.contains(known, key)) })
+	known = arrays.map(labels, ((label, _)) { label })
+	arrays.find(maps.keys(overrides), (key) { not(arrays.contains(known, key)) })
 	|> (#Some(key)) { #Error(syntax.error("@schemas.of: '" <> syntax.type_text(type) <> "' has no key '" <> key <> "'.")) }
 	 & (#None() ? arrays.is_empty(positions) || arrays.is_empty(labels)) {
-		schema_for = (member : (String, #Syntax)) -> (String, #Syntax) {
-			(member.0, maps.get(overrides, member.0) |> (#Some(own)) { own } & (#None()) { of(member.1) })
+		schema_for = (member : (String, #Syntax)) {
+			(member.0, options.default_with(maps.get(overrides, member.0), () { of(member.1) }))
 		}
 		#Ok((arrays.map(positions, of), arrays.map(labels, schema_for)))
 	 }

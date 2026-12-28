@@ -1,29 +1,31 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-i-runtime-exception
 // See RUNTIME-EXCEPTION for the additional permission for your programs.
 
-// How data becomes a message of Protocol Buffers and is read again. A format follows from the shape of the data and from
-// the definition of the message, which is looked at once. Where the two do not fit, the program stops, because one of
-// them is wrong.
+// How data becomes a message of Protocol Buffers and is read again. A format follows from the shape of the data and
+// from the definition of the message, which is looked at once. Where the two do not fit, the program stops, because one
+// of them is wrong.
 //
 // Names fit if they are the same but for the way in which their words are parted. Data that is not a record fits a
 // message whose only field is 'value', as those of 'google.protobuf' for a number or a text that can be absent.
+//
+// Not for other packages: import 'std/data/protobuf'.
 
 (
 	std/collections/arrays,
 	(#Map) = std/collections/maps,
 	std/concurrency/states,
 	(if, not, show, to_float, to_int) = std/core,
-	binary = (Bytes) = std/data/bytes,
+	(Bytes) = std/data/bytes,
 	std/data/encoding,
 	(#Null, Json) = std/data/json,
 	std/data/math,
-	(#Definitions, #Dictionary, #Enum, #Field, #Message, #Reference, Scalar, Type, is_same, local_name) = std/data/protobuf/definitions,
+	(#Definitions, #Dictionary, #Enum, #Field, #Message, #Reference) = std/data/protobuf/definitions,
 	std/data/schemas,
 	std/data/strings,
 	(catch, raise) = std/failures,
 	(csharp) = std/languages,
 	(#None, #Some, Option) = std/options,
-	(#Error, #Ok) = std/results,
+	(#Error, #Ok, Result) = std/results,
 )
 
 (
@@ -31,6 +33,10 @@
 	#Format(..),
 	format_of,
 )
+
+// What there is in a message for a field that is looked for: the last number, the last content, and where the last one
+// was, which is 0 if there is none. If there can be several, it has all of them.
+#Occurrence = (number = Int, content = Bytes, numbers = Array[Int], contents = Array[Bytes], place = Int)
 
 --- csharp pure
 using System;
@@ -60,14 +66,14 @@ public static Bytes Varint(long value)
     return Bytes.Own(target[..Put(target, (ulong)value)].ToArray());
 }
 
-public static Bytes Four(long value)
+public static Bytes FourBytes(long value)
 {
     var target = new byte[4];
     BinaryPrimitives.WriteUInt32LittleEndian(target, (uint)value);
     return Bytes.Own(target);
 }
 
-public static Bytes Eight(long value)
+public static Bytes EightBytes(long value)
 {
     var target = new byte[8];
     BinaryPrimitives.WriteInt64LittleEndian(target, value);
@@ -168,7 +174,7 @@ private ref struct Cursor(ReadOnlySpan<byte> data)
     }
 }
 
-private struct Found
+private struct Collected
 {
     public long Number;
     public Bytes? Content;
@@ -177,18 +183,17 @@ private struct Found
     public long Place;
 }
 
-// Looks in a message for the fields with these numbers and kinds. 'one' makes a result of what there is for each: the
-// last number, the last content, and the place of the last one, which is 0 if there is none. Where 'several' says so, it
-// also gets all numbers and all contents. Numbers can then be packed in a content.
-public static ImmutableArray<R> Look<R>(
+// Looks in a message for the fields with these numbers and kinds, and returns what there is for each: the last number,
+// the last content, and the place of the last one, which is 0 if there is none. Where 'repeated' says so, it also
+// returns all numbers and all contents, and numbers can then be packed in a content. It returns what is wrong with
+// bytes that are no message.
+public static Result<ImmutableArray<Occurrence>, string> Look(
     Bytes message,
-    long[] numbers,
-    long[] kinds,
-    bool[] several,
-    Func<long, Bytes, long[], Bytes[], long, R> one,
-    Func<string, ImmutableArray<R>> malformed)
+    ImmutableArray<long> numbers,
+    ImmutableArray<long> kinds,
+    ImmutableArray<bool> repeated)
 {
-    var fields = new Found[numbers.Length];
+    var fields = new Collected[numbers.Length];
     try
     {
         var cursor = new Cursor(message.Memory.Span);
@@ -207,16 +212,16 @@ public static ImmutableArray<R> Look<R>(
                 var length = cursor.Take(cursor.Varint()).Length;
                 content = message.Slice(cursor.At - length, length);
             }
-            var place = Array.IndexOf(numbers, number);
+            var place = numbers.IndexOf(number);
             if (place < 0) continue;
             ref var field = ref fields[place];
             if (kind == kinds[place])
             {
                 (field.Number, field.Content, field.Place) = (value, content, cursor.At);
-                if (several[place] && kind == 2) (field.Contents ??= []).Add(content);
-                else if (several[place]) (field.Numbers ??= []).Add(value);
+                if (repeated[place] && kind == 2) (field.Contents ??= []).Add(content);
+                else if (repeated[place]) (field.Numbers ??= []).Add(value);
             }
-            else if (kind == 2 && several[place])
+            else if (kind == 2 && repeated[place])
             {
                 field.Place = cursor.At;
                 field.Numbers ??= [];
@@ -227,16 +232,20 @@ public static ImmutableArray<R> Look<R>(
     }
     catch (InvalidDataException e)
     {
-        return malformed(e.Message);
+        return new Error<string>(e.Message);
     }
-    var result = new R[fields.Length];
+    var result = new Occurrence[fields.Length];
     for (var i = 0; i < fields.Length; i++)
     {
         ref var field = ref fields[i];
-        result[i] = one(
-            field.Number, field.Content ?? Bytes.Empty, field.Numbers?.ToArray() ?? [], field.Contents?.ToArray() ?? [], field.Place);
+        result[i] = new Occurrence(
+            field.Number,
+            field.Content ?? Bytes.Empty,
+            field.Numbers is null ? [] : [.. field.Numbers],
+            field.Contents is null ? [] : [.. field.Contents],
+            field.Place);
     }
-    return ImmutableCollectionsMarshal.AsImmutableArray(result);
+    return new Ok<ImmutableArray<Occurrence>>(ImmutableCollectionsMarshal.AsImmutableArray(result));
 }
 
 // ---- Moments ----
@@ -257,110 +266,115 @@ public static Option<(long, long)> Moment(string text)
         : new None();
 }
 
-// The text of a moment, or an empty one if it is none that a calendar has. The fraction has 3, 6, or 9 digits.
-public static string TextOfMoment(long seconds, long nanos)
+// The text of a moment, or '#None' if it is none that a calendar has. The fraction has 3, 6, or 9 digits.
+public static Option<string> TextOfMoment(long seconds, long nanos)
 {
-    if (seconds is < -62135596800 or > 253402300799 || nanos is < 0 or > 999999999) return "";
+    if (seconds is < -62135596800 or > 253402300799 || nanos is < 0 or > 999999999) return new None();
     var whole = DateTimeOffset.FromUnixTimeSeconds(seconds).ToString("yyyy-MM-dd'T'HH:mm:ss", CultureInfo.InvariantCulture);
     var digits = nanos.ToString("D9", CultureInfo.InvariantCulture);
     var length = nanos == 0 ? 0 : nanos % 1000000 == 0 ? 3 : nanos % 1000 == 0 ? 6 : 9;
-    return whole + (length == 0 ? "" : "." + digits[..length]) + "Z";
+    return new Some<string>(whole + (length == 0 ? "" : "." + digits[..length]) + "Z");
 }
 
 --- i
-// Bytes that are no message, or not this one.
+// An #InvalidEncoding says that bytes are no message, or not this one.
 #InvalidEncoding = (message = String)
 
-// How data is written as a message, and how a message is read as data.
+// A #Format is how data is written as a message, and how a message is read as data.
 #Format = (
 	write = (Json) <- (#Fail[schemas.#Invalid]) -> Bytes,
 	read  = (Bytes) <- (#Fail[#InvalidEncoding]) -> Json,
 )
 
-// The kinds of what a field holds: a number in groups of seven bits, one of 8 bytes, content with its length, and a
-// number of 4 bytes.
+// The kinds of what a field holds, as its tag has them: a number in groups of seven bits, one of 8 bytes, content with
+// its length, and a number of 4 bytes.
 Kind = 0 | 1 | 2 | 5
 
-// One value of a type. 'write' makes the number or the content, and 'read' has whichever the kind says, and the level of
-// messages within each other. 'absent' is the value of a field that is not there although it always has one.
+varint_kind = 0
+
+eight_byte_kind = 1
+
+length_kind = 2
+
+four_byte_kind = 5
+
+// One value of a type. 'write' makes the number or the content, and 'read' has whichever the kind says, and the level
+// of messages within each other. 'absent' is the value of a field that is not there although it always has one.
 #Unit = (
 	kind   = Kind,
 	write  = (Json) <- (#Fail[schemas.#Invalid]) -> Bytes,
-	read   = (Int, Bytes, Int) <- (#Fail[#InvalidEncoding]) -> Json,
+	read   = (number : Int, content : Bytes, level : Int) <- (#Fail[#InvalidEncoding]) -> Json,
 	absent = Option[Json],
 )
 
 // A field of a message. 'write' has the member of the data, if there is one, and makes the whole field.
 #Slot = (
 	member = String,
-	wanted = #Wanted,
+	query  = #Query,
 	choice = String,
 	write  = (Option[Json]) <- (#Fail[schemas.#Invalid]) -> Bytes,
-	read   = (#Found, Int) <- (#Fail[#InvalidEncoding]) -> Option[Json],
+	read   = (#Occurrence, Int) <- (#Fail[#InvalidEncoding]) -> Option[Json],
 )
 
-// A field to look for in a message, and what there is for it: the last number, the last content, and where the last one
-// was, which is 0 if there is none. If there can be several, it has all of them.
-#Wanted = (number = Int, kind = Kind, several = Bool)
-#Found = (number = Int, content = Bytes, numbers = Array[Int], contents = Array[Bytes], place = Int)
+// A field to look for in a message.
+#Query = (number = Int, kind = Kind, is_repeated = Bool)
 
 // What looks for these fields in a message.
-finder = (wanted : Array[#Wanted]) -> (Bytes) <- (#Fail[#InvalidEncoding]) -> Array[#Found] {
-	numbers = arrays.map(wanted, (one : #Wanted) -> Int { one.number })
-	kinds = arrays.map(wanted, (one : #Wanted) -> Int { one.kind })
-	several = arrays.map(wanted, (one : #Wanted) -> Bool { one.several })
-	(message : Bytes) -> Array[#Found] {
-		look(
-			message,
-			numbers,
-			kinds,
-			several,
-			(number : Int, content : Bytes, numbers : Array[Int], contents : Array[Bytes], place : Int) -> #Found {
-				#Found(number = number, content = content, numbers = numbers, contents = contents, place = place)
-			},
-			(reason : String) -> Array[#Found] { malformed(reason) },
-		)
+finder = (queries : Array[#Query]) -> (Bytes) <- (#Fail[#InvalidEncoding]) -> Array[#Occurrence] {
+	numbers = arrays.map(queries, (query : #Query) -> Int { query.number })
+	kinds = arrays.map(queries, (query : #Query) -> Int { query.kind })
+	repeated = arrays.map(queries, (query : #Query) -> Bool { query.is_repeated })
+	(message : Bytes) -> Array[#Occurrence] {
+		look(message, numbers, kinds, repeated)
+		|> (#Ok(occurrences)) { occurrences }
+		 & (#Error(reason)) { reject_bytes(reason) }
 	}
 }
 
-// The field for one value of a unit. The parts of a message can be parted themselves, and then all of them are one.
-wanted_for = (number : Int, unit : #Unit) -> #Wanted {
-	#Wanted(number = number, kind = unit.kind, several = unit.kind == 2 && unit.absent == #None())
+// The query for one value of a unit. The parts of a message can be parted themselves, and then all of them are one.
+query_for = (number : Int, unit : #Unit) -> #Query {
+	#Query(number = number, kind = unit.kind, is_repeated = unit.kind == length_kind && unit.absent == #None())
 }
 
-whole_of = (found : #Found) -> Bytes { @if(arrays.length(found.contents) > 1, binary.concat(found.contents), found.content) }
+content_of = (occurrence : #Occurrence) -> Bytes {
+	@if(arrays.length(occurrence.contents) > 1, bytes.concat(occurrence.contents), occurrence.content)
+}
 
-value_of = (unit : #Unit, found : #Found, level : Int) -> Option[Json] {
-	@if(found.place == 0, #None(), #Some(unit.read(found.number, whole_of(found), level)))
+value_of = (unit : #Unit, occurrence : #Occurrence, level : Int) -> Option[Json] {
+	@if(
+		occurrence.place == 0,
+		#None(),
+		#Some(unit.read(number = occurrence.number, content = content_of(occurrence), level = level)),
+	)
 }
 
 // The units of messages by the name of the message and the origin of the data. One that is still being made is '#None'.
-#Making = (
+#UnitCache = (
 	definitions = #Definitions,
-	known       = () -> #Map[String, Option[#Unit]],
+	units       = () -> #Map[String, Option[#Unit]],
 	remember    = (String, Option[#Unit]) -> (),
 )
 
-// The format of data of this shape in the message with this name.
-format_of = (definitions : #Definitions, shape : schemas.Shape, name : String) -> #Format {
-	@if(maps.contains_key(definitions.messages, name), (), panic("protobuf: there is no message '" <> name <> "'."))
-	states.cell(maps.empty(), (read : () -> #Map[String, Option[#Unit]], write : (#Map[String, Option[#Unit]]) -> (), _ : ((#Map[String, Option[#Unit]]) -> #Map[String, Option[#Unit]]) -> #Map[String, Option[#Unit]]) -> #Format {
-		making = #Making(
-			definitions = definitions,
-			known       = read,
-			remember    = (key : String, unit : Option[#Unit]) { write(maps.insert(read(), key, unit)) },
-		)
-		unit = unit_of(making, shape, #Reference(name), name)
-		#Format(write = unit.write, read = (message : Bytes) -> Json { unit.read(0, message, 1) })
+// format_of returns the format of data of this shape in the message with this name. It stops the program where the
+// definitions and the shape do not fit.
+format_of = (known : #Definitions, shape : schemas.Shape, name : String) -> #Format {
+	@if(maps.contains_key(known.messages, name), (), panic("protobuf.message: there is no message '" <> name <> "'."))
+	states.cell(maps.empty[String, Option[#Unit]](), (read, write, _) -> #Format {
+		cache = #UnitCache(definitions = known, units = read, remember = (key, unit) { write(maps.insert(read(), key, unit)) })
+		unit = unit_of(cache, shape, #Reference(name), name)
+		#Format(write = unit.write, read = (message : Bytes) -> Json { unit.read(number = 0, content = message, level = 1) })
 	})
 }
 
-malformed = (message : String) { raise(#InvalidEncoding(message = message)) }
+reject_bytes = (message : String) { raise(#InvalidEncoding(message = message)) }
 
-// Data that the definition does not take, although the schema does.
-unfit = (message : String) { raise(schemas.#Invalid(issues = arrays.of(schemas.#Issue(path = "$", message = message)))) }
+// Refuses data that the definition does not take, although the schema does.
+reject_data = (message : String) {
+	raise(schemas.#Invalid(issues = arrays.of(schemas.#Issue(path = "$", message = message))))
+}
 
-mismatch = (place : String, shape : schemas.Shape, type : Type, is_repeated : Bool = #False()) {
+// Stops the program, because the field does not take data of this shape.
+refuse_type = (place : String, shape : schemas.Shape, type : definitions.Type, is_repeated : Bool = #False()) {
 	described = schemas.plain(shape)
 		|> (schemas.#Anything()) { "anything" }
 		 & (schemas.#Boolean()) { "a boolean" }
@@ -373,239 +387,287 @@ mismatch = (place : String, shape : schemas.Shape, type : Type, is_repeated : Bo
 		 & (_ : schemas.#Tuple) { "a tuple" }
 		 & (_ : schemas.#Choice) { "one of several values" }
 		 & (_ : schemas.#Union) { "one of several cases" }
-		 & (_) { "something else" }
-	named = type |> (#Reference(name)) { name } & (_ : #Dictionary) { "map" } & (scalar : Scalar) { scalar }
+		 & (_ : schemas.#Nullable | schemas.#Lazy | schemas.#Named | schemas.#Noted) { "something else" }
+	named = type |> (#Reference(name)) { name } & (_ : #Dictionary) { "map" } & (scalar : definitions.Scalar) { scalar }
 	defined = @if(is_repeated, "repeated", "of the type '" <> named <> "'")
-	panic("protobuf: '" <> place <> "' is " <> defined <> ", but the data is " <> described <> ".")
+	panic("protobuf.message: '" <> place <> "' is " <> defined <> ", but the data is " <> described <> ".")
 }
 
 // ---- Units ----
 
-unit_of = (making : #Making, shape : schemas.Shape, type : Type, place : String) -> #Unit {
+unit_of = (cache : #UnitCache, shape : schemas.Shape, type : definitions.Type, place : String) -> #Unit {
 	shape
 	|> (schemas.#Named(name, owner, inner)) {
 		type
 		|> (#Reference(message)) {
 			key = message <> "\n" <> owner <> "\n" <> name
-			maps.get(making.known(), key)
+			maps.get(cache.units(), key)
 			|> (#Some(#Some(unit))) { unit }
-			 & (#Some(#None())) {
-				// The data contains itself. When this is used, the unit is made.
-				made = () -> #Unit { options.or_panic(options.or_panic(maps.get(making.known(), key))) }
-				#Unit(
-					kind   = 2,
-					write  = (value : Json) -> Bytes { made().write(value) },
-					read   = (number : Int, content : Bytes, level : Int) -> Json { made().read(number, content, level) },
-					absent = #None(),
-				)
-			 }
+			 & (#Some(#None())) { unit_made_later(cache, key) }
 			 & (#None()) {
-				making.remember(key, #None())
-				unit = unit_of(making, inner, type, place)
-				making.remember(key, #Some(unit))
+				cache.remember(key, #None())
+				unit = unit_of(cache, inner, type, place)
+				cache.remember(key, #Some(unit))
 				unit
 			 }
 		}
-		 & (_) { unit_of(making, inner, type, place) }
+		 & (_) { unit_of(cache, inner, type, place) }
 	}
-	 & (schemas.#Lazy(later)) { unit_of(making, later(), type, place) }
+	 & (schemas.#Lazy(later)) { unit_of(cache, later(), type, place) }
 	 & (schemas.#Noted(schemas.#Text(), schemas.#Format("byte")) ? type == "bytes") { bytes_unit }
-	 & (schemas.#Noted(schemas.#Text(), schemas.#Format("date-time")) ? type == #Reference("google.protobuf.Timestamp")) { moment_unit }
+	 & (schemas.#Noted(schemas.#Text(), schemas.#Format("date-time")) ? type == #Reference("google.protobuf.Timestamp")) {
+		moment_unit
+	 }
 	 // The field of a message that holds one value needs to know all that is noted of it.
-	 & (_ : schemas.#Noted ? is_wrapper(making, shape, type)) { message_unit(making, shape, type |> (#Reference(name)) { name } & (_) { "" }) }
-	 & (schemas.#Noted(inner, _)) { unit_of(making, inner, type, place) }
-	 & (other) { plain_unit(making, other, type, place) }
+	 & (_ : schemas.#Noted ? is_wrapper(cache, shape, type)) {
+		message_unit(cache, shape, type |> (#Reference(name)) { name } & (_) { "" })
+	 }
+	 & (schemas.#Noted(inner, _)) { unit_of(cache, inner, type, place) }
+	 & (other) { plain_unit(cache, other, type, place) }
+}
+
+// The unit of data that contains itself, which is made by the time the unit is used.
+unit_made_later = (cache : #UnitCache, key : String) -> #Unit {
+	made = () -> #Unit { options.or_panic(options.or_panic(maps.get(cache.units(), key))) }
+	#Unit(
+		kind  = length_kind,
+		write = (value : Json) -> Bytes { made().write(value) },
+		read = (number : Int, content : Bytes, level : Int) -> Json {
+			made().read(number = number, content = content, level = level)
+		},
+		absent = #None(),
+	)
 }
 
 // Whether a message has the only field 'value' for data that is no record.
-is_wrapper = (making : #Making, shape : schemas.Shape, type : Type) -> Bool {
-	is_record = schemas.plain(shape) |> (_ : schemas.#Object | schemas.#Union | schemas.#Tuple) { #True() } & (_) { #False() }
+is_wrapper = (cache : #UnitCache, shape : schemas.Shape, type : definitions.Type) -> Bool {
+	is_record = schemas.plain(shape)
+		|> (_ : schemas.#Object | schemas.#Union | schemas.#Tuple) { #True() }
+		 & (_) { #False() }
 	type
 	|> (#Reference(name) ? not(is_record)) {
-		maps.get(making.definitions.messages, name)
-		|> (#Some(message)) { arrays.map(message.fields, (field : #Field) -> String { field.name }) == arrays.of("value") }
+		maps.get(cache.definitions.messages, name)
+		|> (#Some(message)) { has_only_value(message) }
 		 & (#None()) { #False() }
 	}
 	 & (_) { #False() }
 }
 
-plain_unit = (making : #Making, shape : schemas.Shape, type : Type, place : String) -> #Unit {
+has_only_value = (message : #Message) -> Bool { arrays.map(message.fields, (field) { field.name }) == arrays.of("value") }
+
+plain_unit = (cache : #UnitCache, shape : schemas.Shape, type : definitions.Type, place : String) -> #Unit {
 	(shape, type)
 	|> ((schemas.#Boolean(), "bool")) { bool_unit }
-	 & ((schemas.#Integer(), _ : "int32" | "int64" | "uint32" | "uint64" | "sint32" | "sint64" | "fixed32" | "fixed64" | "sfixed32" | "sfixed64")) { integer_unit(type, place) }
-	 & ((schemas.#Number(), _ : "double" | "float")) { real_unit(type) }
+	 & ((schemas.#Integer(), integer : IntegerType)) { integer_unit(integer, place) }
+	 & ((schemas.#Number(), real : "double" | "float")) { real_unit(real) }
 	 & ((_ : schemas.#Text | schemas.#Choice, "string")) { text_unit }
 	 & ((schemas.#Anything(), "string")) { json_unit }
-	 & ((schemas.#Choice(values), _ : Scalar)) {
-		@if(arrays.all(values, (value : Json) -> Bool { value |> (_ : Int) { #True() } & (_) { #False() } }), plain_unit(making, schemas.#Integer(), type, place), mismatch(place, shape, type))
+	 & ((schemas.#Choice(values), _ : definitions.Scalar)) {
+		is_whole = arrays.all(values, (value) { value |> (_ : Int) { #True() } & (_) { #False() } })
+		@if(is_whole, plain_unit(cache, schemas.#Integer(), type, place), refuse_type(place, shape, type))
 	 }
 	 // A record with the only member 'value' is that value where there is no message.
-	 & ((schemas.#Object(members), _ : Scalar) ? arrays.map(members, (member : (String, schemas.Shape)) -> String { member.0 }) == arrays.of("value")) {
-		held(unit_of(making, arrays.at(members, 0).1, type, place))
+	 & ((schemas.#Object(members), _ : definitions.Scalar) ? arrays.map(members, ((name, _)) { name }) == arrays.of("value")) {
+		held(unit_of(cache, arrays.at(members, 0).1, type, place))
 	 }
 	 & ((_, #Reference(name))) {
-		maps.get(making.definitions.enums, name)
+		maps.get(cache.definitions.enums, name)
 		|> (#Some(enum)) { enum_unit(enum, shape, place) }
-		 & (#None()) { message_unit(making, shape, name) }
+		 & (#None()) { message_unit(cache, shape, name) }
 	 }
-	 & (_) { mismatch(place, shape, type) }
+	 & (_) { refuse_type(place, shape, type) }
 }
 
+// The unit of a record with the only member 'value', which is written as that value.
 held = (unit : #Unit) -> #Unit {
 	hold = (value : Json) -> Json { json.object(value = value) }
 	#Unit(
-		kind   = unit.kind,
-		write  = (value : Json) -> Bytes { unit.write(json.get(value, "value") |> options.default_value(#Null())) },
-		read   = (number : Int, content : Bytes, level : Int) -> Json { hold(unit.read(number, content, level)) },
+		kind  = unit.kind,
+		write = (value : Json) -> Bytes { unit.write(json.get(value, "value") |> options.default_value(#Null())) },
+		read = (number : Int, content : Bytes, level : Int) -> Json {
+			hold(unit.read(number = number, content = content, level = level))
+		},
 		absent = options.map(unit.absent, hold),
 	)
 }
 
 bool_unit = #Unit(
-	kind   = 0,
-	write  = (value : Json) -> Bytes { varint(@if(value == #True(), 1, 0)) },
-	read   = (number : Int, _ : Bytes, _ : Int) -> Json { number != 0 },
+	kind   = varint_kind,
+	write  = (value : Json) -> Bytes { varint(value |> (#True()) { 1 } & (_) { 0 }) },
+	read   = (number : Int, _content : Bytes, _level : Int) -> Json { number != 0 },
 	absent = #Some(#False()),
 )
 
-integer_unit = (type : Type, place : String) -> #Unit {
-	least = -2147483648
-	most = 2147483647
+IntegerType =
+	"int32" | "int64" | "uint32" | "uint64" | "sint32" | "sint64" | "fixed32" | "fixed64" | "sfixed32" | "sfixed64"
+
+integer_unit = (type : IntegerType, place : String) -> #Unit {
+	min_int32 = -2147483648
+	max_int32 = 2147483647
 	same = (number : Int) -> Int { number }
-	(kind, low, high, to, from) = type
-		|> ("int32") { (0, least, most, same, signed) }
-		 & ("sint32") { (0, least, most, zigzag, (number : Int) -> Int { signed(unzigzag(number)) }) }
-		 & ("uint32") { (0, 0, 4294967295, same, unsigned) }
-		 & ("fixed32") { (5, 0, 4294967295, same, unsigned) }
-		 & ("sfixed32") { (5, least, most, same, signed) }
-		 & ("sint64") { (0, math.min_int, math.max_int, zigzag, unzigzag) }
-		 & ("uint64") { (0, 0, math.max_int, same, same) }
-		 & ("fixed64") { (1, 0, math.max_int, same, same) }
-		 & ("sfixed64") { (1, math.min_int, math.max_int, same, same) }
-		 & (_) { (0, math.min_int, math.max_int, same, same) }
-	bytes_of = kind |> (0) { varint } & (1) { eight } & (_) { four }
+	// The kind of the field, the numbers that the type holds, and what turns a number into the one in the message and
+	// back.
+	codec = type
+		|> ("int32") { (kind = varint_kind, low = min_int32, high = max_int32, to_wire = same, from_wire = signed) }
+		 & ("sint32") {
+			from_zigzag = (number : Int) -> Int { signed(unzigzag(number)) }
+			(kind = varint_kind, low = min_int32, high = max_int32, to_wire = zigzag, from_wire = from_zigzag)
+		 }
+		 & ("uint32") { (kind = varint_kind, low = 0, high = 4294967295, to_wire = same, from_wire = unsigned) }
+		 & ("fixed32") { (kind = four_byte_kind, low = 0, high = 4294967295, to_wire = same, from_wire = unsigned) }
+		 & ("sfixed32") { (kind = four_byte_kind, low = min_int32, high = max_int32, to_wire = same, from_wire = signed) }
+		 & ("int64") { (kind = varint_kind, low = math.min_int, high = math.max_int, to_wire = same, from_wire = same) }
+		 & ("sint64") { (kind = varint_kind, low = math.min_int, high = math.max_int, to_wire = zigzag, from_wire = unzigzag) }
+		 & ("uint64") { (kind = varint_kind, low = 0, high = math.max_int, to_wire = same, from_wire = same) }
+		 & ("fixed64") { (kind = eight_byte_kind, low = 0, high = math.max_int, to_wire = same, from_wire = same) }
+		 & ("sfixed64") { (kind = eight_byte_kind, low = math.min_int, high = math.max_int, to_wire = same, from_wire = same) }
+	bytes_of = codec.kind |> (0) { varint } & (1) { eight_bytes } & (5) { four_bytes }
 	#Unit(
-		kind = kind,
+		kind = codec.kind,
 		write = (value : Json) -> Bytes {
 			value
-			|> (number : Int ? number >= low && number <= high) { bytes_of(to(number)) }
-			 & (_) { unfit("'" <> place <> "' holds a number from " <> show(low) <> " to " <> show(high) <> ", but found " <> json.stringify(value) <> ".") }
+			|> (number : Int ? number >= codec.low && number <= codec.high) { bytes_of(codec.to_wire(number)) }
+			 & (_) {
+				range = "from " <> show(codec.low) <> " to " <> show(codec.high)
+				reject_data("'" <> place <> "' holds a number " <> range <> ", but found '" <> json.stringify(value) <> "'.")
+			 }
 		},
-		read = (number : Int, _ : Bytes, _ : Int) -> Json {
-			found = from(number)
+		read = (number : Int, _content : Bytes, _level : Int) -> Json {
+			result = codec.from_wire(number)
 			// A number without a sign can be too large for an integer of i. The schema says so.
-			@if(low == 0 && found < 0, to_float(found) + 18446744073709551616.0, found)
+			@if(codec.low == 0 && result < 0, to_float(result) + 18446744073709551616.0, result)
 		},
 		absent = #Some(0),
 	)
 }
 
-real_unit = (type : Type) -> #Unit {
-	number_of = (value : Json) -> Float { value |> (number : Float) { number } & (number : Int) { to_float(number) } & (_) { 0.0 } }
+real_unit = (type : "double" | "float") -> #Unit {
+	float_of = (value : Json) -> Float {
+		value
+		|> (number : Float) { number }
+		 & (number : Int) { to_float(number) }
+		 & (_) { 0.0 }
+	}
 	@if(
 		type == "float",
 		#Unit(
-			kind   = 5,
-			write  = (value : Json) -> Bytes { four(small_bits_of(number_of(value))) },
-			read   = (number : Int, _ : Bytes, _ : Int) -> Json { small_real_of(number) },
+			kind   = four_byte_kind,
+			write  = (value : Json) -> Bytes { four_bytes(small_bits_of(float_of(value))) },
+			read   = (number : Int, _content : Bytes, _level : Int) -> Json { small_real_of(number) },
 			absent = #Some(0.0),
 		),
 		#Unit(
-			kind   = 1,
-			write  = (value : Json) -> Bytes { eight(bits_of(number_of(value))) },
-			read   = (number : Int, _ : Bytes, _ : Int) -> Json { real_of(number) },
+			kind   = eight_byte_kind,
+			write  = (value : Json) -> Bytes { eight_bytes(bits_of(float_of(value))) },
+			read   = (number : Int, _content : Bytes, _level : Int) -> Json { real_of(number) },
 			absent = #Some(0.0),
 		),
 	)
 }
 
 text_of = (content : Bytes) -> String {
-	encoding.from_utf8(content) |> (#Some(text)) { text } & (#None()) { malformed("A text is not UTF-8.") }
+	encoding.from_utf8(content) |> (#Some(text)) { text } & (#None()) { reject_bytes("A text is not UTF-8.") }
 }
 
 text_unit = #Unit(
-	kind   = 2,
-	write  = (value : Json) -> Bytes { value |> (text : String) { encoding.to_utf8(text) } & (other) { encoding.to_utf8(json.stringify(other)) } },
-	read   = (_ : Int, content : Bytes, _ : Int) -> Json { text_of(content) },
+	kind = length_kind,
+	write = (value : Json) -> Bytes {
+		value
+		|> (text : String) { encoding.to_utf8(text) }
+		 & (other) { encoding.to_utf8(json.stringify(other)) }
+	},
+	read   = (_number : Int, content : Bytes, _level : Int) -> Json { text_of(content) },
 	absent = #Some(""),
 )
 
 json_unit = #Unit(
-	kind  = 2,
+	kind  = length_kind,
 	write = (value : Json) -> Bytes { encoding.to_utf8(json.stringify(value)) },
-	read = (_ : Int, content : Bytes, _ : Int) -> Json {
+	read = (_number : Int, content : Bytes, _level : Int) -> Json {
 		text = text_of(content)
-		catch(() { json.parse(text) }) |> (#Ok(value)) { value } & (#Error(_)) { malformed("A text is no JSON.") }
+		catch(() { json.parse(text) })
+		|> (#Ok(value)) { value }
+		 & (#Error(_ : json.#InvalidJson)) { reject_bytes("A text is no JSON.") }
 	},
 	absent = #Some(#Null()),
 )
 
 bytes_unit = #Unit(
-	kind = 2,
+	kind = length_kind,
 	write = (value : Json) -> Bytes {
-		value |> (text : String) { options.default_value(encoding.from_base64(text), binary.empty()) } & (_) { binary.empty() }
+		value |> (text : String) { options.default_value(encoding.from_base64(text), bytes.empty()) } & (_) { bytes.empty() }
 	},
-	read   = (_ : Int, content : Bytes, _ : Int) -> Json { encoding.to_base64(content) },
+	read   = (_number : Int, content : Bytes, _level : Int) -> Json { encoding.to_base64(content) },
 	absent = #Some(""),
 )
 
 // A value of an enumeration is written by its name or, where the data is an integer, by its number.
 enum_unit = (enum : #Enum, shape : schemas.Shape, place : String) -> #Unit {
-	prefix = local_name(enum.name)
+	prefix = definitions.local_name(enum.name)
 	number_of = (name : String) -> Option[Int] {
-		arrays.find(enum.values, (value : (String, Int)) -> Bool { value.0 == name || is_same(value.0, prefix <> name) })
-		|> (#None()) { arrays.find(enum.values, (value : (String, Int)) -> Bool { is_same(value.0, name) }) }
-		 & (found) { found }
-		|> options.map((value : (String, Int)) -> Int { value.1 })
+		arrays.find(enum.values, ((value_name, _)) { value_name == name || definitions.is_same(value_name, prefix <> name) })
+		|> (#None()) { arrays.find(enum.values, ((value_name, _)) { definitions.is_same(value_name, name) }) }
+		 & (entry) { entry }
+		|> options.map(((_, number)) { number })
 	}
 	names : Array[String] = shape
-		|> (schemas.#Union(cases)) { arrays.map(cases, (case : (String, schemas.Shape)) -> String { case.0 }) }
-		 & (schemas.#Choice(values)) { arrays.choose(values, (value : Json) -> Option[String] { value |> (name : String) { #Some(name) } & (_) { #None() } }) }
-		 & (_ : schemas.#Text) { arrays.map(enum.values, (value : (String, Int)) -> String { value.0 }) }
+		|> (schemas.#Union(cases)) { arrays.map(cases, ((name, _)) { name }) }
+		 & (schemas.#Choice(values)) {
+			arrays.choose(values, (value) { value |> (name : String) { #Some(name) } & (_) { #None() } })
+		 }
+		 & (_ : schemas.#Text) { arrays.map(enum.values, ((name, _)) { name }) }
 		 & (_ : schemas.#Integer) { arrays.of() }
-		 & (_) { mismatch(place, shape, #Reference(enum.name)) }
-	known = arrays.map(names, (name : String) -> (String, Int) {
-		number_of(name) |> (#Some(number)) { (name, number) } & (#None()) { panic("protobuf: the enumeration '" <> enum.name <> "' has no value '" <> name <> "'.") }
+		 & (_) { refuse_type(place, shape, #Reference(enum.name)) }
+	numbered = arrays.map(names, (name) {
+		number_of(name)
+		|> (#Some(number)) { (name, number) }
+		 & (#None()) { panic("protobuf.message: the enumeration '" <> enum.name <> "' has no value '" <> name <> "'.") }
 	})
-	read = (number : Int) -> Json {
-		arrays.find(known, (entry : (String, Int)) -> Bool { entry.1 == number })
-		|> (#Some(entry)) { entry.0 }
+	name_of = (number : Int) -> Json {
+		arrays.find(numbered, ((_, other)) { other == number })
+		|> (#Some((name, _))) { name }
 		 & (#None()) { number }
 	}
 	#Unit(
-		kind = 0,
+		kind = varint_kind,
 		write = (value : Json) -> Bytes {
 			value
 			|> (number : Int) { number }
 			 & (_) {
-				arrays.find(known, (entry : (String, Int)) -> Bool { value == entry.0 })
-				|> (#Some(entry)) { entry.1 }
-				 & (#None()) { unfit("'" <> enum.name <> "' has no value " <> json.stringify(value) <> ".") }
+				arrays.find(numbered, ((name, _)) { value == name })
+				|> (#Some((_, number))) { number }
+				 & (#None()) { reject_data("'" <> enum.name <> "' has no value '" <> schemas.to_text(value) <> "'.") }
 			 }
 			|> varint
 		},
-		read   = (number : Int, _ : Bytes, _ : Int) -> Json { read(signed(number)) },
-		absent = (read(0), shape)
+		read   = (number : Int, _content : Bytes, _level : Int) -> Json { name_of(signed(number)) },
+		absent = (name_of(0), shape)
 			|> ((_ : Int, _ : schemas.#Union | schemas.#Choice)) { #None() }
-			 & ((found, _)) { #Some(found) },
+			 & ((value, _)) { #Some(value) },
 	)
 }
 
-find_moment = finder(arrays.of(#Wanted(number = 1, kind = 0, several = #False()), #Wanted(number = 2, kind = 0, several = #False())))
+find_moment = finder(arrays.of(
+	#Query(number = 1, kind = varint_kind, is_repeated = #False()),
+	#Query(number = 2, kind = varint_kind, is_repeated = #False()),
+))
 
 moment_unit = #Unit(
-	kind = 2,
+	kind = length_kind,
 	write = (value : Json) -> Bytes {
 		text = value |> (text : String) { text } & (_) { "" }
-		field = (number : Int, value : Int) -> Bytes { @if(value == 0, binary.empty(), tagged(number, 0, varint(value))) }
+		field = (number : Int, amount : Int) -> Bytes {
+			@if(amount == 0, bytes.empty(), tagged(number, varint_kind, varint(amount)))
+		}
 		moment(text)
-		|> (#Some((seconds, nanos))) { binary.concat(arrays.of(field(1, seconds), field(2, nanos))) }
-		 & (#None()) { unfit("Expected a date and time, such as 2026-12-24T18:30:00Z, but found '" <> text <> "'.") }
+		|> (#Some((seconds, nanos))) { bytes.concat(arrays.of(field(1, seconds), field(2, nanos))) }
+		 & (#None()) { reject_data("Expected a date and time, such as 2026-12-24T18:30:00Z, but found '" <> text <> "'.") }
 	},
-	read = (_ : Int, content : Bytes, _ : Int) -> Json {
-		found = find_moment(content)
-		text = text_of_moment(arrays.at(found, 0).number, signed(arrays.at(found, 1).number))
-		@if(text == "", malformed("A moment is outside the calendar."), text)
+	read = (_number : Int, content : Bytes, _level : Int) -> Json {
+		occurrences = find_moment(content)
+		text_of_moment(arrays.at(occurrences, 0).number, signed(arrays.at(occurrences, 1).number))
+		|> (#Some(text)) { text }
+		 & (#None()) { reject_bytes("A moment is outside the calendar.") }
 	},
 	absent = #None(),
 )
@@ -613,101 +675,110 @@ moment_unit = #Unit(
 // ---- Messages ----
 
 // The most messages within each other, as other implementations have it.
-most_levels = 100
+max_levels = 100
 
-deeper = (level : Int) -> Int { @if(level > most_levels, malformed("The message has too many levels."), level + 1) }
+next_level = (level : Int) -> Int {
+	@if(level > max_levels, reject_bytes("The message has too many levels."), level + 1)
+}
 
-message_unit = (making : #Making, shape : schemas.Shape, name : String) -> #Unit {
-	message = options.or_panic(maps.get(making.definitions.messages, name))
-	made = (write : (Json) <- (#Fail[schemas.#Invalid]) -> Bytes, read : (Bytes, Int) <- (#Fail[#InvalidEncoding]) -> Json) -> #Unit {
-		#Unit(
-			kind   = 2,
-			write  = write,
-			read   = (_ : Int, content : Bytes, level : Int) -> Json { read(content, deeper(level)) },
-			absent = #None(),
-		)
-	}
+// The unit of data that is a message, which is written with its length.
+delimited_unit = (
+	write : (Json) <- (#Fail[schemas.#Invalid]) -> Bytes,
+	read  : (Bytes, Int) <- (#Fail[#InvalidEncoding]) -> Json,
+) -> #Unit {
+	#Unit(
+		kind   = length_kind,
+		write  = write,
+		read   = (_number : Int, content : Bytes, level : Int) -> Json { read(content, next_level(level)) },
+		absent = #None(),
+	)
+}
+
+message_unit = (cache : #UnitCache, shape : schemas.Shape, name : String) -> #Unit {
+	message = options.or_panic(maps.get(cache.definitions.messages, name))
 	(shape, name)
-	|> ((schemas.#Anything(), "google.protobuf.Value")) { made(value_bytes, value_from) }
-	 & ((schemas.#Anything(), "google.protobuf.Struct")) { made(struct_bytes, struct_from) }
-	 & ((schemas.#Anything(), "google.protobuf.ListValue")) { made(list_bytes, list_from) }
+	|> ((schemas.#Anything(), "google.protobuf.Value")) { delimited_unit(value_bytes, value_from) }
+	 & ((schemas.#Anything(), "google.protobuf.Struct")) { delimited_unit(struct_bytes, struct_from) }
+	 & ((schemas.#Anything(), "google.protobuf.ListValue")) { delimited_unit(list_bytes, list_from) }
 	 & ((schemas.#Object(members), _)) {
-		slots = arrays.map(members, (member : (String, schemas.Shape)) -> #Slot { slot_of(making, message, member) })
+		slots = arrays.map(members, (member) { slot_of(cache, message, member) })
 		read = reader(slots)
-		made(
+		delimited_unit(
 			(value : Json) -> Bytes {
-				binary.concat(arrays.map(slots, (slot : #Slot) -> Bytes { slot.write(json.get(value, slot.member)) }))
+				bytes.concat(arrays.map(slots, (slot) { slot.write(json.get(value, slot.member)) }))
 			},
 			(content : Bytes, level : Int) -> Json { maps.from_array(read(content, level)) },
 		)
 	 }
 	 & ((schemas.#Tuple(items), _)) {
-		fields = arrays.sort_by(message.fields, (field : #Field) -> Int { field.number })
-		@if(arrays.length(fields) < arrays.length(items), panic("protobuf: the message '" <> name <> "' has fewer fields than the tuple."), ())
-		slots = arrays.map_indexed(items, (index : Int, item : schemas.Shape) -> #Slot { slot_for(making, name, show(index), item, arrays.at(fields, index)) })
+		fields = arrays.sort_by(message.fields, (field) { field.number })
+		@if(
+			arrays.length(fields) < arrays.length(items),
+			panic("protobuf.message: the message '" <> name <> "' has fewer fields than the tuple."),
+			(),
+		)
+		slots = arrays.map_indexed(items, (index, item) {
+			slot_for(cache, name, show(index), item, arrays.at(fields, index))
+		})
 		read = reader(slots)
-		made(
+		delimited_unit(
 			(value : Json) -> Bytes {
 				values = value |> (values : Array[Json]) { values } & (_) { arrays.of() }
-				binary.concat(arrays.map_indexed(slots, (index : Int, slot : #Slot) -> Bytes { slot.write(arrays.get(values, index)) }))
+				bytes.concat(arrays.map_indexed(slots, (index, slot) { slot.write(arrays.get(values, index)) }))
 			},
 			(content : Bytes, level : Int) -> Json {
-				found = maps.from_array(read(content, level))
-				arrays.map(slots, (slot : #Slot) -> Json { maps.get_or(found, slot.member, #Null()) })
+				by_member = maps.from_array(read(content, level))
+				arrays.map(slots, (slot) { maps.get_or(by_member, slot.member, #Null()) })
 			},
 		)
 	 }
-	 & ((schemas.#Union(cases), _)) { union_unit(making, message, cases, made) }
+	 & ((schemas.#Union(cases), _)) { union_unit(cache, message, cases) }
 	 & (_) {
 		@if(
-			arrays.map(message.fields, (field : #Field) -> String { field.name }) == arrays.of("value"),
+			has_only_value(message),
 			{
-				slot = slot_for(making, name, "value", shape, arrays.at(message.fields, 0))
-				find = finder(arrays.of(slot.wanted))
-				made(
+				slot = slot_for(cache, name, "value", shape, arrays.at(message.fields, 0))
+				find = finder(arrays.of(slot.query))
+				delimited_unit(
 					(value : Json) -> Bytes { slot.write(#Some(value)) },
 					(content : Bytes, level : Int) -> Json {
 						slot.read(arrays.at(find(content), 0), level) |> options.default_value(#Null())
 					},
 				)
 			},
-			mismatch(name, shape, #Reference(name)),
+			refuse_type(name, shape, #Reference(name)),
 		)
 	 }
 }
 
-union_unit = (
-	making  : #Making,
-	message : #Message,
-	cases   : Array[(String, schemas.Shape)],
-	made    : ((Json) <- (#Fail[schemas.#Invalid]) -> Bytes, (Bytes, Int) <- (#Fail[#InvalidEncoding]) -> Json) -> #Unit,
-) -> #Unit {
+union_unit = (cache : #UnitCache, message : #Message, cases : Array[(String, schemas.Shape)]) -> #Unit {
 	Case = (name = String, number = Int, unit = #Unit, is_empty = Bool)
-	known = arrays.map(cases, ((case : String, shape : schemas.Shape)) -> Case {
+	all_cases = arrays.map(cases, ((case, shape)) -> Case {
 		field = field_in(message, case)
 		(
 			name     = case,
 			number   = field.number,
-			unit     = unit_of(making, shape, field.type, message.name <> "." <> field.name),
+			unit     = unit_of(cache, shape, field.type, message.name <> "." <> field.name),
 			is_empty = schemas.is_nothing(shape),
 		)
 	})
-	find = finder(arrays.map(known, (case : Case) -> #Wanted { wanted_for(case.number, case.unit) }))
-	made(
+	find = finder(arrays.map(all_cases, (case) { query_for(case.number, case.unit) }))
+	delimited_unit(
 		(value : Json) -> Bytes {
 			name = json.get(value, "$type") |> options.default_value(value)
-			arrays.find(known, (case : Case) -> Bool { name == case.name })
+			arrays.find(all_cases, (case) { name == case.name })
 			|> (#Some(case)) { tagged(case.number, case.unit.kind, case.unit.write(value)) }
-			 & (#None()) { unfit("'" <> message.name <> "' has no case " <> json.stringify(name) <> ".") }
+			 & (#None()) { reject_data("'" <> message.name <> "' has no case '" <> schemas.to_text(name) <> "'.") }
 		},
 		(content : Bytes, level : Int) -> Json {
 			// Of several cases, the last one counts.
-			arrays.max_by(arrays.zip(known, find(content)), (entry : (Case, #Found)) -> Int { entry.1.place })
-			|> options.flat_map((entry : (Case, #Found)) -> Option[Json] {
-				(case, found) = entry
-				options.map(value_of(case.unit, found, level), (value : Json) -> Json {
+			arrays.max_by(arrays.zip(all_cases, find(content)), ((_, occurrence)) { occurrence.place })
+			|> options.flat_map(((case, occurrence)) {
+				options.map(value_of(case.unit, occurrence, level), (value : Json) -> Json {
 					value
-					|> (members : #Map[String, Json]) { @if(case.is_empty, case.name, maps.insert(members, "$type", case.name)) }
+					|> (members : #Map[String, Json]) {
+						@if(case.is_empty, case.name, maps.insert(members, "$type", case.name))
+					}
 					 & (_) { #Null() }
 				})
 			})
@@ -717,145 +788,173 @@ union_unit = (
 }
 
 field_in = (message : #Message, member : String) -> #Field {
-	arrays.find(message.fields, (field : #Field) -> Bool { field.name == member })
-	|> (#None()) { arrays.find(message.fields, (field : #Field) -> Bool { is_same(field.name, member) }) }
-	 & (found) { found }
+	arrays.find(message.fields, (field) { field.name == member })
+	|> (#None()) { arrays.find(message.fields, (field) { definitions.is_same(field.name, member) }) }
+	 & (exact) { exact }
 	|> (#Some(field)) { field }
-	 & (#None()) { panic("protobuf: the message '" <> message.name <> "' has no field for '" <> member <> "'.") }
+	 & (#None()) {
+		panic("protobuf.message: the message '" <> message.name <> "' has no field for '" <> member <> "'.")
+	 }
 }
 
-slot_of = (making : #Making, message : #Message, (member : String, shape : schemas.Shape)) -> #Slot {
-	slot_for(making, message.name, member, shape, field_in(message, member))
+slot_of = (cache : #UnitCache, message : #Message, (member : String, shape : schemas.Shape)) -> #Slot {
+	slot_for(cache, message.name, member, shape, field_in(message, member))
 }
 
 // What reads the members of the data that a message has.
 reader = (slots : Array[#Slot]) -> (Bytes, Int) <- (#Fail[#InvalidEncoding]) -> Array[(String, Json)] {
-	find = finder(arrays.map(slots, (slot : #Slot) -> #Wanted { slot.wanted }))
-	has_choices = arrays.exists(slots, (slot : #Slot) -> Bool { slot.choice != "" })
+	find = finder(arrays.map(slots, (slot) { slot.query }))
+	has_choices = arrays.exists(slots, (slot) { slot.choice != "" })
 	(content : Bytes, level : Int) -> Array[(String, Json)] {
 		all = arrays.zip(slots, find(content))
 		// Of several fields of a choice, the last one counts.
-		loses = (slot : #Slot, found : #Found) -> Bool {
-			has_choices && slot.choice != "" && arrays.exists(all, (other : (#Slot, #Found)) -> Bool { other.0.choice == slot.choice && other.1.place > found.place })
+		loses = (slot : #Slot, occurrence : #Occurrence) -> Bool {
+			has_choices && slot.choice != ""
+				&& arrays.exists(all, ((other, later)) { other.choice == slot.choice && later.place > occurrence.place })
 		}
-		arrays.choose(all, ((slot : #Slot, found : #Found)) -> Option[(String, Json)] {
-			@if(loses(slot, found), #None(), options.map(slot.read(found, level), (value : Json) -> (String, Json) { (slot.member, value) }))
+		arrays.choose(all, ((slot, occurrence)) {
+			@if(
+				loses(slot, occurrence),
+				#None(),
+				options.map(slot.read(occurrence, level), (value) { (slot.member, value) }),
+			)
 		})
 	}
 }
 
-slot_for = (making : #Making, message : String, member : String, shape : schemas.Shape, field : #Field) -> #Slot {
+slot_for = (cache : #UnitCache, message : String, member : String, shape : schemas.Shape, field : #Field) -> #Slot {
 	place = message <> "." <> field.name
 	can_be_absent = schemas.omissible(shape)
-	inner = needed(shape)
-	made = (
-		wanted : #Wanted,
-		write  : (Json) <- (#Fail[schemas.#Invalid]) -> Bytes,
-		read   : (#Found, Int) <- (#Fail[#InvalidEncoding]) -> Option[Json],
+	inner = required(shape)
+	slot = (
+		query : #Query,
+		write : (Json) <- (#Fail[schemas.#Invalid]) -> Bytes,
+		read  : (#Occurrence, Int) <- (#Fail[#InvalidEncoding]) -> Option[Json],
 	) -> #Slot {
 		#Slot(
 			member = member,
-			wanted = wanted,
+			query  = query,
 			choice = field.choice,
 			write = (value : Option[Json]) -> Bytes {
 				value
-				|> (#None()) { binary.empty() }
-				 & (#Some(#Null()) ? can_be_absent) { binary.empty() }
-				 & (#Some(value)) { write(value) }
+				|> (#None()) { bytes.empty() }
+				 & (#Some(#Null()) ? can_be_absent) { bytes.empty() }
+				 & (#Some(present)) { write(present) }
 			},
 			read = read,
 		)
 	}
 	(field.type, field.label, schemas.plain(inner))
-	|> ((#Dictionary(key, value), _, schemas.#Dictionary(element))) { entries_slot(making, element, key, value, field.number, place, can_be_absent, made) }
+	|> ((#Dictionary(key, value), _, schemas.#Dictionary(element))) {
+		entries_slot(cache, element, key, value, field.number, place, can_be_absent, slot)
+	}
 	 & ((_, "repeated", schemas.#Sequence(element))) {
-		unit = unit_of(making, element, field.type, place)
-		made(
-			#Wanted(number = field.number, kind = unit.kind, several = #True()),
+		unit = unit_of(cache, element, field.type, place)
+		slot(
+			#Query(number = field.number, kind = unit.kind, is_repeated = #True()),
 			(value : Json) -> Bytes {
 				items = arrays.map(value |> (items : Array[Json]) { items } & (_) { arrays.of() }, unit.write)
 				@if(
 					field.is_packed,
-					@if(arrays.is_empty(items), binary.empty(), tagged(field.number, 2, binary.concat(items))),
-					binary.concat(arrays.map(items, (item : Bytes) -> Bytes { tagged(field.number, unit.kind, item) })),
+					@if(arrays.is_empty(items), bytes.empty(), tagged(field.number, length_kind, bytes.concat(items))),
+					bytes.concat(arrays.map(items, (item) { tagged(field.number, unit.kind, item) })),
 				)
 			},
-			(found : #Found, level : Int) -> Option[Json] {
+			(occurrence : #Occurrence, level : Int) -> Option[Json] {
 				items : Array[Json] = @if(
-					unit.kind == 2,
-					arrays.map(found.contents, (content : Bytes) -> Json { unit.read(0, content, level) }),
-					arrays.map(found.numbers, (number : Int) -> Json { unit.read(number, binary.empty(), level) }),
+					unit.kind == length_kind,
+					arrays.map(occurrence.contents, (content) { unit.read(number = 0, content = content, level = level) }),
+					arrays.map(occurrence.numbers, (number) {
+						unit.read(number = number, content = bytes.empty(), level = level)
+					}),
 				)
 				@if(can_be_absent && arrays.is_empty(items), #None(), #Some(items))
 			},
 		)
 	 }
-	 & ((_ : #Dictionary, _, _)) { mismatch(place, inner, field.type) }
-	 & ((_, "repeated", _)) { mismatch(place, inner, field.type, #True()) }
+	 & ((_ : #Dictionary, _, _)) { refuse_type(place, inner, field.type) }
+	 & ((_, "repeated", _)) { refuse_type(place, inner, field.type, is_repeated = #True()) }
 	 & (_) {
-		unit = unit_of(making, inner, field.type, place)
+		unit = unit_of(cache, inner, field.type, place)
 		// A field that is always there is not written when it has the value that it has anyway.
 		is_implied = field.label == "plain" && unit.absent != #None()
-		made(
-			wanted_for(field.number, unit),
+		slot(
+			query_for(field.number, unit),
 			(value : Json) -> Bytes {
 				content = unit.write(value)
-				is_usual = is_implied && @if(unit.kind == 2, binary.is_empty(content), is_zero(content))
-				@if(is_usual, binary.empty(), tagged(field.number, unit.kind, content))
+				is_usual = is_implied && @if(unit.kind == length_kind, bytes.is_empty(content), is_zero(content))
+				@if(is_usual, bytes.empty(), tagged(field.number, unit.kind, content))
 			},
-			(found : #Found, level : Int) -> Option[Json] {
-				value_of(unit, found, level)
+			(occurrence : #Occurrence, level : Int) -> Option[Json] {
+				value_of(unit, occurrence, level)
 				|> (#None() ? is_implied && not(can_be_absent)) { unit.absent }
-				 & (read) { read }
+				 & (value) { value }
 			},
 		)
 	 }
 }
 
 // The shape without what allows null.
-needed = (shape : schemas.Shape) -> schemas.Shape {
-	shape
-	|> (schemas.#Nullable(inner)) { needed(inner) }
-	 & (schemas.#Noted(inner, schemas.#Default(_))) { needed(inner) }
-	 & (schemas.#Noted(inner, note)) { schemas.#Noted(needed(inner), note) }
-	 & (other) { other }
-}
+required : (schemas.Shape) -> schemas.Shape =
+	  (schemas.#Nullable(inner)) { required(inner) }
+	& (schemas.#Noted(inner, schemas.#Default(_))) { required(inner) }
+	& (schemas.#Noted(inner, note)) { schemas.#Noted(required(inner), note) }
+	& (shape) { shape }
 
 // A field with values by their keys. Each is a message of its own with the key and the value.
 entries_slot = (
-	making        : #Making,
+	cache         : #UnitCache,
 	element       : schemas.Shape,
-	key           : Scalar,
-	value         : Scalar | #Reference,
+	key           : definitions.Scalar,
+	value         : definitions.Scalar | #Reference,
 	number        : Int,
 	place         : String,
 	can_be_absent : Bool,
-	made          : (#Wanted, (Json) <- (#Fail[schemas.#Invalid]) -> Bytes, (#Found, Int) <- (#Fail[#InvalidEncoding]) -> Option[Json]) -> #Slot,
+	slot : (
+		#Query,
+		(Json) <- (#Fail[schemas.#Invalid]) -> Bytes,
+		(#Occurrence, Int) <- (#Fail[#InvalidEncoding]) -> Option[Json],
+	) -> #Slot,
 ) -> #Slot {
-	unit = unit_of(making, element, value, place)
-	key_unit = key |> ("string") { text_unit } & ("bool") { bool_unit } & (_) { integer_unit(key, place) }
+	unit = unit_of(cache, element, value, place)
+	key_unit = key
+		|> ("string") { text_unit }
+		 & ("bool") { bool_unit }
+		 & (integer : IntegerType) { integer_unit(integer, place) }
+		 // Protocol Buffers has no other keys, and these are written as integers.
+		 & (_ : "double" | "float" | "bytes") { integer_unit("int64", place) }
 	key_of = (name : String) -> Json {
 		key
 		|> ("string") { name }
 		 & ("bool") { name == "true" }
-		 & (_) { strings.parse_int(name) |> (#Some(number)) { number } & (#None()) { unfit("'" <> place <> "' has integers as keys, but found '" <> name <> "'.") } }
+		 & (_) {
+			strings.parse_int(name)
+			|> (#Some(number)) { number }
+			 & (#None()) { reject_data("'" <> place <> "' has integers as keys, but found '" <> name <> "'.") }
+		 }
 	}
-	find = finder(arrays.of(wanted_for(1, key_unit), wanted_for(2, unit)))
-	made(
-		#Wanted(number = number, kind = 2, several = #True()),
+	find = finder(arrays.of(query_for(1, key_unit), query_for(2, unit)))
+	slot(
+		#Query(number = number, kind = length_kind, is_repeated = #True()),
 		(value : Json) -> Bytes {
 			entries = value |> (entries : #Map[String, Json]) { maps.to_array(entries) } & (_) { arrays.of() }
-			binary.concat(arrays.map(entries, ((name : String, value : Json)) -> Bytes {
-				tagged(number, 2, binary.concat(arrays.of(tagged(1, key_unit.kind, key_unit.write(key_of(name))), tagged(2, unit.kind, unit.write(value)))))
+			bytes.concat(arrays.map(entries, ((name : String, content : Json)) -> Bytes {
+				key_field = tagged(1, key_unit.kind, key_unit.write(key_of(name)))
+				value_field = tagged(2, unit.kind, unit.write(content))
+				tagged(number, length_kind, bytes.concat(arrays.of(key_field, value_field)))
 			}))
 		},
-		(found : #Found, level : Int) -> Option[Json] {
-			entries = arrays.map(found.contents, (content : Bytes) -> (String, Json) {
+		(occurrence : #Occurrence, level : Int) -> Option[Json] {
+			entries = arrays.map(occurrence.contents, (content : Bytes) -> (String, Json) {
 				parts = find(content)
-				read = (unit : #Unit, place : Int) -> Json {
-					value_of(unit, arrays.at(parts, place), level)
+				read = (part : #Unit, index : Int) -> Json {
+					value_of(part, arrays.at(parts, index), level)
 					|> (#Some(value)) { value }
-					 & (#None()) { unit.absent |> (#Some(value)) { value } & (#None()) { unit.read(0, binary.empty(), level) } }
+					 & (#None()) {
+						options.default_with(part.absent, () {
+							part.read(number = 0, content = bytes.empty(), level = level)
+						})
+					 }
 				}
 				name = read(key_unit, 0) |> (text : String) { text } & (other) { json.stringify(other) }
 				(name, read(unit, 1))
@@ -868,67 +967,76 @@ entries_slot = (
 // ---- Data without a schema ----
 
 // 'google.protobuf.Value' is any JSON, but has only numbers with a fraction, so that a large integer is not exact.
-value_bytes = (value : Json) -> Bytes {
-	value
-	|> (#Null()) { tagged(1, 0, varint(0)) }
-	 & (number : Int) { tagged(2, 1, eight(bits_of(to_float(number)))) }
-	 & (number : Float) { tagged(2, 1, eight(bits_of(number))) }
-	 & (text : String) { tagged(3, 2, encoding.to_utf8(text)) }
-	 & (flag : Bool) { tagged(4, 0, varint(@if(flag, 1, 0))) }
-	 & (_ : #Map[String, Json]) { tagged(5, 2, struct_bytes(value)) }
-	 & (_ : Array[Json]) { tagged(6, 2, list_bytes(value)) }
-}
+value_bytes : (Json) <- (#Fail[schemas.#Invalid]) -> Bytes =
+	  (#Null()) { tagged(1, varint_kind, varint(0)) }
+	& (value : Int) { tagged(2, eight_byte_kind, eight_bytes(bits_of(to_float(value)))) }
+	& (value : Float) { tagged(2, eight_byte_kind, eight_bytes(bits_of(value))) }
+	& (value : String) { tagged(3, length_kind, encoding.to_utf8(value)) }
+	& (value : Bool) { tagged(4, varint_kind, varint(@if(value, 1, 0))) }
+	& (value : #Map[String, Json]) { tagged(5, length_kind, struct_bytes(value)) }
+	& (value : Array[Json]) { tagged(6, length_kind, list_bytes(value)) }
 
-struct_bytes = (value : Json) -> Bytes {
-	value
-	|> (members : #Map[String, Json]) {
-		binary.concat(arrays.map(maps.to_array(members), ((name : String, value : Json)) -> Bytes {
-			tagged(1, 2, binary.concat(arrays.of(tagged(1, 2, encoding.to_utf8(name)), tagged(2, 2, value_bytes(value)))))
+struct_bytes : (Json) <- (#Fail[schemas.#Invalid]) -> Bytes =
+	  (value : #Map[String, Json]) {
+		bytes.concat(arrays.map(maps.to_array(value), ((name : String, member : Json)) -> Bytes {
+			name_field = tagged(1, length_kind, encoding.to_utf8(name))
+			value_field = tagged(2, length_kind, value_bytes(member))
+			tagged(1, length_kind, bytes.concat(arrays.of(name_field, value_field)))
 		}))
-	}
-	 & (_) { unfit("'google.protobuf.Struct' holds an object, but found " <> json.kind(value) <> ".") }
-}
+	  }
+	& (value) { reject_data("'google.protobuf.Struct' holds an object, but found " <> json.kind(value) <> ".") }
 
-list_bytes = (value : Json) -> Bytes {
-	value
-	|> (items : Array[Json]) { binary.concat(arrays.map(items, (item : Json) -> Bytes { tagged(1, 2, value_bytes(item)) })) }
-	 & (_) { unfit("'google.protobuf.ListValue' holds an array, but found " <> json.kind(value) <> ".") }
-}
+list_bytes : (Json) <- (#Fail[schemas.#Invalid]) -> Bytes =
+	  (value : Array[Json]) {
+		bytes.concat(arrays.map(value, (item : Json) -> Bytes { tagged(1, length_kind, value_bytes(item)) }))
+	  }
+	& (value) { reject_data("'google.protobuf.ListValue' holds an array, but found " <> json.kind(value) <> ".") }
 
 // The fields of a value: null, a number, a text, a truth, an object, and an array.
-find_value = finder(arrays.map(arrays.of((1, 0), (2, 1), (3, 2), (4, 0), (5, 2), (6, 2)), ((number : Int, kind : Kind)) -> #Wanted {
-	#Wanted(number = number, kind = kind, several = number >= 5)
-}))
+find_value = finder(arrays.of(
+	#Query(number = 1, kind = varint_kind, is_repeated = #False()),
+	#Query(number = 2, kind = eight_byte_kind, is_repeated = #False()),
+	#Query(number = 3, kind = length_kind, is_repeated = #False()),
+	#Query(number = 4, kind = varint_kind, is_repeated = #False()),
+	#Query(number = 5, kind = length_kind, is_repeated = #True()),
+	#Query(number = 6, kind = length_kind, is_repeated = #True()),
+))
 
 value_from = (message : Bytes, level : Int) -> Json {
-	arrays.max_by(arrays.indexed(find_value(message)), (entry : (Int, #Found)) -> Int { entry.1.place })
-	|> (#Some((index, found)) ? found.place > 0) {
+	arrays.max_by(arrays.indexed(find_value(message)), ((_, occurrence)) { occurrence.place })
+	|> (#Some((index, occurrence)) ? occurrence.place > 0) {
 		index
 		|> (1) {
-			real = real_of(found.number)
+			real = real_of(occurrence.number)
 			// Data that was an integer is one again.
-			@if(real >= -9007199254740992.0 && real <= 9007199254740992.0 && to_float(to_int(real)) == real, to_int(real), real)
+			is_whole = real >= -9007199254740992.0 && real <= 9007199254740992.0 && to_float(to_int(real)) == real
+			@if(is_whole, to_int(real), real)
 		}
-		 & (2) { text_of(found.content) }
-		 & (3) { found.number != 0 }
-		 & (4) { struct_from(whole_of(found), deeper(level)) }
-		 & (5) { list_from(whole_of(found), deeper(level)) }
+		 & (2) { text_of(occurrence.content) }
+		 & (3) { occurrence.number != 0 }
+		 & (4) { struct_from(content_of(occurrence), next_level(level)) }
+		 & (5) { list_from(content_of(occurrence), next_level(level)) }
 		 & (_) { #Null() }
 	}
 	 & (_) { #Null() }
 }
 
 // The entries of an object, and the items of an array.
-find_items = finder(arrays.of(#Wanted(number = 1, kind = 2, several = #True())))
-find_entry = finder(arrays.of(#Wanted(number = 1, kind = 2, several = #False()), #Wanted(number = 2, kind = 2, several = #True())))
+find_items = finder(arrays.of(#Query(number = 1, kind = length_kind, is_repeated = #True())))
+
+find_entry = finder(arrays.of(
+	#Query(number = 1, kind = length_kind, is_repeated = #False()),
+	#Query(number = 2, kind = length_kind, is_repeated = #True()),
+))
 
 struct_from = (message : Bytes, level : Int) -> Json {
-	maps.from_array(arrays.map(arrays.at(find_items(message), 0).contents, (entry : Bytes) -> (String, Json) {
-		found = find_entry(entry)
-		(text_of(arrays.at(found, 0).content), value_from(whole_of(arrays.at(found, 1)), deeper(level)))
+	maps.from_array(arrays.map(arrays.at(find_items(message), 0).contents, (entry) {
+		occurrences = find_entry(entry)
+		name = text_of(arrays.at(occurrences, 0).content)
+		(name, value_from(content_of(arrays.at(occurrences, 1)), next_level(level)))
 	}))
 }
 
 list_from = (message : Bytes, level : Int) -> Json {
-	arrays.map(arrays.at(find_items(message), 0).contents, (item : Bytes) -> Json { value_from(item, deeper(level)) })
+	arrays.map(arrays.at(find_items(message), 0).contents, (item) { value_from(item, next_level(level)) })
 }

@@ -1,19 +1,21 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-i-runtime-exception
 // See RUNTIME-EXCEPTION for the additional permission for your programs.
 
-// Reads files of Protocol Buffers, the '.proto' files: 'proto2', 'proto3', and the editions 2023 and 2024. What does not
-// change how data is written is skipped, such as most options.
+// Reads files of Protocol Buffers, the '.proto' files: 'proto2', 'proto3', and the editions 2023 and 2024. What does
+// not change how data is written is skipped, such as most options. Not for other packages: import 'std/data/protobuf'.
 
 (
 	std/collections/arrays,
+	(#Cons, #Nil, List) = std/collections/lists,
 	(#Map) = std/collections/maps,
 	std/collections/sets,
 	std/concurrency/coroutines,
 	std/concurrency/states,
 	(if, not) = std/core,
-	definitions = (#Definitions, #Dictionary, #Enum, #Field, #Message, #Method, #Reference, #Service, Label, Scalar, Type) = std/data/protobuf/definitions,
-	regex       = (#Match) = std/data/regex,
+	(#Definitions, #Dictionary, #Enum, #Field, #Message, #Method, #Reference, #Service) = std/data/protobuf/definitions,
+	(#Match) = std/data/regex,
 	std/data/strings,
+	(raise) = std/failures,
 	(#None, #Some, Option) = std/options,
 )
 
@@ -22,7 +24,7 @@
 	parse,
 )
 
-// What is wrong with a text, and where, counted from 1.
+// An #InvalidDefinitions says what is wrong with a text, and where, counted from 1.
 #InvalidDefinitions = (message = String, line = Int, column = Int)
 
 // ---- Tokens ----
@@ -40,60 +42,79 @@ token_pattern = strings.join(arrays.of(
 ), "|")
 
 tokens_of = (source : String) -> Array[#Token] {
-	found = arrays.choose(regex.find_all(source, token_pattern), (#Match(text, index, groups)) -> Option[#Token] {
+	tokens = arrays.choose(regex.find_all(source, token_pattern), (#Match(text, index, groups)) {
 		has = (group : Int) -> Bool { arrays.at(groups, group) != "" }
-		token = (kind : "name" | "number" | "text" | "mark", text : String) -> Option[#Token] {
+		token = (kind : "name" | "number" | "text" | "mark", text : String) {
 			#Some(#Token(kind = kind, text = text, at = index))
 		}
-		@if(has(0), #None(), @if(has(1), token("name", text), @if(has(2), token("number", text), @if(
-			has(3),
-			token("text", strings.slice(text, 1, strings.length(text) - 2)),
-			token("mark", text),
-		))))
+		text
+		|> (_ ? has(0)) { #None() }
+		 & (_ ? has(1)) { token("name", text) }
+		 & (_ ? has(2)) { token("number", text) }
+		 & (_ ? has(3)) { token("text", strings.slice(text, 1, strings.length(text) - 2)) }
+		 & (_) { token("mark", text) }
 	})
-	arrays.append(found, arrays.of(#Token(kind = "end", text = "", at = strings.length(source))))
+	arrays.append(tokens, arrays.of(#Token(kind = "end", text = "", at = strings.length(source))))
 }
 
 // ---- Reading ----
 
 // What a file says for what is within: whether a number without a word before it is always there, and whether several
 // numbers are written as one.
-Rules = (plain = Label, packs = Bool)
+Dialect = (plain = definitions.Label, packs = Bool)
 
 // A type is known by its name until all files have been read. 'scope' is where the name was used.
-#Named = (name = String, scope = String, at = Int)
+#NamedType = (name = String, scope = String, at = Int)
 
-Written = Scalar | #Named | #Entries
+RawType = definitions.Scalar | #NamedType | #MapType
 
-#Entries = (key = Scalar, value = Scalar | #Named)
+#MapType = (key = definitions.Scalar, value = definitions.Scalar | #NamedType)
 
-#Raw = (
+#RawField = (
 	name      = String,
 	number    = Int,
-	type      = Written,
-	label     = Label,
+	type      = RawType,
+	label     = definitions.Label,
 	is_packed = Bool,
 	choice    = String,
 	at        = Int,
 )
 
-#RawMessage = (name = String, order = Int, fields = Array[#Raw])
+#RawMessage = (name = String, order = Int, fields = Array[#RawField])
 
-#RawMethod = (name = String, input = #Named, output = #Named, sends_several = Bool, answers_several = Bool, is_query = Bool)
+#RawMethod = (
+	name            = String,
+	input           = #NamedType,
+	output          = #NamedType,
+	sends_several   = Bool,
+	answers_several = Bool,
+	is_query        = Bool,
+)
 
 #RawService = (name = String, order = Int, methods = Array[#RawMethod])
 
-#Found = (packages = Array[String], messages = Array[#RawMessage], enums = Array[#Enum], services = Array[#RawService])
+// What a file declares, in the order of the text.
+Declaration = #Package | #RawMessage | #Enum | #RawService
 
-#Reader = (
-	peek   = () -> #Token,
-	next   = () -> #Token,
-	refuse = (String, Int) -> Never,
-	add    = ((#Found) -> #Found) -> (),
-	order  = () -> Int,
+#Package = (String)
+
+// What a file declares, by kind.
+#Outline = (
+	packages = Array[String],
+	messages = Array[#RawMessage],
+	enums    = Array[#Enum],
+	services = Array[#RawService],
 )
 
-unexpected = (reader : #Reader, token : #Token) -> Never {
+#Reader = (
+	peek    = () -> #Token,
+	next    = () -> #Token,
+	refuse  = (String, Int) <- (#Fail[#InvalidDefinitions]) -> Never,
+	declare = (Declaration) -> (),
+	order   = () -> Int,
+)
+
+refuse_token = (reader : #Reader, token : #Token) -> Never {
 	reader.refuse(@if(token.kind == "end", "The definitions end too early.", "'" <> token.text <> "' is not expected here."), token.at)
 }
 
@@ -110,350 +131,381 @@ takes = (reader : #Reader, text : String) -> Bool {
 	}, #False())
 }
 
-expect = (reader : #Reader, text : String) -> () { @if(takes(reader, text), (), unexpected(reader, reader.peek())) }
+expect = (reader : #Reader, text : String) -> () { @if(takes(reader, text), (), refuse_token(reader, reader.peek())) }
 
-name = (reader : #Reader) -> String { name_from(reader, reader.next()) }
+read_name = (reader : #Reader) -> String { read_name_from(reader, reader.next()) }
 
-// The name that begins with a token. Its parts can have spaces and comments between them.
-name_from = (reader : #Reader, token : #Token) -> String {
-	first = @if(token.kind == "name", token.text, unexpected(reader, token))
+// The name that begins with a token. Its parts can have spaces and comments between them. 'parts' has those before the
+// token, the last one first.
+read_name_from = (reader : #Reader, token : #Token, parts : List[String] = #Nil()) -> String {
+	taken = #Cons(@if(token.kind == "name", token.text, refuse_token(reader, token)), parts)
 	following = reader.peek()
 	@if(
 		following.kind == "name" && strings.starts_with(following.text, "."),
-		first <> name(reader),
-		@if(takes(reader, "."), first <> "." <> name(reader), first),
+		read_name_from(reader, reader.next(), parts = taken),
+		@if(
+			takes(reader, "."),
+			read_name_from(reader, reader.next(), parts = #Cons(".", taken)),
+			strings.join(arrays.reverse(lists.to_array(taken)), ""),
+		),
 	)
 }
 
 // A name without dots, which something new gets.
-own_name = (reader : #Reader) -> String {
+read_identifier = (reader : #Reader) -> String {
 	token = reader.next()
-	@if(token.kind == "name" && not(strings.contains(token.text, ".")), token.text, unexpected(reader, token))
+	@if(token.kind == "name" && not(strings.contains(token.text, ".")), token.text, refuse_token(reader, token))
 }
 
-text = (reader : #Reader) -> String {
+read_text = (reader : #Reader) -> String {
 	token = reader.next()
-	@if(token.kind == "text", token.text, unexpected(reader, token))
+	@if(token.kind == "text", token.text, refuse_token(reader, token))
 }
 
-whole = (reader : #Reader) -> Int {
+read_number = (reader : #Reader) -> Int {
 	is_negative = takes(reader, "-")
 	token = reader.next()
 	digits = strings.to_lower(token.text)
-	found = @if(
+	magnitude = @if(
 		strings.starts_with(digits, "0x"),
-		in_base(strings.skip(digits, 2), 16),
-		@if(strings.length(digits) > 1 && strings.starts_with(digits, "0"), in_base(digits, 8), strings.parse_int(digits)),
+		parse_digits(strings.skip(digits, 2), 16),
+		@if(strings.length(digits) > 1 && strings.starts_with(digits, "0"), parse_digits(digits, 8), strings.parse_int(digits)),
 	)
-	(token.kind, found)
+	(token.kind, magnitude)
 	|> (("number", #Some(number))) { @if(is_negative, 0 - number, number) }
-	 & (_) { unexpected(reader, token) }
+	 & (_) { refuse_token(reader, token) }
 }
 
-in_base = (digits : String, base : Int) -> Option[Int] {
-	values = arrays.map(strings.chars(digits), (digit : String) -> Option[Int] { strings.index_of("0123456789abcdef", digit) })
-	fits = strings.length(digits) <= 15 && arrays.all(values, (value : Option[Int]) -> Bool { options.default_value(value, base) < base })
-	@if(fits, #Some(arrays.fold(values, 0, (sum : Int, value : Option[Int]) -> Int { base * sum + options.default_value(value, 0) })), #None())
+parse_digits = (digits : String, base : Int) -> Option[Int] {
+	values = arrays.map(strings.chars(digits), (digit) { strings.index_of("0123456789abcdef", digit) })
+	fits = strings.length(digits) <= 15 && arrays.all(values, (value) { options.default_value(value, base) < base })
+	@if(fits, #Some(arrays.fold(values, 0, (sum, value) { base * sum + options.default_value(value, 0) })), #None())
 }
 
 // Skips what is between a mark that has been taken and the one that ends it.
 skip_to = (reader : #Reader, end : String) -> () {
 	token = reader.next()
-	@if(token.kind == "end", unexpected(reader, token), @if(is_mark(token, end), (), {
-		token.kind == "mark"
-		|> (#True()) { token.text |> ("{") { skip_to(reader, "}") } & ("[") { skip_to(reader, "]") } & ("(") { skip_to(reader, ")") } & (_) { () } }
-		 & (#False()) { () }
+	(token.kind, token.text)
+	|> (("end", _)) { refuse_token(reader, token) }
+	 & (("mark", mark) ? mark == end) { () }
+	 & (("mark", mark)) {
+		mark
+		|> ("{") { skip_to(reader, "}") }
+		 & ("[") { skip_to(reader, "]") }
+		 & ("(") { skip_to(reader, ")") }
+		 & (_) { () }
 		skip_to(reader, end)
-	}))
+	 }
+	 & (_) { skip_to(reader, end) }
 }
 
 // The value of an option as a text, which is empty for one with several parts.
-value = (reader : #Reader) -> String {
+read_value = (reader : #Reader) -> String {
 	@if(takes(reader, "{"), {
 		skip_to(reader, "}")
 		""
 	}, {
 		_ = takes(reader, "-") || takes(reader, "+")
 		token = reader.next()
-		more = () -> () {
+		skip_following_texts = () -> () {
 			// Texts that follow each other are one.
 			@if(token.kind == "text" && reader.peek().kind == "text", {
 				_ = reader.next()
-				more()
+				skip_following_texts()
 			}, ())
 		}
-		more()
-		@if(token.kind == "mark" || token.kind == "end", unexpected(reader, token), token.text)
+		skip_following_texts()
+		@if(token.kind == "mark" || token.kind == "end", refuse_token(reader, token), token.text)
 	})
 }
 
 // The name of an option, such as "packed" or "features.field_presence". One of an extension is empty.
-option_name = (reader : #Reader) -> String {
+read_option_name = (reader : #Reader) -> String {
 	is_extension = takes(reader, "(")
 	@if(is_extension, skip_to(reader, ")"), ())
-	first = @if(is_extension, "", name(reader))
-	rest = () -> () {
+	first = @if(is_extension, "", read_name(reader))
+	skip_rest = () -> () {
 		@if(reader.peek().kind == "name", {
 			_ = reader.next()
-			rest()
+			skip_rest()
 		}, @if(takes(reader, "("), {
 			skip_to(reader, ")")
-			rest()
+			skip_rest()
 		}, ()))
 	}
-	rest()
+	skip_rest()
 	first
 }
 
 // An option after its word, up to the semicolon.
-option = (reader : #Reader) -> (String, String) {
-	found = option_name(reader)
+read_option = (reader : #Reader) -> (String, String) {
+	name = read_option_name(reader)
 	expect(reader, "=")
-	given = value(reader)
+	value = read_value(reader)
 	expect(reader, ";")
-	(found, given)
+	(name, value)
 }
 
 // The options in brackets, if there are any.
-options_in = (reader : #Reader) -> Array[(String, String)] {
+read_options = (reader : #Reader) -> Array[(String, String)] {
 	@if(takes(reader, "["), coroutines.collect((yield : ((String, String)) -> ()) {
-		rest = () -> () {
-			found = option_name(reader)
+		read_next = () -> () {
+			name = read_option_name(reader)
 			expect(reader, "=")
-			yield((found, value(reader)))
-			@if(takes(reader, ","), rest(), expect(reader, "]"))
+			yield((name, read_value(reader)))
+			@if(takes(reader, ","), read_next(), expect(reader, "]"))
 		}
-		rest()
+		read_next()
 	}), arrays.of())
 }
 
-// The rules after an option of a file, a message, or a field.
-with_option = (rules : Rules, (name : String, value : String)) -> Rules {
+// The dialect after an option of a file, a message, or a field.
+with_option = (dialect : Dialect, (name : String, value : String)) -> Dialect {
 	(name, value)
-	|> (("features.field_presence", "IMPLICIT")) { (plain = "plain", packs = rules.packs) }
-	 & (("features.field_presence", "EXPLICIT")) { (plain = "optional", packs = rules.packs) }
-	 & (("features.field_presence", "LEGACY_REQUIRED")) { (plain = "required", packs = rules.packs) }
-	 & (("features.repeated_field_encoding", "PACKED")) { (plain = rules.plain, packs = #True()) }
-	 & (("features.repeated_field_encoding", "EXPANDED")) { (plain = rules.plain, packs = #False()) }
-	 & (_) { rules }
+	|> (("features.field_presence", "IMPLICIT")) { (plain = "plain", packs = dialect.packs) }
+	 & (("features.field_presence", "EXPLICIT")) { (plain = "optional", packs = dialect.packs) }
+	 & (("features.field_presence", "LEGACY_REQUIRED")) { (plain = "required", packs = dialect.packs) }
+	 & (("features.repeated_field_encoding", "PACKED")) { (plain = dialect.plain, packs = #True()) }
+	 & (("features.repeated_field_encoding", "EXPANDED")) { (plain = dialect.plain, packs = #False()) }
+	 & (_) { dialect }
 }
 
 // What a file has at its top.
-file = (reader : #Reader, scope : String, rules : Rules) -> () {
+read_file = (reader : #Reader, scope : String, dialect : Dialect) -> () {
 	token = reader.next()
-	continue = () -> () { file(reader, scope, rules) }
+	read_rest = () -> () { read_file(reader, scope, dialect) }
 	(token.kind, token.text)
 	|> (("end", _)) { () }
-	 & (("mark", ";")) { continue() }
+	 & (("mark", ";")) { read_rest() }
 	 & (("name", _ : "syntax" | "edition")) {
 		expect(reader, "=")
-		version = text(reader)
+		version = read_text(reader)
 		expect(reader, ";")
-		rules : Rules = version
+		declared : Dialect = version
 			|> ("proto2") { (plain = "optional", packs = #False()) }
 			 & ("proto3") { (plain = "plain", packs = #True()) }
 			 & (_ : "2023" | "2024") { (plain = "optional", packs = #True()) }
 			 & (_) { reader.refuse("'" <> version <> "' is not known.", token.at) }
-		file(reader, scope, rules)
+		read_file(reader, scope, declared)
 	 }
 	 & (("name", "import")) {
 		_ = takes(reader, "public") || takes(reader, "weak") || takes(reader, "option")
-		_ = text(reader)
+		_ = read_text(reader)
 		expect(reader, ";")
-		continue()
+		read_rest()
 	 }
 	 & (("name", "package")) {
-		package = name(reader)
+		package = read_name(reader)
 		expect(reader, ";")
-		reader.add((found : #Found) -> #Found { #Found(..found, packages = arrays.append(found.packages, arrays.of(package))) })
-		file(reader, package, rules)
+		reader.declare(#Package(package))
+		read_file(reader, package, dialect)
 	 }
-	 & (("name", "option")) { file(reader, scope, with_option(rules, option(reader))) }
+	 & (("name", "option")) { read_file(reader, scope, with_option(dialect, read_option(reader))) }
 	 & (("name", "service")) {
-		service(reader, scope)
-		continue()
+		read_service(reader, scope)
+		read_rest()
 	 }
 	 & (_) {
-		type(reader, token, scope, rules)
-		continue()
+		read_definition(reader, token, scope, dialect)
+		read_rest()
 	 }
 }
 
 // A message, an enumeration, or an extension, whose word has been taken.
-type = (reader : #Reader, token : #Token, scope : String, rules : Rules) -> () {
+read_definition = (reader : #Reader, token : #Token, scope : String, dialect : Dialect) -> () {
 	(token.kind, token.text)
-	|> (("name", _ : "export" | "local")) { type(reader, reader.next(), scope, rules) }
-	 & (("name", "message")) { message(reader, definitions.within(scope, own_name(reader)), rules) }
-	 & (("name", "enum")) { enum(reader, definitions.within(scope, own_name(reader))) }
+	|> (("name", _ : "export" | "local")) { read_definition(reader, reader.next(), scope, dialect) }
+	 & (("name", "message")) { read_message(reader, definitions.within(scope, read_identifier(reader)), dialect) }
+	 & (("name", "enum")) { read_enum(reader, definitions.within(scope, read_identifier(reader))) }
 	 & (("name", "extend")) {
-		_ = name(reader)
+		_ = read_name(reader)
 		expect(reader, "{")
 		skip_to(reader, "}")
 	 }
-	 & (_) { unexpected(reader, token) }
+	 & (_) { refuse_token(reader, token) }
 }
 
-enum = (reader : #Reader, name : String) -> () {
+read_enum = (reader : #Reader, name : String) -> () {
 	order = reader.order()
 	expect(reader, "{")
 	values = coroutines.collect((yield : ((String, Int)) -> ()) {
-		rest = () -> () {
+		read_next = () -> () {
 			token = reader.next()
 			@if(is_mark(token, "}"), (), {
-				next = reader.peek()
-				@if(is_mark(token, ";"), (), @if(is_word(token, "option") && not(is_mark(next, "=")), {
-					_ = option(reader)
-					()
-				}, @if(is_word(token, "reserved") && not(is_mark(next, "=")), skip_to(reader, ";"), @if(token.kind == "name", {
-					expect(reader, "=")
-					number = whole(reader)
-					_ = options_in(reader)
-					expect(reader, ";")
-					yield((token.text, number))
-				}, unexpected(reader, token)))))
-				rest()
+				read_enum_statement(reader, token, yield)
+				read_next()
 			})
 		}
-		rest()
+		read_next()
 	})
-	made = #Enum(name = name, comment = "", order = order, values = values)
-	reader.add((found : #Found) -> #Found { #Found(..found, enums = arrays.append(found.enums, arrays.of(made))) })
+	reader.declare(#Enum(name = name, comment = "", order = order, values = values))
 }
 
-message = (reader : #Reader, name : String, rules : Rules) -> () {
+// One statement of an enumeration, after its first token.
+read_enum_statement = (reader : #Reader, token : #Token, yield : ((String, Int)) -> ()) -> () {
+	// A word before '=' is the name of a value, also where it is a keyword.
+	is_name = is_mark(reader.peek(), "=")
+	(token.kind, token.text)
+	|> (("mark", ";")) { () }
+	 & (("name", "option") ? not(is_name)) {
+		_ = read_option(reader)
+		()
+	 }
+	 & (("name", "reserved") ? not(is_name)) { skip_to(reader, ";") }
+	 & (("name", value_name)) {
+		expect(reader, "=")
+		number = read_number(reader)
+		_ = read_options(reader)
+		expect(reader, ";")
+		yield((value_name, number))
+	 }
+	 & (_) { refuse_token(reader, token) }
+}
+
+read_message = (reader : #Reader, name : String, dialect : Dialect) -> () {
 	order = reader.order()
 	expect(reader, "{")
-	fields = coroutines.collect((yield : (#Raw) -> ()) { members(reader, name, "", rules, yield) })
-	made = #RawMessage(name = name, order = order, fields = fields)
-	reader.add((found : #Found) -> #Found { #Found(..found, messages = arrays.append(found.messages, arrays.of(made))) })
+	fields = coroutines.collect((yield : (#RawField) -> ()) { read_members(reader, name, choice = "", dialect, yield) })
+	reader.declare(#RawMessage(name = name, order = order, fields = fields))
 }
 
 // What a message, or a choice in it, has up to its end.
-members = (reader : #Reader, scope : String, choice : String, rules : Rules, yield : (#Raw) -> ()) -> () {
+read_members = (
+	reader  : #Reader,
+	scope   : String,
+	choice  : String,
+	dialect : Dialect,
+	yield   : (#RawField) -> (),
+) -> () {
 	token = reader.next()
-	continue = () -> () { members(reader, scope, choice, rules, yield) }
+	read_rest = () -> () { read_members(reader, scope, choice, dialect, yield) }
 	(token.kind, token.text)
 	|> (("mark", "}")) { () }
-	 & (("mark", ";")) { continue() }
-	 & (("name", "option")) { members(reader, scope, choice, with_option(rules, option(reader)), yield) }
+	 & (("mark", ";")) { read_rest() }
+	 & (("name", "option")) { read_members(reader, scope, choice, with_option(dialect, read_option(reader)), yield) }
 	 & (("name", _ : "message" | "enum" | "extend" | "export" | "local") ? choice == "") {
-		type(reader, token, scope, rules)
-		continue()
+		read_definition(reader, token, scope, dialect)
+		read_rest()
 	 }
 	 & (("name", _ : "reserved" | "extensions") ? choice == "") {
 		skip_to(reader, ";")
-		continue()
+		read_rest()
 	 }
 	 & (("name", "oneof") ? choice == "") {
-		choice = own_name(reader)
+		group = read_identifier(reader)
 		expect(reader, "{")
-		members(reader, scope, choice, rules, yield)
-		continue()
+		read_members(reader, scope, group, dialect, yield)
+		read_rest()
 	 }
 	 & (("name", "map") ? is_mark(reader.peek(), "<")) {
 		expect(reader, "<")
-		key = name(reader) |> (key : Scalar) { key } & (_) { unexpected(reader, token) }
+		key = read_name(reader) |> (key : definitions.Scalar) { key } & (_) { refuse_token(reader, token) }
 		expect(reader, ",")
-		value = type_named(reader, reader.next(), scope)
+		value = read_field_type(reader, reader.next(), scope)
 		expect(reader, ">")
-		yield(field(reader, #Entries(key = key, value = value), "repeated", choice, rules))
-		continue()
+		yield(read_field(reader, #MapType(key = key, value = value), "repeated", choice, dialect))
+		read_rest()
 	 }
 	 & (("name", _ : "optional" | "required" | "repeated") ? choice == "") {
-		label = token.text |> (label : Label) { label } & (_) { unexpected(reader, token) }
-		yield(field(reader, type_named(reader, reader.next(), scope), label, choice, rules))
-		continue()
+		label = token.text |> (label : definitions.Label) { label } & (_) { refuse_token(reader, token) }
+		yield(read_field(reader, read_field_type(reader, reader.next(), scope), label, choice, dialect))
+		read_rest()
 	 }
 	 & (("name", _)) {
-		label = @if(choice == "", rules.plain, "optional")
-		yield(field(reader, type_named(reader, token, scope), label, choice, rules))
-		continue()
+		label = @if(choice == "", dialect.plain, "optional")
+		yield(read_field(reader, read_field_type(reader, token, scope), label, choice, dialect))
+		read_rest()
 	 }
-	 & (_) { unexpected(reader, token) }
+	 & (_) { refuse_token(reader, token) }
 }
 
-type_named = (reader : #Reader, token : #Token, scope : String) -> Scalar | #Named {
+read_field_type = (reader : #Reader, token : #Token, scope : String) -> definitions.Scalar | #NamedType {
 	token.text
-	|> (scalar : Scalar ? token.kind == "name") { scalar }
+	|> (scalar : definitions.Scalar ? token.kind == "name") { scalar }
 	 & ("group") { reader.refuse("A group cannot be used. It is written in a way of its own.", token.at) }
-	 & (_) { #Named(name = name_from(reader, token), scope = scope, at = token.at) }
+	 & (_) { #NamedType(name = read_name_from(reader, token), scope = scope, at = token.at) }
 }
 
 // A field after its type.
-field = (reader : #Reader, type : Written, label : Label, choice : String, rules : Rules) -> #Raw {
-	name = own_name(reader)
+read_field = (
+	reader  : #Reader,
+	type    : RawType,
+	label   : definitions.Label,
+	choice  : String,
+	dialect : Dialect,
+) -> #RawField {
+	name = read_identifier(reader)
 	expect(reader, "=")
 	at = reader.peek().at
-	number = whole(reader)
+	number = read_number(reader)
 	@if(number < 1 || number > 536870911, reader.refuse("The number of a field is from 1 to 536870911.", at), ())
-	options = options_in(reader)
+	settings = read_options(reader)
 	expect(reader, ";")
-	own = arrays.fold(options, rules, with_option)
-	#Raw(
+	own_dialect = arrays.fold(settings, dialect, with_option)
+	#RawField(
 		name      = name,
 		number    = number,
 		type      = type,
-		label     = @if(choice == "" && own.plain != rules.plain, own.plain, label),
-		is_packed = arrays.find(options, (option : (String, String)) -> Bool { option.0 == "packed" })
+		label     = @if(choice == "" && own_dialect.plain != dialect.plain, own_dialect.plain, label),
+		is_packed = arrays.find(settings, ((name, _)) { name == "packed" })
 			|> (#Some((_, value))) { value == "true" }
-			 & (#None()) { own.packs },
+			 & (#None()) { own_dialect.packs },
 		choice = choice,
 		at     = at,
 	)
 }
 
-service = (reader : #Reader, scope : String) -> () {
+read_service = (reader : #Reader, scope : String) -> () {
 	order = reader.order()
-	name = own_name(reader)
+	name = read_identifier(reader)
 	expect(reader, "{")
 	methods = coroutines.collect((yield : (#RawMethod) -> ()) {
-		rest = () -> () {
+		read_next = () -> () {
 			token = reader.next()
 			(token.kind, token.text)
 			|> (("mark", "}")) { () }
-			 & (("mark", ";")) { rest() }
+			 & (("mark", ";")) { read_next() }
 			 & (("name", "option")) {
-				_ = option(reader)
-				rest()
+				_ = read_option(reader)
+				read_next()
 			 }
 			 & (("name", "rpc")) {
-				yield(method(reader, scope))
-				rest()
+				yield(read_method(reader, scope))
+				read_next()
 			 }
-			 & (_) { unexpected(reader, token) }
+			 & (_) { refuse_token(reader, token) }
 		}
-		rest()
+		read_next()
 	})
-	made = #RawService(name = definitions.within(scope, name), order = order, methods = methods)
-	reader.add((found : #Found) -> #Found { #Found(..found, services = arrays.append(found.services, arrays.of(made))) })
+	reader.declare(#RawService(name = definitions.within(scope, name), order = order, methods = methods))
 }
 
-method = (reader : #Reader, scope : String) -> #RawMethod {
-	name = own_name(reader)
-	side = () -> (Bool, #Named) {
+read_method = (reader : #Reader, scope : String) -> #RawMethod {
+	name = read_identifier(reader)
+	read_side = () -> (Bool, #NamedType) {
 		expect(reader, "(")
 		first = reader.next()
 		// A message can be called 'stream'.
 		is_stream = is_word(first, "stream") && reader.peek().kind == "name"
 		token = @if(is_stream, reader.next(), first)
-		@if(token.kind == "name", (), unexpected(reader, token))
+		@if(token.kind == "name", (), refuse_token(reader, token))
 		expect(reader, ")")
-		(is_stream, #Named(name = token.text, scope = scope, at = token.at))
+		(is_stream, #NamedType(name = token.text, scope = scope, at = token.at))
 	}
-	(sends_several, input) = side()
+	(sends_several, input) = read_side()
 	expect(reader, "returns")
-	(answers_several, output) = side()
-	given = @if(takes(reader, "{"), coroutines.collect((yield : ((String, String)) -> ()) {
-		rest = () -> () {
+	(answers_several, output) = read_side()
+	settings = @if(takes(reader, "{"), coroutines.collect((yield : ((String, String)) -> ()) {
+		read_next = () -> () {
 			@if(takes(reader, "}"), (), {
 				@if(takes(reader, ";"), (), {
 					expect(reader, "option")
-					yield(option(reader))
+					yield(read_option(reader))
 				})
-				rest()
+				read_next()
 			})
 		}
-		rest()
+		read_next()
 	}), {
 		expect(reader, ";")
 		arrays.of()
@@ -464,102 +516,125 @@ method = (reader : #Reader, scope : String) -> #RawMethod {
 		output          = output,
 		sends_several   = sends_several,
 		answers_several = answers_several,
-		is_query        = arrays.contains(given, ("idempotency_level", "NO_SIDE_EFFECTS")),
+		is_query        = arrays.contains(settings, ("idempotency_level", "NO_SIDE_EFFECTS")),
 	)
 }
 
 // ---- Files ----
 
-// The definitions of files that use each other. What a file imports has to be one of them, except for the types that come
-// with Protocol Buffers.
+// parse returns the definitions of '.proto' files that use each other. What a file imports has to be one of them,
+// except for the types that come with Protocol Buffers. It raises '#InvalidDefinitions' for a text that is no such
+// file.
 parse = (sources : Array[String]) -> #Definitions {
-	read_all(@if(arrays.exists(sources, (source : String) -> Bool { strings.contains(source, "google/protobuf/") }), arrays.append(arrays.of(known), sources), sources))
+	imports_known = arrays.exists(sources, (source) { strings.contains(source, "google/protobuf/") })
+	read_all(@if(imports_known, arrays.append(arrays.of(well_known_types), sources), sources))
 }
 
-read_all = (sources : Array[String]) <- (fail : #Fail[#InvalidDefinitions]) -> #Definitions {
-	files = arrays.map(sources, (source : String) -> (#Found, (String, Int) -> Never) {
+read_all = (sources : Array[String]) <- (_ : #Fail[#InvalidDefinitions]) -> #Definitions {
+	files = arrays.map(sources, (source : String) -> (#Outline, (String, Int) <- (#Fail[#InvalidDefinitions]) -> Never) {
 		refuse = (message : String, at : Int) -> Never {
-			before = strings.take(source, at)
-			lines = strings.split(before, "\n")
-			fail.raise(#InvalidDefinitions(
+			lines = strings.split(strings.take(source, at), "\n")
+			raise(#InvalidDefinitions(
 				message = message,
 				line    = arrays.length(lines),
 				column  = strings.length(options.default_value(arrays.last(lines), "")) + 1,
 			))
 		}
-		(raw(source, refuse), refuse)
+		(read_source(source, refuse), refuse)
 	})
-	types = maps.from_array(arrays.flat_map(files, ((found : #Found, _ : (String, Int) -> Never)) -> Array[(String, Bool)] {
+	types = maps.from_array(arrays.flat_map(files, ((outline, _)) {
 		arrays.append(
-			arrays.map(found.messages, (message : #RawMessage) -> (String, Bool) { (message.name, #True()) }),
-			arrays.map(found.enums, (enum : #Enum) -> (String, Bool) { (enum.name, #False()) }),
+			arrays.map(outline.messages, (message) { (message.name, #True()) }),
+			arrays.map(outline.enums, (enum) { (enum.name, #False()) }),
 		)
 	}))
-	packages = definitions.prefixes(sets.from_array(arrays.flat_map(files, ((found : #Found, _ : (String, Int) -> Never)) -> Array[String] { found.packages })))
+	packages = definitions.prefixes(sets.from_array(arrays.flat_map(files, ((outline, _)) { outline.packages })))
 	has = (name : String) -> Bool { maps.contains_key(types, name) || sets.contains(packages, name) }
-	arrays.fold(files, definitions.nothing, (all : #Definitions, (found : #Found, refuse : (String, Int) -> Never)) -> #Definitions {
-		definitions.joined(all, resolved(found, types, has, refuse, maps.size(all.messages) + maps.size(all.enums) + maps.size(all.services)))
+	arrays.fold(files, definitions.nothing, (all, (outline, refuse)) {
+		order = maps.size(all.messages) + maps.size(all.enums) + maps.size(all.services)
+		definitions.joined(all, resolve(outline, types, order, has, refuse))
 	})
 }
 
-raw = (source : String, refuse : (String, Int) -> Never) -> #Found {
+read_source = (source : String, refuse : (String, Int) <- (#Fail[#InvalidDefinitions]) -> Never) -> #Outline {
 	tokens = tokens_of(source)
-	nothing = #Found(packages = arrays.of(), messages = arrays.of(), enums = arrays.of(), services = arrays.of())
-	states.cell((0, nothing), (read : () -> (Int, #Found), write : ((Int, #Found)) -> (), _ : (((Int, #Found)) -> (Int, #Found)) -> (Int, #Found)) -> #Found {
-		reader = #Reader(
-			peek = () -> #Token { arrays.at(tokens, read().0) },
-			next = () -> #Token {
-				(place, found) = read()
-				token = arrays.at(tokens, place)
-				@if(token.kind == "end", (), write((place + 1, found)))
-				token
-			},
-			refuse = refuse,
-			add = (change : (#Found) -> #Found) {
-				(place, found) = read()
-				write((place, change(found)))
-			},
-			order = () -> Int { read().0 },
-		)
-		file(reader, "", (plain = "optional", packs = #False()))
-		read().1
+	declared = coroutines.collect((yield : (Declaration) -> ()) {
+		states.cell(0, (read : () -> Int, write : (Int) -> (), _ : ((Int) -> Int) -> Int) {
+			reader = #Reader(
+				peek = () -> #Token { arrays.at(tokens, read()) },
+				next = () -> #Token {
+					place = read()
+					token = arrays.at(tokens, place)
+					@if(token.kind == "end", (), write(place + 1))
+					token
+				},
+				refuse  = refuse,
+				declare = yield,
+				order   = read,
+			)
+			read_file(reader, "", (plain = "optional", packs = #False()))
+		})
 	})
+	#Outline(
+		packages = arrays.choose(declared, (declaration) {
+			declaration |> (#Package(name)) { #Some(name) } & (_) { #None() }
+		}),
+		messages = arrays.choose(declared, (declaration) {
+			declaration |> (message : #RawMessage) { #Some(message) } & (_) { #None() }
+		}),
+		enums = arrays.choose(declared, (declaration) {
+			declaration |> (enum : #Enum) { #Some(enum) } & (_) { #None() }
+		}),
+		services = arrays.choose(declared, (declaration) {
+			declaration |> (service : #RawService) { #Some(service) } & (_) { #None() }
+		}),
+	)
 }
 
-// The definitions of a file, in which every type has its whole name. 'known' says of each type whether it is a message.
-resolved = (found : #Found, types : #Map[String, Bool], has : (String) -> Bool, refuse : (String, Int) -> Never, order : Int) -> #Definitions {
-	whole_name = (#Named(name, scope, at)) -> String {
+// The definitions of a file, in which every type has its whole name. 'types' says of each type whether it is a message,
+// and 'order' is the number of definitions before those of the file.
+resolve = (
+	outline : #Outline,
+	types   : #Map[String, Bool],
+	order   : Int,
+	has     : (String) -> Bool,
+	refuse  : (String, Int) <- (#Fail[#InvalidDefinitions]) -> Never,
+) -> #Definitions {
+	whole_name = (#NamedType(name, scope, at)) -> String {
 		definitions.seek(has, scope, name)
 		|> (#Some(whole) ? maps.contains_key(types, whole)) { whole }
 		 & (_) { refuse("There is no type '" <> name <> "'.", at) }
 	}
-	type_of = (type : Scalar | #Named) -> Scalar | #Reference {
-		type |> (named : #Named) { #Reference(whole_name(named)) } & (scalar : Scalar) { scalar }
+	type_of = (type : definitions.Scalar | #NamedType) -> definitions.Scalar | #Reference {
+		type |> (named : #NamedType) { #Reference(whole_name(named)) } & (scalar : definitions.Scalar) { scalar }
 	}
-	message_name = (named : #Named) -> String {
+	message_name = (named : #NamedType) -> String {
 		whole = whole_name(named)
 		@if(maps.get(types, whole) == #Some(#True()), whole, refuse("'" <> named.name <> "' is no message.", named.at))
 	}
-	by_name = [A](items : Array[A], name : (A) -> String) -> #Map[String, A] {
-		maps.from_array(arrays.map(items, (item : A) -> (String, A) { (name(item), item) }))
+	by_name = [A](items : Array[A], key : (A) -> String) -> #Map[String, A] {
+		maps.from_array(arrays.map(items, (item) { (key(item), item) }))
 	}
-	messages = arrays.map(found.messages, (#RawMessage(name, order = place, fields)) -> #Message {
-		distinct = (values : Array[String | Int], what : String) {
-			arrays.each(arrays.indexed(values), ((index : Int, value : String | Int)) {
+	messages = arrays.map(outline.messages, (#RawMessage(name, order = place, fields)) -> #Message {
+		check_distinct = (values : Array[String | Int], what : String) -> sets.#Set[String | Int] {
+			arrays.fold(arrays.indexed(values), sets.empty[String | Int](), (seen, (index, value)) {
 				@if(
-					arrays.contains(arrays.take(values, index), value),
+					sets.contains(seen, value),
 					refuse("'" <> name <> "' has two fields with the same " <> what <> ".", arrays.at(fields, index).at),
-					(),
+					sets.add(seen, value),
 				)
 			})
 		}
-		distinct(arrays.map(fields, (field : #Raw) -> String | Int { field.name }), "name")
-		distinct(arrays.map(fields, (field : #Raw) -> String | Int { field.number }), "number")
-		#Message(name = name, comment = "", order = order + place, fields = arrays.map(fields, (field : #Raw) -> #Field {
-			type : Type = field.type
-				|> (#Entries(key, value)) { #Dictionary(key = key, value = type_of(value)) }
-				 & (other : Scalar | #Named) { type_of(other) }
-			can_pack = type |> (_ : "string" | "bytes") { #False() } & (_ : Scalar) { #True() } & (#Reference(name)) { maps.get(types, name) == #Some(#False()) } & (_) { #False() }
+		_ = check_distinct(arrays.map(fields, (field) { field.name }), "name")
+		_ = check_distinct(arrays.map(fields, (field) { field.number }), "number")
+		#Message(name = name, comment = "", order = order + place, fields = arrays.map(fields, (field) {
+			type : definitions.Type = field.type
+				|> (#MapType(key, value)) { #Dictionary(key = key, value = type_of(value)) }
+				 & (other : definitions.Scalar | #NamedType) { type_of(other) }
+			can_pack = type
+				|> (_ : "string" | "bytes" | #Dictionary) { #False() }
+				 & (_ : definitions.Scalar) { #True() }
+				 & (#Reference(name)) { maps.get(types, name) == #Some(#False()) }
 			#Field(
 				name      = field.name,
 				number    = field.number,
@@ -571,21 +646,22 @@ resolved = (found : #Found, types : #Map[String, Bool], has : (String) -> Bool, 
 			)
 		}))
 	})
-	services = arrays.map(found.services, (service : #RawService) -> #Service {
-		#Service(name = service.name, comment = "", order = order + service.order, methods = arrays.map(service.methods, (method : #RawMethod) -> #Method {
+	services = arrays.map(outline.services, (service) {
+		methods = arrays.map(service.methods, (method) {
 			#Method(..method, comment = "", input = message_name(method.input), output = message_name(method.output))
-		}))
+		})
+		#Service(name = service.name, comment = "", order = order + service.order, methods = methods)
 	})
 	#Definitions(
-		packages = sets.from_array(found.packages),
-		messages = by_name(messages, (message : #Message) -> String { message.name }),
-		enums    = by_name(found.enums, (enum : #Enum) -> String { enum.name }),
-		services = by_name(services, (service : #Service) -> String { service.name }),
+		packages = sets.from_array(outline.packages),
+		messages = by_name(messages, (message) { message.name }),
+		enums    = by_name(outline.enums, (enum) { enum.name }),
+		services = by_name(services, (service) { service.name }),
 	)
 }
 
 // The types that come with Protocol Buffers.
-known = strings.join(arrays.of(
+well_known_types = strings.join(arrays.of(
 	"syntax = \"proto3\";",
 	"package google.protobuf;",
 	"message Any { string type_url = 1; bytes value = 2; }",

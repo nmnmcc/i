@@ -5,26 +5,26 @@
 //
 //     hashes.sha256("Emma") |> encoding.to_hex
 //
-// 'hmac_sha256' also takes a key, so that only who knows it can make the digest, as the sender of a webhook does. Compare
-// such a digest with 'is_same', which takes as long for a wrong one as for the right one, so that nobody can guess it byte
-// by byte.
+// 'hmac_sha256' also takes a key, so that only who knows it can make the digest, as the sender of a webhook does.
+// Compare such a digest with 'is_same', which takes as long for a wrong one as for the right one, so that nobody can
+// guess it byte by byte.
 //
 // A password needs a hash that is slow to make, so that guessing passwords from a stolen hash is too. 'hash_password'
 // makes one with a salt of its own, and 'verify_password' checks a password against it:
 //
-//     stored = hashes.hash_password("correct horse")     // $pbkdf2-sha256$i=600000$...
-//     hashes.verify_password("correct horse", stored)    // #True()
+//     stored = hashes.hash_password("correct horse")  // $pbkdf2-sha256$i=600000$...
+//     hashes.verify_password("correct horse", stored) // #True()
 
 (
 	(Bytes) = std/data/bytes,
 	(csharp) = std/languages,
-	random = (#Random) = std/system/random,
+	(#Random) = std/system/random,
 )
 
 (
+	is_same,
 	sha256,
 	hmac_sha256,
-	is_same,
 	hash_password,
 	verify_password,
 )
@@ -40,6 +40,7 @@ public static Bytes DigestOf(Bytes data) => Bytes.Own(SHA256.HashData(data.Memor
 
 public static Bytes KeyedDigestOf(Bytes key, Bytes data) => Bytes.Own(HMACSHA256.HashData(key.Memory.Span, data.Memory.Span));
 
+// is_same reports whether two digests are the same. It takes as long for a wrong one as for the right one.
 public static bool IsSame(Bytes first, Bytes second) => CryptographicOperations.FixedTimeEquals(first.Memory.Span, second.Memory.Span);
 
 public static Bytes Utf8(string text) => Bytes.Own(Encoding.UTF8.GetBytes(text));
@@ -77,20 +78,24 @@ private static byte[] Decoded(string text)
 }
 
 --- i
-// The 32 bytes of the SHA-256 digest.
+// sha256 returns the 32 bytes of the SHA-256 digest.
 sha256 = (data : Bytes | String) -> Bytes { digest_of(bytes_of(data)) }
 
-// The 32 bytes of the HMAC-SHA-256 digest with a key.
+// hmac_sha256 returns the 32 bytes of the HMAC-SHA-256 digest of 'data' with 'key'.
 hmac_sha256 = (data : Bytes | String, key : Bytes | String) -> Bytes { keyed_digest_of(bytes_of(key), bytes_of(data)) }
 
-// The hash of a password to keep: PBKDF2 with HMAC-SHA-256 and a new salt of 16 bytes, with as many iterations as
-// OWASP asks for, which takes a few tenths of a second.
+// hash_password returns a hash of a password to keep: PBKDF2 with HMAC-SHA-256 and a new salt of 16 bytes, with as many
+// iterations as OWASP asks for, which takes a few tenths of a second. It stops the program if 'iterations' is not
+// positive.
 hash_password = (password : String, iterations : Int = 600000) <- (_ : #Random) -> String {
 	password_hash(password, random.bytes(16), iterations)
 }
 
-// Whether 'password' is the one of a hash that 'hash_password' has made. The hash says how many iterations it was made
-// with, so that hashes stay valid when the number is raised.
+// verify_password reports whether 'password' is the one of a hash that 'hash_password' has made, and '#False()' for a
+// text that is no such hash. The hash says how many iterations it was made with, so that hashes stay valid when the
+// number is raised.
 verify_password = (password : String, hash : String) -> Bool { password_matches(password, hash) }
 
-bytes_of = (data : Bytes) -> Bytes { data } & (text : String) -> Bytes { utf8(text) }
+bytes_of =
+	  (data : Bytes) -> Bytes { data }
+	& (data : String) -> Bytes { utf8(data) }
