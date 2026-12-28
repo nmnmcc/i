@@ -1347,6 +1347,10 @@ type Checker(algebra: Algebra, facts: Facts, faults: Faults) =
                         | Some message, _ -> message
                         // The type that follows for the parameter would say nothing, because it is empty.
                         | _, Some _ -> $"{described key} must be {show written}, but it is {show part}.{x.NotData given}"
+                        // Such a parameter is most often one of a generic type whose argument nothing determined.
+                        | _ when expected = never ->
+                            $"{described key} must be Never, but it is {show part}. No value is a Never: a type argument \
+                              that nothing determines becomes one, so write it, as in 'queues.unbounded[String]()'."
                         | _ -> $"{described key} must be {show expected}, but it is {show part}."
                     // The first argument that does not fit what those before it have determined.
                     let wrong () =
