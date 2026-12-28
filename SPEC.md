@@ -1372,9 +1372,9 @@ This appendix repeats the rules of Sections 3.2, 3.3, 3.5, 4.2, and 4.7 in one p
 
 ```abnf
 ; tokens
-name          = lower *word
+name          = lower *( lower / DIGIT / "_" )
 ignored       = "_" name
-up-name       = upper *word
+up-name       = upper *( ALPHA / DIGIT )
 nominal       = "#" up-name
 type-name     = up-name / nominal
 int           = 1*DIGIT
