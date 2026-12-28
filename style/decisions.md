@@ -130,7 +130,8 @@ as `syntax.get` and `syntax.at` do.
 
 A predicate starts with `is_`, `has_`, or `can_`, is a verb in the third person (`contains`, `starts_with`), or is the
 quantifier `all` or `exists`. A `Bool` parameter or label is an adjective (`secure`), a participle (`prepared`), a verb
-in the third person (`compresses`), or starts with `is_`, `has_`, or `can_`. It is never a bare noun.
+in the third person (`compresses`), or starts with `is_`, `has_`, or `can_`. It is never a bare noun. A label that names
+a command-line flag is the name of the flag, such as `dry_run`.
 
 Such a name reads as a question that yes or no can answer.
 
@@ -217,7 +218,7 @@ Name a type parameter with one letter:
 | `S` | a state |
 | `I`, `O` | an input and an output |
 | `R` | a row or a result |
-| `N`, `M`, `L` | needs |
+| `N`, `M`, `L`, `P` | needs |
 
 This includes the type parameters of a C# or F# function that a region exports, because they are part of its i type
 (SPEC 6.4).
@@ -331,7 +332,9 @@ Bind a service under one name, the same in every function:
 - `fail` for `#Fail`, and what it holds for a `#State` (`count`, `seen`);
 - `_` for a service that the function only requires.
 
-A reader then knows each service at once, and the functions of its module stay in reach.
+A reader then knows each service at once, and the functions of its module stay in reach. Where such a name would hide a
+module that the module imports, as `client` would hide `std/rpc/mcp/client`, name the service for what it is used for,
+such as `network`.
 
 Good:
 
@@ -517,8 +520,8 @@ main = () { print(show(is_free(#Seat(car = 1, number = 4, holder = #None())))) }
 
 ### Comments of unions
 
-The comment of a union covers the cases whose names and keys are clear. Give a case its own comment where they are not:
-a comment on each clear case only repeats its name.
+The comment of a union covers the cases whose names and keys are clear, and is then their doc comment. Give a case its
+own comment where they are not: a comment on each clear case only repeats its name.
 
 Good:
 
@@ -561,7 +564,7 @@ Bad: `// sell takes a map and a string, and returns a map.`
 Every module that is not a test module starts with a comment that says what the module is for. It comes after the
 license header, if there is one, and a blank line follows it; without the blank line, the editor does not take it for
 the comment of the module. It need not begin with the name of the module, and it does not begin with "This module". A
-module that others use gives a short example and the conventions that hold for all of it. The comment of the module
+module that other programs import gives a short example and the conventions that hold for all of it. The comment of the module
 `main` says what the program does. Notes for maintainers go after the imports and exports.
 
 Good:
@@ -659,8 +662,8 @@ main = () { print(greeting) }
 ### READMEs of packages and projects
 
 Every package and every project has a `README.md`. It says what it is; how to add it (`[dependencies]`) or how to run it
-(`i run`); shows a short, complete program; lists the modules in a table if there is more than one; says what a user has
-to know; and says how to run tests that need services. Doc comments are the reference for names: the README does not
+(`i run`); shows, for a package, a short, complete program; lists the modules in a table if there is more than one; says
+what a user has to know; and says how to run tests that need services. Doc comments are the reference for names: the README does not
 copy them.
 
 Good, the parts of the README of a package:
@@ -743,7 +746,9 @@ main = () {
 
 A module has the last part of its path as its name, so write `name =` only to give it another one. Rename a module only
 where its name collides with that of another module, and give it the same name everywhere in a package. Where it
-collides with a local name, rename the local name instead. A reader then learns one name for each module.
+collides with a local name, rename the local name instead. Where it collides with a definition that the module exports,
+such as the `bytes` schema of `schemas`, import the module under a name that says what it is, such as `binary`. A reader
+then learns one name for each module.
 
 Good:
 
@@ -800,8 +805,10 @@ main = () { print(show(double(arrays.of(1, 2)))) }
 
 Export only what other modules use. List types first, and then the other names in the order of their definitions: the
 list is the index of the module, and `i test` reports tests in the order of the exports. Export a constructor, `#T(..)`,
-only if the keys of the type are part of its interface. A module that keeps them to itself defines `to_source`, so
-that `show` writes something that others can read [[SPEC 5.8](../SPEC.md#58--values-as-source)].
+only if the keys of the type are part of its interface. A module that keeps the keys of a type of data to itself
+defines `to_source`, so that `show` writes something that others can read [[SPEC 5.8](../SPEC.md#58--values-as-source)];
+for a secret, such as a key, it writes only the name of the type. The names that a region defines count as defined
+where the region stands. Keep names that belong together, such as a conversion and its inverse, next to each other.
 
 Good:
 
@@ -1173,7 +1180,9 @@ words = (text : String) -> Option[Array[String]] {
 
 Write a function that only matches its parameter as its branches, not as a function with a pipeline inside, which names
 the parameter only to match it. With several parameters, do this when every branch matches them, and keep the pipeline
-when the others are only passed through.
+when the others are only passed through. Such a function has a parameter name only where a branch binds it
+[[SPEC 4.16](../SPEC.md#416--names-and-defaults)]: where a caller can pass the argument by name, write the name in the
+type of the function, and bind it, or `_name`, in a branch.
 
 Good:
 
@@ -1309,7 +1318,8 @@ size = (n : Int) -> String {
 ### Name every case
 
 Name every case of a union of your program in the branches that take it apart. A new case is then a compile error, not a
-value that falls into `_`. Use `_` for open types, such as `Int` and `String`, and to ask whether a value is one case.
+value that falls into `_`. Use `_` for open types, such as `Int` and `String`, and where a function asks only about one
+or a few cases, as a predicate does.
 
 Good:
 
@@ -1528,7 +1538,10 @@ Choose by who can do something about it:
 | What data, a user, a file, or the network brought makes the task impossible | raises a failure | `files.read`, `json.parse` |
 | The program is wrong: a broken contract, or a state that cannot be | panics | an index outside an array, a size of 0 |
 
-The type then tells the reader who has to act. A value that stands for "nothing", such as `-1` or `""`, does not.
+The type then tells the reader who has to act. A value that stands for "nothing", such as `-1` or `""`, does not. A
+parameter with a default is the exception: it may use a value that is never valid, such as an empty directory, to mean
+that it is not given, so that a caller writes `directory = "x"` and not `#Some("x")`. A result, or a key of data, uses
+`Option`.
 
 Good:
 
@@ -1709,7 +1722,8 @@ main = () {
 
 A `message` key holds a sentence, with a capital and a period, and values from outside in single quotes, because a
 program shows it to people as it is. The message of a panic is `module.function:` and a sentence, so that whoever reads
-it knows where to look.
+it knows where to look. It names the function that the caller called, also where a private helper or a part of the
+module panics.
 
 Good:
 
@@ -1731,7 +1745,8 @@ main = () {
 ### Raising
 
 Raise with `raise`: a call of `fail.raise` in tail position leaves the raising line out of a test report. Name the
-service, `fail : #Fail[E]`, only to raise past a nearer `#Fail`, such as the one that `catch` provides.
+service, `fail : #Fail[E]`, only to raise past a nearer `#Fail`, such as the one that `catch` provides, or to keep it
+for a function that runs later.
 
 Good:
 
@@ -1872,7 +1887,7 @@ Good:
 // video answers with a file in parts.
 video = (_ : #Request) <- (files : #Files) -> #Response {
 	// The status is sent before the file is read, so nothing can answer a failure to read it.
-	http.stream((write) { or_panic(() { files.read_chunks("video.mp4", write) }) }, "video/mp4")
+	http.stream((write) { or_panic(() { files.read_chunks("video.mp4", write) }) }, media_type = "video/mp4")
 }
 
 main = () {
@@ -2044,9 +2059,14 @@ main = () {
 ### Functions that take functions
 
 A function that takes a function requires what that function requires: `(A) <- (..N) -> B`. Otherwise a caller cannot
-pass one that prints, waits, or raises. Name the failures apart, as in `(..N, #Fail[E])`, only where the function
-handles them. A function that keeps what it receives, to call it later, either takes a function without needs or puts
-its needs into the type of what it returns, as `schedules.limited` does.
+pass one that prints, waits, or raises. A private function may require only what its callers pass. Name the failures
+apart, as in `(..N, #Fail[E])`, only where the function handles them. A function that keeps what it receives, to call it
+later, takes a function without needs, puts its needs into the type of what it returns, as `schedules.limited` does, or
+requires them at the call and keeps them with `bound`, which takes a function of one parameter.
+
+A function that provides `#Fail`, or another service with type arguments, around a call of what it receives either names
+the failures, as in `(..N, #Fail[E])`, or keeps the function's services with `bound`: the service that it provides
+cannot answer what it does not name [[SPEC 4.14](../SPEC.md#414--providing-services)].
 
 Good:
 
@@ -2196,8 +2216,9 @@ implementation then binds these names, and a caller can give the arguments by na
 Every caller needs what an operation needs, and every test double has to accept it. What only an implementation needs,
 the function that makes the service requires, and its operations provide with `<-`, as in [When to name a
 service](#when-to-name-a-service). Give a service few operations, since every double implements all of them. Write the
-conveniences as functions of the module, and write no function that only passes a call on: it would be a second way
-to do the same, and would hide where the work is done.
+conveniences as functions of the module. Where the functions of a module are the usual way to use its service, as those
+of `commands` and `sql` are, each operation that programs call has one. Elsewhere, write no function that only passes a
+call on: it would be a second way to do the same, and would hide where the work is done.
 
 Bad:
 
@@ -2280,9 +2301,10 @@ main = () <- (clock : #Clock) {
 
 ### Updates of shared state
 
-The function that you give to `states.modify` or to the `update` of a `#State` only computes the next value: every other
-task that uses the state waits while it runs. The compiler rejects a function that requires a service from its caller,
-but not one that waits for a queue or calls a service that it holds.
+The function that you give to `states.modify` or to the `update` of a `#State` computes the next value and does nothing
+that can wait, such as taking from a queue or calling a service that it holds: every other task that uses the state
+waits while it runs. An offer to an unbounded queue never waits, and may be made there. The compiler rejects a function
+that requires a service from its caller, but not one that waits.
 
 Good:
 
@@ -2352,6 +2374,8 @@ main = () { print(show(host("https://example.com/books"))) }
 ```
 
 Mark a region `pure` only if its functions read and change nothing but their arguments and what their needs stand for.
+Scheduling, such as which of several ready tasks goes on, and a diagnostic that reports a defect are not effects; the
+clock, random numbers that a result depends on, files, and the environment are.
 State an effect with a `[Need]` parameter, or leave the region impure and wrap it in a service with `live`.
 
 Good:
@@ -2539,7 +2563,9 @@ the_report_counts_the_overdue_books = () {
 
 Do not compare the result of a predicate with `#True()` or `#False()`: a failure then says only that one is not the
 other. Compare a value that says more, such as `testing.equal(maps.size(left), 0)` instead of `maps.is_empty(left)`.
-Where there is no such value, use `check` with a message that shows the input.
+Where there is no such value, use `check` with a message that shows the input. The same holds for an operation that
+reports with a `Bool` what it did, such as one that adds a job only once: use `check`, and say what happened. A tuple of
+one predicate over a few literal inputs is a [whole value](#whole-values).
 
 Good:
 
@@ -2609,7 +2635,8 @@ a_line_has_a_name_and_an_age = () {
 
 Use `testing.raises` and compare the whole failure value. Do not use `catch` with `#Error(_)`, which accepts any
 failure. Keep the body of `raises` to the one call that should fail: a failed assertion inside it is a failure too, and
-`raises` returns it.
+`raises` returns it. An assertion that has to run inside, such as one within a transaction that then fails, is fine:
+its failure does not equal the expected one, so the test fails.
 
 Good:
 
@@ -2726,8 +2753,9 @@ a_total_that_is_caught = () {
 
 ### Table-driven tests
 
-When several inputs run through the same steps, use `testing.each(rows, body)`. Do not call assertions in `arrays.each`:
-the first failure ends the test, and the report does not name the row.
+When several inputs run through the same steps, use `testing.each(rows, body)`. Do not call assertions in `arrays.each`
+over such inputs: the first failure ends the test, and the report does not name the row. A loop that only repeats one
+step, such as many requests to one server, may assert inside, since there is no row to name.
 
 - The name of a step is its row, as `show` writes it. Where the values do not explain themselves, use a labeled set,
   such as `(compressed = #True())`. Do not make a row only a function or a Boolean, which gives a step no useful name.

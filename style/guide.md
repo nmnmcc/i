@@ -99,8 +99,8 @@ the author, such as where to break a long line.
 
 ### Line length
 
-There is no fixed limit for code. Where a line is long, first look for a better name or a function; then break it at a
-set, a pipeline, or a chain of branches. Do not split a string to make a line fit. Comments wrap at 120 columns.
+There is no fixed limit for code. Where a line is too long to read at once, first look for a better name or a function;
+then break it at a set, a pipeline, or a chain of branches. Do not split a string to make a line fit. Comments wrap at 120 columns.
 
 ### Names
 

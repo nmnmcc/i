@@ -66,7 +66,8 @@ greeting = (names : #Map[Int, String], id : Int) -> String {
 
 Let an inner name hide an outer one only where both stand for the same thing, such as an `Option` and the value in it.
 
-The reader cannot then confuse the two.
+The reader cannot then confuse the two. A parameter named after its role, such as `count` or `table`, may also hide an
+export of the module with that name, where the function does not use the export.
 
 Good:
 
@@ -425,6 +426,8 @@ main = () { print(page) }
 
 Write what a program was asked for with `print` or `#Console`, and what an operator needs to know with `#Log`, which
 writes to standard error. The output of one program can then be the input of another, and a test captures each apart.
+A command-line tool writes its progress to standard error with `console.write_error`, since `#Log` begins each line with
+its level.
 
 ### Command lines
 
@@ -817,7 +820,9 @@ the_stock_report_is_as_reviewed = () {
 When others implement a service, export a function that runs its conformance tests as steps, from a module that is not a
 test module. Each implementation calls it from a test of its own, so all of them meet the same contract.
 `drivers.verify` of `std/sql/drivers` does this for the drivers of databases. The example is one block: in a project,
-such a module exports `#Store` and `verify`, and the rest is a test module.
+such a module exports `#Store` and `verify`, and the rest is a test module. A double that runs a body keeps its state
+with `states.cell`, not `states.run`: the needs of `states.run` exclude a `#State`, so a body that has one of its own
+could not be given.
 
 Good:
 
