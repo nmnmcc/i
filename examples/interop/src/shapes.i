@@ -14,20 +14,22 @@
 
 #Circle = (radius = Float)
 #Square = (side = Float)
+
+// Shape is a shape whose size 'area' can measure.
 Shape = #Circle | #Square
 
 --- csharp pure
 using System;
 using System.Globalization;
 
-// The compiler of C# reports a case that the switch forgets.
+// area returns the area of a shape. The compiler of C# reports a case that the switch forgets.
 public static double Area(Shape shape) => shape switch
 {
     Circle(var radius) => Math.PI * radius * radius,
     Square(var side) => side * side,
 };
 
-// The number at the start of a text such as "2.5 cm", and its unit, if there is one.
+// measure returns the number at the start of a text such as "2.5 cm", and its unit, if the text has both.
 public static Option<(double, string)> Measure(string text)
 {
     var space = text.IndexOf(' ');
@@ -37,14 +39,18 @@ public static Option<(double, string)> Measure(string text)
 }
 
 --- fsharp pure
+open System.Collections.Immutable
+
 // A union of F# stands for the nominal types that its cases name, and 'option' for 'Option'.
 type Shape =
     | Circle of radius: float
     | Square of side: float
 
+// scaled returns the shape with its size multiplied by 'factor'.
 let scaled shape factor =
     match shape with
     | Circle radius -> Circle(radius * factor)
     | Square side -> Square(side * factor)
 
-let largest (sizes: float[]) = if Array.isEmpty sizes then None else Some(Array.max sizes)
+// largest returns the largest of the sizes, if there is one.
+let largest (sizes: ImmutableArray<float>) = if sizes.IsEmpty then None else Some(Seq.max sizes)

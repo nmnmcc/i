@@ -4,10 +4,16 @@
 
 (
 	sum,
-	even,
+	is_even,
 )
 
-sum = (0, total : Int) { total } & (n : Int, total : Int) { sum(n - 1, total + n) }
+// sum returns 'total' plus the whole numbers from 1 to 'n', which is not negative.
+sum : (n : Int, total : Int) -> Int =
+	  (0, total) { total }
+	& (n, total) { sum(n - 1, total + n) }
 
-even = (0) { #True() } & (n : Int) { odd(n - 1) }
-odd = (0) { #False() } & (n : Int) { even(n - 1) }
+// is_even reports whether 'n', which is not negative, is even.
+is_even : (n : Int) -> Bool = (0) { #True() } & (n) { is_odd(n - 1) }
+
+// is_odd reports whether 'n', which is not negative, is odd.
+is_odd : (n : Int) -> Bool = (0) { #False() } & (n) { is_even(n - 1) }

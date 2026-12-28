@@ -3,12 +3,12 @@
 // Runs the generator, and answers the script.
 
 (
-	(answer, greet) = coroutines/dialogs,
-	(count, print_all) = coroutines/generators,
+	coroutines/dialogs,
+	coroutines/generators,
 )
 
 main = () {
-	print_all(start((yield : (Int) -> ()) { count(1, 3, yield) }))
-	answer(start(greet), #Cons("Ada", #Cons("London", #Nil())))
-	answer(start(greet), #Cons("Grace", #Nil()))
+	generators.print_all(start((yield : (Int) -> ()) { generators.count(1, 3, yield) }))
+	dialogs.answer(start(dialogs.greet), #Cons("Ada", #Cons("London", #Nil())))
+	dialogs.answer(start(dialogs.greet), #Cons("Grace", #Nil()))
 }

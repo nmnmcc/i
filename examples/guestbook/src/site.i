@@ -4,20 +4,21 @@
 // answer with a redirect, so that loading the page again does not send the form again.
 
 (
-	(#Message, page) = guestbook/pages,
+	(#Message) = guestbook/pages,
 	(#Session) = std/http/sessions,
 )
 
 (
 	#Visitor(..),
-	site,
+	answer,
 )
 
-// What a session keeps.
+// #Visitor is what a session keeps.
 #Visitor = (name = String)
 
-site = (request : #Request) <- (session : #Session[#Visitor], _ : #Sql) -> #Response {
-	visitor = () { options.map(session.get(), (found : #Visitor) -> String { found.name }) }
+// answer answers a request of a browser: the page, or a form that signs in, writes a message, or signs out.
+answer = (request : #Request) <- (session : #Session[#Visitor], _ : #Sql) -> #Response {
+	visitor_name = () { options.map(session.get(), (visitor : #Visitor) -> String { visitor.name }) }
 	// The value of a field of a form, which has to have one.
 	field = (name : String) -> String {
 		http.form_value(request, name)
@@ -27,13 +28,15 @@ site = (request : #Request) <- (session : #Session[#Visitor], _ : #Sql) -> #Resp
 	}
 	home = http.redirect("/", status = 303)
 	(request.method, http.path(request))
-	|> (("GET", "/")) { http.html(page(visitor(), messages())) }
+	|> (("GET", "/")) { http.html(pages.page(visitor_name(), messages())) }
 	 & (("POST", "/sign-in")) {
 		session.start(#Visitor(name = field("name")))
 		home
 	 }
 	 & (("POST", "/messages")) {
-		author = visitor() |> (#Some(name)) { name } & (#None()) { raise(http.text("Sign in first.", status = 403)) }
+		author = visitor_name()
+			|> (#Some(name)) { name }
+			 & (#None()) { raise(http.text("Sign in first.", status = 403)) }
 		write(#Message(author = author, text = field("text")))
 		home
 	 }
@@ -49,6 +52,8 @@ messages = () <- (_ : #Sql) -> Array[#Message] {
 }
 
 write = (message : #Message) <- (_ : #Sql) {
-	_ = sql.or_panic(() { sql.execute("insert into message (author, text) values (?, ?)", message.author, message.text) })
+	_ = sql.or_panic(() {
+		sql.execute("insert into message (author, text) values (?, ?)", message.author, message.text)
+	})
 	()
 }

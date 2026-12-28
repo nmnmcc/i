@@ -3,50 +3,59 @@
 // Infers the types of some expressions.
 
 (
-	(describe) = type_inference/errors,
-	(infer) = type_inference/infer,
+	type_inference/errors,
+	type_inference/inference,
+	type_inference/substitutions,
 	(#Apply, #Boolean, #Integer, #Lambda, #Let, #Name, Expression) = type_inference/syntax,
-	(render, variables) = type_inference/types,
-	(#Inference, resolve) = type_inference/unify,
+	type_inference/types,
 )
 
-// The principal type of a closed expression, or the first type error.
+// type_of returns the principal type of a closed expression, or the first type error.
 type_of = (expression : Expression) -> String {
-	catch(() {
-		initial = #Inference(next = 0, substitution = maps.empty())
-		(t, _) = states.run(initial, () { resolve(infer(maps.empty(), expression)) })
-		t
-	})
-	|> (#Ok(t)) { render(t, arrays.distinct(variables(t))) }
-	 & (#Error(error)) { "error: " <> describe(error) }
+	catch(() { substitutions.live(() { substitutions.resolve(inference.infer(maps.empty(), expression)) }) })
+	|> (#Ok(type)) { types.render(type, arrays.distinct(types.variables(type))) }
+	 & (#Error(error : errors.TypeError)) { "error: " <> errors.describe(error) }
 }
 
 main = () {
-	identity = #Lambda("x", #Name("x"))
+	identity = #Lambda(name = "x", body = #Name("x"))
 	// fun f g x -> f x (g x)
-	s_combinator = #Lambda("f", #Lambda("g", #Lambda(
-		"x",
-		#Apply(#Apply(#Name("f"), #Name("x")), #Apply(#Name("g"), #Name("x"))),
+	s_combinator = #Lambda(name = "f", body = #Lambda(name = "g", body = #Lambda(
+		name = "x",
+		body = #Apply(
+			function = #Apply(function = #Name("f"), argument = #Name("x")),
+			argument = #Apply(function = #Name("g"), argument = #Name("x")),
+		),
 	)))
 	// id id 1, which needs 'id' at two different types
-	self_application = #Apply(#Apply(#Name("id"), #Name("id")), #Integer(1))
+	self_application = #Apply(
+		function = #Apply(function = #Name("id"), argument = #Name("id")),
+		argument = #Integer(1),
+	)
 
 	examples = arrays.of(
 		("fun x -> x", identity),
-		("fun x y -> x", #Lambda("x", #Lambda("y", #Name("x")))),
+		("fun x y -> x", #Lambda(name = "x", body = #Lambda(name = "y", body = #Name("x")))),
 		("fun f g x -> f x (g x)", s_combinator),
-		("fun f -> let g = f in g 3", #Lambda("f", #Let("g", #Name("f"), #Apply(#Name("g"), #Integer(3))))),
-		("let id = fun x -> x in id id 1", #Let("id", identity, self_application)),
-		("(fun id -> id id 1) (fun x -> x)", #Apply(#Lambda("id", self_application), identity)),
-		("fun f -> let y = f true in f 1", #Lambda(
-			"f",
-			#Let("y", #Apply(#Name("f"), #Boolean(#True())), #Apply(#Name("f"), #Integer(1))),
+		("fun f -> let g = f in g 3", #Lambda(name = "f", body = #Let(
+			name  = "g",
+			value = #Name("f"),
+			body  = #Apply(function = #Name("g"), argument = #Integer(3)),
+		))),
+		("let id = fun x -> x in id id 1", #Let(name = "id", value = identity, body = self_application)),
+		("(fun id -> id id 1) (fun x -> x)", #Apply(
+			function = #Lambda(name = "id", body = self_application),
+			argument = identity,
 		)),
-		("1 2", #Apply(#Integer(1), #Integer(2))),
+		("fun f -> let y = f true in f 1", #Lambda(name = "f", body = #Let(
+			name  = "y",
+			value = #Apply(function = #Name("f"), argument = #Boolean(#True())),
+			body  = #Apply(function = #Name("f"), argument = #Integer(1)),
+		))),
+		("1 2", #Apply(function = #Integer(1), argument = #Integer(2))),
 		("missing", #Name("missing")),
 	)
-	arrays.each(examples, (example) {
-		(source, expression) = example
+	arrays.each(examples, ((source, expression)) {
 		print(strings.pad_end(source, 34, " ") <> type_of(expression))
 	})
 }

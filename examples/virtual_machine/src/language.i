@@ -19,14 +19,21 @@
 
 #Number = (Int)
 #Name = (String)
-#Binary = (Operator, Expression, Expression)
-#Let = (String, Expression, Expression)
-#IfZero = (Expression, Expression, Expression)
-#Print = (Expression, Expression) // prints the first value and continues with the second
+#Binary = (operator = Operator, first = Expression, second = Expression)
+#Let = (name = String, value = Expression, body = Expression)
+#IfZero = (condition = Expression, zero = Expression, other = Expression)
+
+// #Print writes the value of 'value', and has the value of 'rest'.
+#Print = (value = Expression, rest = Expression)
+
+// Expression is an expression of the language: a number, a name, an operation on two expressions, a 'let' that gives a
+// value a name in 'body', a choice by whether 'condition' is 0, or a print.
 Expression = #Number | #Name | #Binary | #Let | #IfZero | #Print
 
 #Add = ()
 #Subtract = ()
 #Multiply = ()
 #Divide = ()
+
+// Operator is an operation of arithmetic on two numbers.
 Operator = #Add | #Subtract | #Multiply | #Divide

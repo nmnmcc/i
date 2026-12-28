@@ -19,8 +19,8 @@ visits itself in each of these ways and prints what the visitor saw, which is th
 - **News.** `follow_notes` is a subscription: the notes that there are, and then each new one. The service publishes to a
   topic, which passes a note to everyone who follows. It subscribes before it looks at what there is, so that no note is
   missed in between.
-- **A service made of functions.** `#Notes` says what the handlers need of a place for notes, and `in_memory` is one. A
-  database would be another.
+- **A service made of functions.** `#Notes` says what the handlers need of a place for notes, and `store.memory` is one.
+  A database would be another.
 - **Tests without a server.** [`service_test`](src/service_test.i) calls the handlers through `rpc.local`.
 
 ## Modules
@@ -29,7 +29,8 @@ visits itself in each of these ways and prints what the visitor saw, which is th
 |---|---|
 | [`main`](src/main.i) | the protocols, and visits over each of them |
 | [`contract`](src/contract.i) | the procedures, where they are in the HTTP interface, and what is a resource |
-| [`service`](src/service.i) | what answers each procedure, and where the notes are |
+| [`service`](src/service.i) | what answers each procedure |
+| [`store`](src/store.i) | where the notes are: the service `#Notes` |
 | [`client`](src/client.i) | the calls and their results |
 | [`service_test`](src/service_test.i) | tests of the handlers |
 

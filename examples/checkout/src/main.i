@@ -4,23 +4,24 @@
 // passes at once. The simulated payment service cannot be reached the first time, and declines the second order.
 
 (
-	(fulfil, orders) = checkout/orders,
-	(simulated) = checkout/shop,
-	(bound) = std/core,
+	(#Order) = checkout/orders,
+	checkout/shops,
 )
 
 main = () {
-	// The second of March 2026.
-	clock.virtual(1772409600000, () {
-		say = bound((text : String) { print(time.format(time.now(), "yyyy-MM-dd") <> " " <> text) })
+	start = time.instant(2026, 3, 2) |> options.or_panic
+	clock.virtual(start.milliseconds, () {
+		say = core.bound((text : String) { print(time.format(time.now(), "yyyy-MM-dd") <> " " <> text) })
 		sqlite.memory(() {
 			jobs.prepare()
-			simulated(say, () {
-				_ = jobs.add(orders, (item = "Emma", count = 2, total = 31.9, email = "ada@example.org"))
-				_ = jobs.add(orders, (item = "Ulysses", count = 40, total = 640.0, email = "grace@example.org"))
+			shops.simulated(say, () {
+				emma = #Order(item = "Emma", count = 2, total = 31.9, email = "ada@example.org")
+				ulysses = #Order(item = "Ulysses", count = 40, total = 640.0, email = "grace@example.org")
+				_ = jobs.add(orders.queue, emma)
+				_ = jobs.add(orders.queue, ulysses)
 				log.silent(() {
 					scopes.run(() {
-						_ = tasks.start(() { jobs.work(orders, fulfil, poll = time.hours(1)) })
+						_ = tasks.start(() { jobs.work(orders.queue, orders.fulfil, poll = time.hours(1)) })
 						time.sleep(time.days(8))
 					})
 				})

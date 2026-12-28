@@ -12,19 +12,28 @@
 	compile,
 )
 
-#UnknownName = (String)
+// #UnknownName says that a program uses a name that no 'let' around it binds.
+#UnknownName = (name = String)
 
-// 'scope' maps each visible name to its slot, and 'free' is the first unused slot.
+// compile returns the instructions of 'program'. It raises '#UnknownName' for a name that no 'let' binds.
+compile = (program : Expression) -> Array[Instruction] { translate(program, maps.empty(), 0) }
+
+// translate returns the instructions of an expression. 'scope' maps each visible name to its slot, and 'free' is the
+// first slot that nothing uses.
 translate = (expression : Expression, scope : #Map[String, Int], free : Int) -> Array[Instruction] {
 	expression
-	|> (#Number(n)) { arrays.of(#Push(n)) }
+	|> (#Number(number)) { arrays.of(#Push(number)) }
 	 & (#Name(name)) {
 		maps.get(scope, name)
 		|> (#Some(slot)) { arrays.of(#Load(slot)) }
-		 & (#None()) { raise(#UnknownName(name)) }
+		 & (#None()) { raise(#UnknownName(name = name)) }
 	 }
-	 & (#Binary(operator, left, right)) {
-		arrays.concat(arrays.of(translate(left, scope, free), translate(right, scope, free), arrays.of(#Apply(operator))))
+	 & (#Binary(operator, first, second)) {
+		arrays.concat(arrays.of(
+			translate(first, scope, free),
+			translate(second, scope, free),
+			arrays.of(#Apply(operator)),
+		))
 	 }
 	 & (#Let(name, value, body)) {
 		arrays.concat(arrays.of(
@@ -47,9 +56,4 @@ translate = (expression : Expression, scope : #Map[String, Int], free : Int) -> 
 	 & (#Print(value, rest)) {
 		arrays.concat(arrays.of(translate(value, scope, free), arrays.of(#Output()), translate(rest, scope, free)))
 	 }
-}
-
-// Translates a whole program, in which no name is in scope yet.
-compile = (program : Expression) -> Array[Instruction] {
-	translate(program, maps.empty(), 0)
 }

@@ -14,7 +14,7 @@ clock that it moves, so the week passes at once.
 - **A request that can be repeated.** The number of the job tells the payment service that a second request is the first
   one again.
 - **Services as test doubles.** The warehouse, the payments, and the mail are the service `#Shop`, which
-  [`shop`](src/shop.i) simulates.
+  [`shops`](src/shops.i) simulates.
 
 ## Modules
 
@@ -22,7 +22,7 @@ clock that it moves, so the week passes at once.
 |---|---|
 | [`main`](src/main.i) | two orders, and the workers that fulfil them |
 | [`orders`](src/orders.i) | the queue of the orders, and what happens to one |
-| [`shop`](src/shop.i) | what the shop can do, and a simulation of it |
+| [`shops`](src/shops.i) | what the shop can do, and a simulation of it |
 | [`orders_test`](src/orders_test.i) | the tests of `orders` |
 
 ```console

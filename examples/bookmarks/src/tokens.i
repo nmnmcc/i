@@ -4,22 +4,22 @@
 // the owner is, and are valid for an hour.
 
 (
-	jose = (#Key) = jose/jose,
-	std/data/schemas,
-	(catch) = std/failures,
+	(#Key) = jose/jose,
 )
 
 (
-	issued,
+	issue,
 	is_owner,
 )
 
 claims = @schemas.of((role = schemas.string))
 
-issued = (key : #Key) <- (_ : #Clock) -> String { jose.sign(key, claims, (role = "owner"), time.hours(1)) }
+// issue returns a token that says that its holder is the owner, signed with 'key'.
+issue = (key : #Key) <- (_ : #Clock) -> String { jose.sign(key, claims, (role = "owner"), time.hours(1)) }
 
+// is_owner reports whether 'token' is one that 'issue' has signed with 'key', and that is still valid.
 is_owner = (key : #Key, token : String) <- (_ : #Clock) -> Bool {
 	catch(() { jose.verify(key, claims, token) })
-	|> (#Ok(found)) { found.role == "owner" }
+	|> (#Ok(verified)) { verified.role == "owner" }
 	 & (#Error(_)) { #False() }
 }

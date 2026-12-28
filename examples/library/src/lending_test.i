@@ -4,7 +4,7 @@
 
 (
 	(#Lent, #NoSuchBook, #NoSuchMember, #NotLent) = library/lending,
-	(prepare) = library/tables,
+	library/tables,
 )
 
 (
@@ -19,9 +19,9 @@
 // Runs 'body' with a library that has two books and two members.
 stocked = [A, E, N](body : () <- (..N, #Sql, #Fail[E]) -> A) -> A {
 	sqlite.memory(() {
-		prepare()
-		_ = lending.add("Emma", "Jane Austen")
-		_ = lending.add("Ulysses", "James Joyce")
+		tables.prepare()
+		_ = lending.add_book("Emma", "Jane Austen")
+		_ = lending.add_book("Ulysses", "James Joyce")
 		_ = lending.enroll("Ada")
 		_ = lending.enroll("Grace")
 		body()
@@ -39,7 +39,7 @@ a_book_is_lent_to_one_member = () {
 a_book_that_is_given_back_is_lent_again = () {
 	stocked(() {
 		_ = lending.lend(1, 1, 14)
-		lending.give_back(1)
+		lending.return_book(1)
 		_ = lending.lend(1, 2, 14)
 		testing.equal(testing.raises(() { lending.lend(1, 1, 14) }), #Lent(book = 1, to = "Grace"))
 	})
@@ -47,10 +47,13 @@ a_book_that_is_given_back_is_lent_again = () {
 
 only_one_of_many_gets_a_book = () {
 	stocked(() {
-		got = tasks.map(arrays.range(0, 20), (request : Int) {
-			catch(() { lending.lend(1, 1 + request % 2, 14) }) |> (#Ok(_)) { 1 } & (#Error(_)) { 0 }
+		successes = tasks.map(arrays.range(0, 20), (request : Int) {
+			catch(() { lending.lend(1, 1 + request % 2, 14) })
+			|> (#Ok(_)) { 1 }
+			 & (#Error(#Lent(..))) { 0 }
+			 & (#Error(other)) { raise(other) }
 		})
-		testing.equal(arrays.sum(got), 1)
+		testing.equal(arrays.sum(successes), 1)
 	})
 }
 
@@ -58,7 +61,7 @@ what_does_not_exist_is_refused = () {
 	stocked(() {
 		testing.equal(testing.raises(() { lending.lend(9, 1, 14) }), #NoSuchBook(book = 9))
 		testing.equal(testing.raises(() { lending.lend(1, 9, 14) }), #NoSuchMember(member = 9))
-		testing.equal(testing.raises(() { lending.give_back(1) }), #NotLent(book = 1))
+		testing.equal(testing.raises(() { lending.return_book(1) }), #NotLent(book = 1))
 	})
 }
 
@@ -84,11 +87,11 @@ history = () {
 	schemas.array(@schemas.of(#Lending(book = number, member = number), #Return(book = number)))
 }
 
-// A map from each book that is lent to the name of its borrower says what the library has to do.
 every_history_leaves_a_book_with_one_member = () {
+	// A map from each book that is lent to the name of its borrower says what the library has to do.
 	testing.property(history(), (steps) {
 		stocked(() {
-			borrowers = arrays.fold(steps, maps.empty(), (borrowers : #Map[Int, String], step) {
+			borrowers = arrays.fold(steps, maps.empty[Int, String](), (borrowers, step) {
 				step
 				|> (#Lending(book, member)) {
 					lent = catch(() { lending.lend(book, member, 14) }) |> results.map((_) { () })
@@ -103,13 +106,13 @@ every_history_leaves_a_book_with_one_member = () {
 					 }
 				}
 				 & (#Return(book)) {
-					returned = catch(() { lending.give_back(book) })
-					testing.equal(returned, @if(maps.contains_key(borrowers, book), #Ok(()), #Error(#NotLent(book = book))))
+					expected = @if(maps.contains_key(borrowers, book), #Ok(()), #Error(#NotLent(book = book)))
+					testing.equal(catch(() { lending.return_book(book) }), expected)
 					maps.remove(borrowers, book)
 				 }
 			})
-			found = arrays.map(lending.catalog(), (book) { book.borrower })
-			testing.equal(found, arrays.of(maps.get(borrowers, 1), maps.get(borrowers, 2)))
+			actual = arrays.map(lending.books(), (book) { book.borrower })
+			testing.equal(actual, arrays.of(maps.get(borrowers, 1), maps.get(borrowers, 2)))
 		})
 	})
 }

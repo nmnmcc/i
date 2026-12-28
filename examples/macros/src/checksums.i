@@ -7,22 +7,29 @@
 	crc32,
 )
 
+// crc32 returns the CRC-32 of 'data', as ZIP and PNG files have it.
 crc32 = (data : Bytes) -> Int {
-	rest = arrays.fold(bytes.to_array(data), all_ones, (rest : Int, byte : Int) {
-		math.bit_xor(math.shift_right(rest, 8), arrays.at(remainders, math.bit_and(math.bit_xor(rest, byte), 255)))
+	last = arrays.fold(bytes.to_array(data), inverting_mask, (before, byte) {
+		math.bit_xor(math.shift_right(before, 8), arrays.at(remainders, math.bit_and(math.bit_xor(before, byte), 255)))
 	})
-	math.bit_xor(rest, all_ones)
+	math.bit_xor(last, inverting_mask)
 }
 
-all_ones = 4294967295
+// inverting_mask inverts the remainder before and after the data.
+inverting_mask = 4294967295
 
+// polynomial is the polynomial of CRC-32, with its bits reversed.
+polynomial = 3988292384
+
+// remainders holds the remainder of every byte, computed while the program compiles.
 remainders = @remainders_of(256)
 
-remainders_of = (count : Int) -> Array[Int] { arrays.map(arrays.range(0, count), (n : Int) { divided(n, 8) }) }
+remainders_of = (count : Int) -> Array[Int] { arrays.init(count, (byte) { remainder(byte, 8) }) }
 
-divided = (n : Int, steps : Int) -> Int {
-	steps == 0 |> (#True()) { n } & (#False()) {
-		half = math.shift_right(n, 1)
-		divided(@if(math.bit_and(n, 1) == 1, math.bit_xor(half, 3988292384), half), steps - 1)
-	}
+// remainder returns what is left of 'value' after dividing 'bits' of its bits away by the polynomial.
+remainder = (value : Int, bits : Int) -> Int {
+	@if(bits == 0, value, {
+		half = math.shift_right(value, 1)
+		remainder(@if(math.bit_and(value, 1) == 1, math.bit_xor(half, polynomial), half), bits - 1)
+	})
 }

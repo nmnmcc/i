@@ -4,18 +4,14 @@
 
 (
 	(#Repository) = changelog/git,
-	std/collections/arrays,
-	(#None, #Some, Option) = std/options,
-	commands = (#Commands) = std/system/commands,
-	(#Files) = std/system/files,
-	std/system/paths,
+	(#Commands) = std/system/commands,
 )
 
 (
 	repository,
 )
 
-// The subjects of the commits, and the tags of those that are releases.
+// The subject of each commit, and the tag of each release.
 history : Array[(String, Option[String])] = arrays.of(
 	("chore: start the library", #Some("v1.0.0")),
 	("feat: lend books", #None()),
@@ -24,10 +20,10 @@ history : Array[(String, Option[String])] = arrays.of(
 	("feat: reserve a book that is lent", #None()),
 )
 
-// Makes the repository in an empty directory.
+// repository makes the repository in 'directory', which is empty, and returns it.
 repository = (directory : String) <- (files : #Files, _ : #Commands) -> #Repository {
 	// Neither the settings of the computer nor those of its user are used.
-	git = (..arguments : String) {
+	run_git = (..arguments : String) {
 		_ = commands.output(commands.#Command(
 			..commands.command("git", ..arguments),
 			directory = directory,
@@ -42,12 +38,12 @@ repository = (directory : String) <- (files : #Files, _ : #Commands) -> #Reposit
 		))
 		()
 	}
-	git("init", "--quiet", "--initial-branch=main")
+	run_git("init", "--quiet", "--initial-branch=main")
 	arrays.each(history, ((subject, tag)) {
 		files.append(paths.join(directory, "log.txt"), subject <> "\n")
-		git("add", "--all")
-		git("commit", "--quiet", "--message", subject)
-		tag |> (#Some(name)) { git("tag", name) } & (#None()) { () }
+		run_git("add", "--all")
+		run_git("commit", "--quiet", "--message", subject)
+		options.each(tag, (name) { run_git("tag", name) })
 	})
 	#Repository(directory = directory)
 }

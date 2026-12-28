@@ -4,61 +4,65 @@
 // Nothing here runs a program or reads a file.
 
 (
-	std/collections/arrays,
-	std/data/strings,
-	options = (#None, #Some, Option) = std/options,
-)
-
-(
 	section,
 	next_version,
 	inserted,
 )
 
+// The kinds of commits that release notes have, each with its heading.
 headings = arrays.of(("feat", "Added"), ("fix", "Fixed"))
 
-// The section of a release in the changelog. Commits of other kinds are not for the readers of release notes.
+// section returns the section of a release in the changelog. Commits of other kinds than 'feat' and 'fix' are not for
+// the readers of release notes.
 section = (version : String, subjects : Array[String]) -> String {
 	groups = arrays.choose(headings, ((kind, heading)) -> Option[String] {
-		found = of_kind(subjects, kind)
-		arrays.is_empty(found) |> (#True()) { #None() } & (#False()) {
-			entries = strings.concat(arrays.map(found, (what : String) { "- " <> what <> "\n" }))
-			#Some("### " <> heading <> "\n\n" <> entries)
-		}
+		matching = entries(subjects, kind)
+		@if(arrays.is_empty(matching), #None(), {
+			list = strings.concat(arrays.map(matching, (entry) { "- " <> entry <> "\n" }))
+			#Some("### " <> heading <> "\n\n" <> list)
+		})
 	})
 	"## " <> version <> "\n\n" <> strings.join(groups, "\n")
 }
 
-// What the commits of one kind say: of the kind "feat", 'feat: add x' says "add x".
-of_kind = (subjects : Array[String], kind : String) -> Array[String] {
-	arrays.choose(subjects, (subject : String) -> Option[String] {
-		strings.starts_with(subject, kind <> ": ")
-		|> (#True()) { #Some(strings.skip(subject, strings.length(kind) + 2)) }
-		 & (#False()) { #None() }
+// entries returns what the commits of one kind say: of the kind "feat", "feat: add x" says "add x".
+entries = (subjects : Array[String], kind : String) -> Array[String] {
+	arrays.choose(subjects, (subject) -> Option[String] {
+		@if(
+			strings.starts_with(subject, kind <> ": "),
+			#Some(strings.skip(subject, strings.length(kind) + 2)),
+			#None(),
+		)
 	})
 }
 
-// The version after 'tag', such as "v1.0.3": a new feature raises the middle number, and anything else the last one.
+// next_version returns the version after 'tag', such as "1.1.0" after "v1.0.3": a new feature raises the middle number,
+// and anything else the last one. Without a tag, it counts from "0.0.0".
 next_version = (tag : Option[String], subjects : Array[String]) -> String {
-	(major, minor, patch) = tag
-		|> (#Some(tag)) { numbers(tag) }
-		 & (#None()) { (0, 0, 0) }
-	arrays.is_empty(of_kind(subjects, "feat"))
-	|> (#True()) { show(major) <> "." <> show(minor) <> "." <> show(patch + 1) }
-	 & (#False()) { show(major) <> "." <> show(minor + 1) <> ".0" }
+	(major, minor, patch) = tag |> (#Some(tag)) { version_numbers(tag) } & (#None()) { (0, 0, 0) }
+	@if(
+		arrays.is_empty(entries(subjects, "feat")),
+		show(major) <> "." <> show(minor) <> "." <> show(patch + 1),
+		show(major) <> "." <> show(minor + 1) <> ".0",
+	)
 }
 
-numbers = (tag : String) -> (Int, Int, Int) {
+// version_numbers returns the three numbers of a tag such as "v1.2.3", where a number that is missing is 0.
+version_numbers = (tag : String) -> (Int, Int, Int) {
 	parts = strings.split(strings.replace(tag, "v", ""), ".")
-	number = (at : Int) -> Int { arrays.get(parts, at) |> options.flat_map(strings.parse_int) |> options.default_value(0) }
+	number = (index : Int) -> Int {
+		arrays.get(parts, index) |> options.flat_map(strings.parse_int) |> options.default_value(0)
+	}
 	(number(0), number(1), number(2))
 }
 
-// The changelog with a section above the older ones, below the title.
+// inserted returns the changelog with 'section' above the older sections, below its title.
 inserted = (changelog : String, section : String) -> String {
 	title = "# Changelog\n"
-	older = strings.starts_with(changelog, title)
-		|> (#True()) { strings.skip(changelog, strings.length(title)) }
-		 & (#False()) { "\n" <> changelog }
+	older = @if(
+		strings.starts_with(changelog, title),
+		strings.skip(changelog, strings.length(title)),
+		"\n" <> changelog,
+	)
 	title <> "\n" <> section <> older
 }

@@ -4,7 +4,7 @@
 // each worker takes the next one as soon as it is free.
 
 (
-	(#Gateway, #Rejected, #Unavailable) = dispatch/gateway,
+	(#Gateway) = dispatch/gateways,
 	(#GivenUp, #Order, #Refused, #Sent, Outcome) = dispatch/model,
 )
 
@@ -12,7 +12,9 @@
 	dispatch,
 )
 
-// What became of every order, in the order of their ids, whichever worker was first.
+// dispatch sends the orders with 'workers' workers at once, for which 'waiting' orders can wait, and returns what
+// became of each order, in the order of their ids. It sends again after the delays of 'backoff', and 'attempts' tells
+// how often an order has been sent.
 dispatch = (
 	orders   : Array[#Order],
 	workers  : Int,
@@ -29,11 +31,11 @@ dispatch = (
 	}
 	caches.run(look_up, (addresses) {
 		work = () {
-			queues.each(queue, (order : #Order) {
+			queues.each(queue, (order) {
 				outcomes.offer(send(order, addresses.get(order.customer), backoff, attempts))
 			})
 		}
-		_ = tasks.all(arrays.of(
+		_ = tasks.both(
 			() {
 				arrays.each(orders, queue.offer)
 				queue.close()
@@ -42,36 +44,25 @@ dispatch = (
 				_ = tasks.replicate(workers, work)
 				outcomes.close()
 			},
-		))
+		)
 		()
 	})
-	queues.drain(outcomes) |> arrays.sort_by((outcome : Outcome) -> Int { id_of(outcome) })
+	queues.drain(outcomes) |> arrays.sort_by((outcome) { outcome.order.id })
 }
 
-// Tries while the gateway is unavailable, for as long as the schedule says. The order has a span, and each attempt one
-// that is a part of it, which fails with the attempt.
+// send tries to send the order while the gateway is unavailable, for as long as the schedule says. The order has a
+// span, and each attempt one that is a part of it, which fails with the attempt.
 send = (order : #Order, address : String, backoff : schedules.Schedule[()], attempts : (Int) -> Int) <- (
 	gateway   : #Gateway,
 	telemetry : #Telemetry,
 ) -> Outcome {
 	telemetry.span("send", () {
 		attempt = () { telemetry.span("attempt", () { gateway.send(order, address) }) }
-		outcome = catch(() {
-			schedules.retry(attempt, backoff, again = (error : #Unavailable | #Rejected) {
-				error |> (#Unavailable(..)) { #True() } & (#Rejected(..)) { #False() }
-			})
-		})
-		|> (#Ok(_)) { #Sent(order = order, attempts = attempts(order.id)) }
-		 & (#Error(#Rejected(message))) { #Refused(order = order, message = message) }
-		 & (#Error(#Unavailable(..))) { #GivenUp(order = order, attempts = attempts(order.id)) }
-		telemetry.count("orders", 1, sent = outcome |> (#Sent(..)) { #True() } & (_) { #False() })
+		outcome = catch(() { schedules.retry(attempt, backoff, again = gateways.is_temporary) })
+			|> (#Ok(_)) { #Sent(order = order, attempts = attempts(order.id)) }
+			 & (#Error(gateways.#Rejected(message))) { #Refused(order = order, message = message) }
+			 & (#Error(gateways.#Unavailable(..))) { #GivenUp(order = order, attempts = attempts(order.id)) }
+		telemetry.count("orders", 1, sent = model.is_sent(outcome))
 		outcome
 	}, order = order.id)
-}
-
-id_of = (outcome : Outcome) -> Int {
-	outcome
-	|> (#Sent(order, ..)) { order.id }
-	 & (#Refused(order, ..)) { order.id }
-	 & (#GivenUp(order, ..)) { order.id }
 }

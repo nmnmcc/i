@@ -17,7 +17,7 @@ so a region switches over a `Shape` and returns an `Option`, and a set without l
 | [`dotnet`](src/dotnet.i) | functions, types, and interfaces of .NET, wrapped in C# |
 | [`callbacks`](src/callbacks.i) | regions in C# and F# that call i functions, and an HTML page |
 | [`shapes`](src/shapes.i) | a union of i, an `Option`, and a tuple in C# and in F# |
-| [`machine`](src/machine.i) | a service whose functions are not pure |
+| [`machines`](src/machines.i) | a service whose functions are not pure |
 | [`main`](src/main.i) | the entry point |
 
 ```console

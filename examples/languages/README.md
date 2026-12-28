@@ -14,7 +14,7 @@ A door that is locked has no `open`, and the type checker knows it, because `mac
 function that takes only the states with this event. With `print(show(open(#Locked())))` in `main`, the program does not compile:
 
 ```console
-main.i(28,25): error I0405: Argument 1 must be #Closed, but it is #Locked.
+main.i(36,25): error I0405: Argument 1 must be #Closed, but it is #Locked.
 ```
 
 Both languages need the service `#Compiler`, which every function that the compiler calls can have:

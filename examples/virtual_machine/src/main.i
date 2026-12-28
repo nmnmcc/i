@@ -3,7 +3,7 @@
 // Compiles and executes a few programs.
 
 (
-	(#UnknownName, compile) = virtual_machine/compiler,
+	virtual_machine/compiler,
 	(
 		#Add,
 		#Binary,
@@ -17,44 +17,48 @@
 		#Subtract,
 		Expression,
 	) = virtual_machine/language,
-	(#DivisionByZero, run) = virtual_machine/machine,
+	virtual_machine/machine,
 )
 
-// Compiles and runs a program. 'catch' receives the failures of both steps, so the compiler checks that each of
-// them is handled.
+// execute compiles and runs a program, and prints its result or what is wrong. 'catch' receives the failures of both
+// steps, so the compiler checks that each of them is handled.
 execute = (program : Expression) -> () {
-	catch(() { run(compile(program)) })
+	catch(() { machine.run(compiler.compile(program)) })
 	|> (#Ok(value)) { print("result " <> show(value)) }
-	 & (#Error(#UnknownName(name))) { print("error: unknown name " <> name) }
-	 & (#Error(#DivisionByZero())) { print("error: division by zero") }
+	 & (#Error(compiler.#UnknownName(name))) { print("error: unknown name " <> name) }
+	 & (#Error(machine.#DivisionByZero())) { print("error: division by zero") }
 }
 
 print_listing = (program : Expression) -> () {
-	code = results.or_panic(catch(() { compile(program) }))
+	code = or_panic(() { compiler.compile(program) })
 
 	arrays.each_indexed(code, (address, instruction) {
 		print(strings.pad_start(show(address), 2, " ") <> "  " <> show(instruction))
 	})
 }
 
-// The sum of the numbers from 1 to n, unrolled into a deep tree.
+// sum_to returns the sum of the numbers from 1 to 'n' as a tree, which is as deep as 'n'.
 sum_to = (n : Int) -> Expression {
-	@if(n == 0, #Number(0), #Binary(#Add(), #Number(n), sum_to(n - 1)))
+	@if(n == 0, #Number(0), #Binary(operator = #Add(), first = #Number(n), second = sum_to(n - 1)))
 }
 
 main = () {
 	// let x = 6; let y = x * 7; print y; print (if y - 42 == 0 then 1 else 2); y / x
 	program = #Let(
-		"x",
-		#Number(6),
-		#Let(
-			"y",
-			#Binary(#Multiply(), #Name("x"), #Number(7)),
-			#Print(
-				#Name("y"),
-				#Print(
-					#IfZero(#Binary(#Subtract(), #Name("y"), #Number(42)), #Number(1), #Number(2)),
-					#Binary(#Divide(), #Name("y"), #Name("x")),
+		name  = "x",
+		value = #Number(6),
+		body = #Let(
+			name  = "y",
+			value = #Binary(operator = #Multiply(), first = #Name("x"), second = #Number(7)),
+			body = #Print(
+				value = #Name("y"),
+				rest = #Print(
+					value = #IfZero(
+						condition = #Binary(operator = #Subtract(), first = #Name("y"), second = #Number(42)),
+						zero      = #Number(1),
+						other     = #Number(2),
+					),
+					rest = #Binary(operator = #Divide(), first = #Name("y"), second = #Name("x")),
 				),
 			),
 		),
@@ -62,7 +66,7 @@ main = () {
 
 	print_listing(program)
 	execute(program)
-	execute(#Binary(#Divide(), #Number(1), #Number(0)))
+	execute(#Binary(operator = #Divide(), first = #Number(1), second = #Number(0)))
 	execute(#Name("z"))
 
 	execute(sum_to(2000))

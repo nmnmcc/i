@@ -4,12 +4,12 @@
 
 (
 	lisp/builtins,
-	lisp/machine,
-	(definition, is_special, unzip) = lisp/syntax,
+	(#Machine) = lisp/machines,
+	lisp/syntax,
 	(
-		#Arity,
 		#Closure,
 		#InvalidArguments,
+		#InvalidArity,
 		#InvalidSyntax,
 		#NotAProcedure,
 		#Null,
@@ -25,17 +25,18 @@
 
 (
 	install,
-	top_level,
+	run,
 )
 
-// Defines the primitive procedures as global names.
-install = () {
+// install defines the primitive procedures as global names.
+install = () <- (machine : #Machine) -> () {
 	arrays.each(builtins.names, (name) { machine.define(name, #Primitive(name)) })
 }
 
-// Evaluates a form at the top level, where 'define' makes a global name.
-top_level = (form : Value) -> Value {
-	definition(form)
+// run evaluates a form at the top level, where 'define' makes a global name, and returns its value. It raises a
+// 'values.SchemeError' for a mistake in the form.
+run = (form : Value) <- (machine : #Machine) -> Value {
+	syntax.definition(form)
 	|> (#Some((name, expression))) {
 		machine.define(name, defined_value(name, expression, maps.empty()))
 		#Void()
@@ -43,57 +44,61 @@ top_level = (form : Value) -> Value {
 	 & (#None()) { evaluate(form, maps.empty()) }
 }
 
-evaluate = (expression : Value, env : Env) -> Value {
+evaluate = (expression : Value, env : Env) <- (machine : #Machine) -> Value {
 	expression
 	|> (#Symbol(name)) { machine.load(locate(name, env)) }
 	 & (#Pair(head, rest)) { combination(head, rest, env) }
-	 & (#Null()) { raise(#InvalidSyntax("application", expression)) }
+	 & (#Null()) { raise(#InvalidSyntax(name = "application", form = expression)) }
 	 & (_) { expression }
 }
 
-// The location of a local name, or else of a global one.
-locate = (name : String, env : Env) {
+// locate returns the location of a local name, or else of a global one.
+locate = (name : String, env : Env) <- (machine : #Machine) -> Int {
 	maps.get(env, name)
 	|> options.or_else(machine.global(name))
 	|> (#Some(location)) { location }
-	 & (#None()) { raise(#Unbound(name)) }
+	 & (#None()) { raise(#Unbound(name = name)) }
 }
 
-// A special form, or the application of a procedure.
-combination = (head : Value, rest : Value, env : Env) -> Value {
+// combination evaluates a special form, or applies a procedure.
+combination = (head : Value, rest : Value, env : Env) <- (machine : #Machine) -> Value {
 	(head, rest)
 	|> ((#Symbol("quote"), #Pair(datum, #Null()))) { datum }
 	 & ((#Symbol("if"), #Pair(test, #Pair(consequent, alternative)))) {
 		// Without an alternative, the body is empty, and its value is '#Void'.
-		@if(truthy(evaluate(test, env)), evaluate(consequent, env), body(alternative, env))
+		@if(is_truthy(evaluate(test, env)), evaluate(consequent, env), body(alternative, env))
 	 }
 	 & ((#Symbol("cond"), _)) { cond(rest, env) }
-	 & ((#Symbol("lambda"), #Pair(parameters, forms))) { #Closure("lambda", parameters, forms, env) }
+	 & ((#Symbol("lambda"), #Pair(parameters, forms))) {
+		#Closure(name = "lambda", parameters = parameters, forms = forms, env = env)
+	 }
 	 & ((#Symbol("let"), #Pair(#Symbol(name), #Pair(bindings, forms)))) {
 		// A named 'let' is a procedure that can call itself.
-		(parameters, expressions) = unzip(bindings)
+		(parameters, expressions) = syntax.unzip(bindings)
 		location = machine.allocate(#Void())
-		procedure = #Closure(name, parameters, forms, maps.insert(env, name, location))
+		inner = maps.insert(env, name, location)
+		procedure = #Closure(name = name, parameters = parameters, forms = forms, env = inner)
 		machine.save(location, procedure)
 		apply(procedure, evaluate_each(expressions, env))
 	 }
 	 & ((#Symbol("let"), #Pair(bindings, forms))) {
-		(parameters, expressions) = unzip(bindings)
-		apply(#Closure("let", parameters, forms, env), evaluate_each(expressions, env))
+		(parameters, expressions) = syntax.unzip(bindings)
+		procedure = #Closure(name = "let", parameters = parameters, forms = forms, env = env)
+		apply(procedure, evaluate_each(expressions, env))
 	 }
 	 & ((#Symbol("begin"), _)) { body(rest, env) }
-	 & ((#Symbol("and"), _)) { conjunction(rest, env, #True()) }
+	 & ((#Symbol("and"), _)) { conjunction(rest, env, last = #True()) }
 	 & ((#Symbol("or"), _)) { disjunction(rest, env) }
 	 & ((#Symbol("set!"), #Pair(#Symbol(name), #Pair(expression, #Null())))) {
 		machine.save(locate(name, env), evaluate(expression, env))
 		#Void()
 	 }
-	 & ((#Symbol(name), _) ? is_special(name)) { raise(#InvalidSyntax(name, rest)) }
+	 & ((#Symbol(name), _) ? syntax.is_special(name)) { raise(#InvalidSyntax(name = name, form = rest)) }
 	 & (_) { apply(evaluate(head, env), evaluate_each(rest, env)) }
 }
 
 // Every value but '#f' counts as true.
-truthy = (value : Value) -> Bool { value != #False() }
+is_truthy = (value : Value) -> Bool { value != #False() }
 
 cond = (clauses : Value, env : Env) -> Value {
 	clauses
@@ -102,12 +107,12 @@ cond = (clauses : Value, env : Env) -> Value {
 	 & (#Pair(#Pair(test, #Null()), others)) {
 		// A clause without a body has the value of its test.
 		result = evaluate(test, env)
-		@if(truthy(result), result, cond(others, env))
+		@if(is_truthy(result), result, cond(others, env))
 	 }
 	 & (#Pair(#Pair(test, forms), others)) {
-		@if(truthy(evaluate(test, env)), body(forms, env), cond(others, env))
+		@if(is_truthy(evaluate(test, env)), body(forms, env), cond(others, env))
 	 }
-	 & (_) { raise(#InvalidSyntax("cond", clauses)) }
+	 & (_) { raise(#InvalidSyntax(name = "cond", form = clauses)) }
 }
 
 conjunction = (forms : Value, env : Env, last : Value) -> Value {
@@ -115,9 +120,9 @@ conjunction = (forms : Value, env : Env, last : Value) -> Value {
 	|> (#Null()) { last }
 	 & (#Pair(form, others)) {
 		result = evaluate(form, env)
-		@if(truthy(result), conjunction(others, env, result), result)
+		@if(is_truthy(result), conjunction(others, env, result), result)
 	 }
-	 & (_) { raise(#InvalidSyntax("and", forms)) }
+	 & (_) { raise(#InvalidSyntax(name = "and", form = forms)) }
 }
 
 disjunction = (forms : Value, env : Env) -> Value {
@@ -125,9 +130,9 @@ disjunction = (forms : Value, env : Env) -> Value {
 	|> (#Null()) { #False() }
 	 & (#Pair(form, others)) {
 		result = evaluate(form, env)
-		@if(truthy(result), result, disjunction(others, env))
+		@if(is_truthy(result), result, disjunction(others, env))
 	 }
-	 & (_) { raise(#InvalidSyntax("or", forms)) }
+	 & (_) { raise(#InvalidSyntax(name = "or", form = forms)) }
 }
 
 evaluate_each = (forms : Value, env : Env) -> List[Value] {
@@ -140,43 +145,45 @@ apply = (procedure : Value, arguments : List[Value]) -> Value {
 		bind(parameters, arguments, env)
 		|> (#Some(inner)) { body(forms, inner) }
 		 & (#None()) {
-			raise(#Arity(name, lists.length(values.to_list(parameters)), lists.length(arguments)))
+			expected = lists.length(values.to_list(parameters))
+			raise(#InvalidArity(name = name, expected = expected, count = lists.length(arguments)))
 		 }
 	}
 	 & (#Primitive("apply")) {
 		arguments
 		|> (#Cons(function, #Cons(items, #Nil()))) { apply(function, values.to_list(items)) }
-		 & (_) { raise(#InvalidArguments("apply", arguments)) }
+		 & (_) { raise(#InvalidArguments(name = "apply", arguments = arguments)) }
 	 }
 	 & (#Primitive(name)) { builtins.call(name, arguments) }
-	 & (_) { raise(#NotAProcedure(procedure)) }
+	 & (_) { raise(#NotAProcedure(value = procedure)) }
 }
 
-// The environment with the parameters bound to the arguments, or '#None' if their numbers do not match.
-bind = (parameters : Value, arguments : List[Value], env : Env) -> Option[Env] {
+// bind returns the environment with the parameters bound to the arguments, unless their numbers do not match.
+bind = (parameters : Value, arguments : List[Value], env : Env) <- (machine : #Machine) -> Option[Env] {
 	(parameters, arguments)
 	|> ((#Null(), #Nil())) { #Some(env) }
 	 & ((#Pair(#Symbol(name), others), #Cons(argument, rest))) {
 		bind(others, rest, maps.insert(env, name, machine.allocate(argument)))
 	 }
-	 & ((#Symbol(name), _)) { #Some(maps.insert(env, name, machine.allocate(values.of_list(arguments)))) }
+	 & ((#Symbol(name), _)) { #Some(maps.insert(env, name, machine.allocate(values.from_list(arguments)))) }
 	 & (_) { #None() }
 }
 
-// The value of a definition. An anonymous procedure takes the name that is defined.
+// defined_value returns the value of a definition. An anonymous procedure takes the name that is defined.
 defined_value = (name : String, expression : Value, env : Env) -> Value {
 	evaluate(expression, env)
-	|> (#Closure("lambda", parameters, forms, scope)) { #Closure(name, parameters, forms, scope) }
+	|> (procedure : #Closure ? procedure.name == "lambda") { #Closure(..procedure, name = name) }
 	 & (value) { value }
 }
 
-// The value of the last form. A definition is visible in all of a body, so the locations are made first.
+// body returns the value of the last form of a body. A definition is visible in all of the body, so the locations are
+// made first.
 body = (forms : Value, env : Env) -> Value { sequence(forms, declare(forms, env)) }
 
-declare = (forms : Value, env : Env) -> Env {
+declare = (forms : Value, env : Env) <- (machine : #Machine) -> Env {
 	forms
 	|> (#Pair(form, others)) {
-		definition(form)
+		syntax.definition(form)
 		|> (#Some((name, _))) { declare(others, maps.insert(env, name, machine.allocate(#Void()))) }
 		 & (#None()) { declare(others, env) }
 	}
@@ -191,12 +198,12 @@ sequence = (forms : Value, env : Env) -> Value {
 		_ = statement(form, env)
 		sequence(others, env)
 	 }
-	 & (_) { raise(#InvalidSyntax("body", forms)) }
+	 & (_) { raise(#InvalidSyntax(name = "body", form = forms)) }
 }
 
-// A form in a body, where 'declare' has already made the location that a 'define' fills.
-statement = (form : Value, env : Env) -> Value {
-	definition(form)
+// statement evaluates a form of a body, where 'declare' has already made the location that a 'define' fills.
+statement = (form : Value, env : Env) <- (machine : #Machine) -> Value {
+	syntax.definition(form)
 	|> (#Some((name, expression))) {
 		machine.save(locate(name, env), defined_value(name, expression, env))
 		#Void()

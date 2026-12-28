@@ -4,47 +4,54 @@
 // the value that the server raised.
 
 (
-	(#Bookmark, add_bookmark, endpoints, find_bookmark, list_bookmarks, remove_bookmark, sign_in) = bookmarks/contract,
+	(#Bookmark, add_bookmark, find_bookmark, list_bookmarks, remove_bookmark, sign_in) = bookmarks/contract,
 )
 
 (
 	visit,
 )
 
-line = (saved : #Bookmark) -> String {
-	show(saved.id) <> "  " <> saved.title <> "  " <> saved.url <> "  [" <> strings.join(saved.tags, ", ") <> "]"
+describe_bookmark = (bookmark : #Bookmark) -> String {
+	id = show(bookmark.id)
+	id <> "  " <> bookmark.title <> "  " <> bookmark.url <> "  [" <> strings.join(bookmark.tags, ", ") <> "]"
+}
+
+describe_bookmarks = (bookmarks : Array[#Bookmark]) -> String {
+	strings.join(arrays.map(bookmarks, describe_bookmark), "; ")
 }
 
 // Prints what a call returns, or the error that it raises.
-shown = [A, E, N](what : String, attempt : () <- (..N, #Fail[E]) -> A, result : (A) -> String) {
+print_result = [A, E, N](what : String, attempt : () <- (..N, #Fail[E]) -> A, describe : (A) -> String) {
 	catch(attempt)
-	|> (#Ok(value)) { print(what <> ": " <> result(value)) }
+	|> (#Ok(value)) { print(what <> ": " <> describe(value)) }
 	 & (#Error(error)) { print(what <> ": " <> show(error)) }
 }
 
-visit = (base : String, password : String) <- (client : http.#Http) {
+// visit signs in to the service at 'address', calls every procedure, and prints what each call returns.
+visit = (address : String, password : String) <- (client : #Http) -> () {
 	manual = (url = "https://example.com/manual", title = "The manual", tags = arrays.of("docs"))
 	paper = (url = "https://example.com/paper", title = "The paper", tags = arrays.of("docs", "research"))
 
-	stranger = api.client(base, endpoints)
-	shown("sign in with a guess", () { rpc.call(sign_in, (password = "guess")) <- (stranger) }, (_) { "signed in" })
+	stranger = api.client(address, contract.endpoints)
+	guess = () { rpc.call(sign_in, (password = "guess")) <- (stranger) }
+	print_result("sign in with a guess", guess, (_) { "signed in" })
 	session = rpc.call(sign_in, (password = password)) <- (stranger)
-	owner = api.client(base, endpoints) <- (http.authorized(client, session.token))
+	owner = api.client(address, contract.endpoints) <- (http.authorized(client, session.token))
 
-	shown("add without a token", () { rpc.call(add_bookmark, manual) <- (stranger) }, line)
-	shown("add", () { rpc.call(add_bookmark, manual) <- (owner) }, line)
-	shown("add", () { rpc.call(add_bookmark, paper) <- (owner) }, line)
-	shown("add again", () { rpc.call(add_bookmark, manual) <- (owner) }, line)
+	print_result("add without a token", () { rpc.call(add_bookmark, manual) <- (stranger) }, describe_bookmark)
+	print_result("add", () { rpc.call(add_bookmark, manual) <- (owner) }, describe_bookmark)
+	print_result("add", () { rpc.call(add_bookmark, paper) <- (owner) }, describe_bookmark)
+	print_result("add again", () { rpc.call(add_bookmark, manual) <- (owner) }, describe_bookmark)
 
-	all = (found : Array[#Bookmark]) -> String { strings.join(arrays.map(found, line), "; ") }
-	shown("tagged research", () { rpc.call(list_bookmarks, (tag = #Some("research"))) <- (stranger) }, all)
-	shown("find 2", () { rpc.call(find_bookmark, (id = 2)) <- (stranger) }, line)
-	shown("find 7", () { rpc.call(find_bookmark, (id = 7)) <- (stranger) }, line)
-	shown("remove 1", () { rpc.call(remove_bookmark, (id = 1)) <- (owner) }, (_ : ()) { "done" })
-	shown("list", () { rpc.call(list_bookmarks, (tag = #None())) <- (stranger) }, all)
+	research = () { rpc.call(list_bookmarks, (tag = #Some("research"))) <- (stranger) }
+	print_result("tagged research", research, describe_bookmarks)
+	print_result("find 2", () { rpc.call(find_bookmark, (id = 2)) <- (stranger) }, describe_bookmark)
+	print_result("find 7", () { rpc.call(find_bookmark, (id = 7)) <- (stranger) }, describe_bookmark)
+	print_result("remove 1", () { rpc.call(remove_bookmark, (id = 1)) <- (owner) }, (_ : ()) { "done" })
+	print_result("list", () { rpc.call(list_bookmarks, (tag = #None())) <- (stranger) }, describe_bookmarks)
 
 	// A request that the contract does not accept is answered with the reasons.
-	content = arrays.of(("Content-Type", "application/json"))
-	bad = http.post(base <> "/bookmarks", "{\"url\": \"ftp://example.com\", \"title\": \"\"}", content)
-	print("bad request: " <> show(bad.status) <> " " <> http.body_text(bad))
+	headers = arrays.of(("Content-Type", "application/json"))
+	response = http.post(address <> "/bookmarks", "{\"url\": \"ftp://example.com\", \"title\": \"\"}", headers)
+	print("bad request: " <> show(response.status) <> " " <> http.body_text(response))
 }

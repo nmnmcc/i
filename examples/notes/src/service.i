@@ -1,87 +1,58 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Answers the procedures of the contract.
+// Answers the procedures of the contract with the notes of a '#Notes'.
 
 (
-	(#NoSuchNote, #Note, add_note, find_note, follow_notes, note, search_notes) = notes/contract,
+	notes/contract,
+	(#Notes) = notes/store,
 )
 
 (
-	#Notes(..),
-	in_memory,
 	handlers,
 	links,
 )
 
-// Where the notes are. Their numbers grow, and 'added' tells of each new one.
-#Notes = (
-	add   = (title = String, text = String) -> #Note,
-	all   = () -> Array[#Note],
-	added = topics.#Topic[#Note],
-)
-
-// Runs 'body' with notes that are gone when it ends.
-in_memory = [A, N](body : () <- (..N, #Notes) -> A) -> A {
-	added = topics.unbounded[#Note]()
-	states.cell(arrays.of[#Note](), (
-		read   : () -> Array[#Note],
-		_      : (Array[#Note]) -> (),
-		change : ((Array[#Note]) -> Array[#Note]) -> Array[#Note],
-	) {
-		body() <- (#Notes(
-			add = (title : String, text : String) {
-				// Numbering a note and keeping it are one step, so two notes cannot get the same number.
-				after = change((before : Array[#Note]) -> Array[#Note] {
-					arrays.append(before, arrays.of(#Note(id = arrays.length(before) + 1, title = title, text = text)))
-				})
-				note = arrays.at(after, arrays.length(after) - 1)
-				added.publish(note)
-				note
-			},
-			all   = read,
-			added = added,
-		))
-	})
-}
-
-// Whether a note has all of the words.
-contains = (note : #Note, words : Array[String]) {
-	text = strings.to_lower(note.title <> " " <> note.text)
-	arrays.all(words, (word : String) -> Bool { strings.contains(text, word) })
-}
-
-handlers = () <- (notes : #Notes) {
+// handlers returns what answers each procedure.
+handlers = () <- (notes : #Notes) -> Array[rpc.#Handler[()]] {
 	arrays.of(
-		rpc.handle(add_note, (draft) { notes.add(..draft) }),
-		rpc.handle(find_note, (input) {
+		rpc.handle(contract.add_note, (draft) { notes.add(..draft) }),
+		rpc.handle(contract.find_note, (input) {
 			arrays.get(notes.all(), input.id - 1)
 			|> (#Some(note)) { note }
-			 & (#None()) { raise(#NoSuchNote(id = input.id)) }
+			 & (#None()) { raise(contract.#NoSuchNote(id = input.id)) }
 		}),
-		rpc.handle(search_notes, (input) {
+		rpc.handle(contract.search_notes, (input) {
 			words = strings.words(strings.to_lower(input.words))
 			arrays.filter(notes.all(), (note) { contains(note, words) })
 		}),
-		rpc.publish(follow_notes, (_, send) {
+		rpc.publish(contract.follow_notes, (_, send) {
 			scopes.run(() {
 				// Whoever subscribes before looking at what there is misses nothing, and can see a note twice.
 				news = notes.added.subscribe()
-				there = notes.all()
-				arrays.each(there, send)
-				queues.each(news, (note : #Note) { @if(note.id > arrays.length(there), send(note), ()) })
+				current = notes.all()
+				arrays.each(current, send)
+				queues.each(news, (note : contract.#Note) { @if(note.id > arrays.length(current), send(note), ()) })
 			})
 		}),
 	)
 }
 
-// What GraphQL adds to a note: the others that have a word of its title. It is asked once for all notes of an answer, so
-// a place that is slow to reach would be reached once.
-links = () <- (notes : #Notes) {
-	arrays.of(graphql.link(note, "related", schemas.nothing, schemas.array(note), (these, _) {
+// links returns what GraphQL adds to a note: the others that have a word of its title, as 'related'. They are looked up
+// once for all notes of an answer, so a place that is slow to reach is reached once.
+links = () <- (notes : #Notes) -> Array[graphql.#Link[()]] {
+	arrays.of(graphql.link(contract.note, "related", schemas.nothing, schemas.array(contract.note), (answer_notes, _) {
 		all = notes.all()
-		arrays.map(these, (this) {
-			words = strings.words(strings.to_lower(this.title))
-			arrays.filter(all, (other) { other.id != this.id && arrays.exists(words, (word) { contains(other, arrays.of(word)) }) })
+		arrays.map(answer_notes, (note) {
+			words = strings.words(strings.to_lower(note.title))
+			arrays.filter(all, (other) {
+				other.id != note.id && arrays.exists(words, (word) { contains(other, arrays.of(word)) })
+			})
 		})
 	}, summary = "The other notes that have a word of its title"))
+}
+
+// contains reports whether a note has all of the words.
+contains = (note : contract.#Note, words : Array[String]) -> Bool {
+	text = strings.to_lower(note.title <> " " <> note.text)
+	arrays.all(words, (word : String) -> Bool { strings.contains(text, word) })
 }

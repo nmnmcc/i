@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 // Tells apart values of which nothing is known.
 
 #Box = [A](A)
@@ -6,19 +7,19 @@
 Chain = () | (Int, Chain)
 
 describe : (Any) -> String =
-	  (n : Int) { "integer " <> show(n) }
-	& (f : Float) { "float " <> show(f) }
-	& (s : String) { "string " <> s }
+	  (number : Int) { "integer " <> show(number) }
+	& (number : Float) { "float " <> show(number) }
+	& (text : String) { "string " <> text }
 	& (#True()) { "true" }
-	& (xs : Array[Int]) { "integers that add up to " <> show(arrays.sum(xs)) }
-	& (xs : Array[Array[String]]) { "rows of strings " <> show(xs) }
-	& (xs : Array[Any]) { "other array " <> show(arrays.length(xs)) }
-	& (#Box(n : Int)) { "box of integer " <> show(n) }
-	& (#Box(v)) { "box of " <> describe(v) }
+	& (numbers : Array[Int]) { "integers that add up to " <> show(arrays.sum(numbers)) }
+	& (rows : Array[Array[String]]) { "rows of strings " <> show(rows) }
+	& (items : Array[Any]) { "other array " <> show(arrays.length(items)) }
+	& (#Box(number : Int)) { "box of integer " <> show(number) }
+	& (#Box(value)) { "box of " <> describe(value) }
 	& (#Consumer(_)) { "consumer" }
-	& (c : Chain) { "chain " <> show(c) }
+	& (chain : Chain) { "chain " <> show(chain) }
 	& ((first, second)) { "pair of " <> describe(first) <> " and " <> describe(second) }
-	& ((name = n : String)) { "name " <> n }
+	& ((name = text : String)) { "name " <> text }
 	& ((first, ..others : String)) { "strings after " <> describe(first) <> ": " <> show(others) }
 	& (_) { "other" }
 
@@ -33,7 +34,7 @@ main = () {
 	print(describe(arrays.of(1, "a")))
 	print(describe(#Box(7)))
 	print(describe(#Box(#Box("x"))))
-	print(describe(#Consumer((n : Int) { n })))
+	print(describe(#Consumer((number : Int) { number })))
 	print(describe(()))
 	print(describe((1, ())))
 	print(describe((1, (2, ()))))

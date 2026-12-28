@@ -1,14 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 // Tasks share a thread for each processor. A task that computes for long, however it does, does not keep others from
 // running: each part here ends only because a task that starts last gets its turn among them.
-(
-	std/collections/arrays,
-	std/concurrency/states,
-	std/concurrency/tasks,
-	(print) = std/system/console,
-	std/system/time,
-)
-
 --- csharp
 private static readonly System.Threading.ManualResetEventSlim Gate = new();
 
@@ -33,7 +26,7 @@ public static long Apply(System.Func<long, long> f, long value) => f(value);
 
 --- i
 // Enough tasks that every processor of any computer has some to do.
-many = 100
+task_count = 100
 
 // Computes until the state is 1. The loop is a call in tail position.
 spin = () <- (flag : #State[Int]) -> Int {
@@ -41,28 +34,28 @@ spin = () <- (flag : #State[Int]) -> Int {
 }
 
 // The same from the bottom of a recursion that is deep.
-deep = (depth : Int) <- (_ : #State[Int]) -> Int {
-	depth |> (0) { spin() } & (_) { deep(depth - 1) + 0 }
+recurse = (depth : Int) <- (_ : #State[Int]) -> Int {
+	depth |> (0) { spin() } & (_) { recurse(depth - 1) + 0 }
 }
 
 // Computes until told to stop, in a function that cannot wait, so it keeps its thread while others have their turn.
 watch = () -> Int { stopped() |> (1) { 1 } & (_) { watch() } }
 
 // Sleeps so many times that it ends only if the tasks that compute make room for it each time.
-patiently = (left : Int) {
-	left |> (0) { () } & (_) {
+sleep_repeatedly = (count : Int) {
+	count |> (0) { () } & (_) {
 		time.sleep(time.milliseconds(2))
-		patiently(left - 1)
+		sleep_repeatedly(count - 1)
 	}
 }
 
 // Runs the tasks while another one sets the state that they wait for.
-released = [N](work : () <- (..N, #State[Int]) -> Int) -> Int {
+run_released = [N](work : () <- (..N, #State[Int]) -> Int) -> Int {
 	(total, _) = states.run(0, () <- (flag : #State[Int]) -> Int {
 		(results, _) = tasks.both(
-			() { tasks.replicate(many, work) },
+			() { tasks.replicate(task_count, work) },
 			() {
-				patiently(20)
+				sleep_repeatedly(20)
 				flag.put(1)
 			},
 		)
@@ -72,21 +65,21 @@ released = [N](work : () <- (..N, #State[Int]) -> Int) -> Int {
 }
 
 main = () {
-	print("computing: " <> show(released(spin)))
-	print("deep: " <> show(released(() -> Int { deep(2000) })))
-	print("synchronous: " <> show(released(() -> Int { apply((n : Int) -> Int { spin() + n }, 0) })))
+	print("computing: " <> show(run_released(spin)))
+	print("deep: " <> show(run_released(() -> Int { recurse(2000) })))
+	print("synchronous: " <> show(run_released(() -> Int { apply((value : Int) -> Int { spin() + value }, 0) })))
 	(passed, _) = tasks.both(
-		() { tasks.replicate(many, () { pass() }) },
+		() { tasks.replicate(task_count, () { pass() }) },
 		() {
-			patiently(20)
+			sleep_repeatedly(20)
 			open()
 		},
 	)
 	print("blocking: " <> show(arrays.sum(passed)))
 	(watched, _) = tasks.both(
-		() { tasks.replicate(many, watch) },
+		() { tasks.replicate(task_count, watch) },
 		() {
-			patiently(20)
+			sleep_repeatedly(20)
 			stop()
 		},
 	)

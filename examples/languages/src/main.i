@@ -19,10 +19,17 @@ Dear {{ name }},
 the door is {{ state(door) }}. It has {{ show(strings.length(state(door))) }} letters.
 
 --- i
-state = (#Open()) { "open" } & (#Closed()) { "closed" } & (#Locked()) { "locked" }
+// state returns the word for the state of a door.
+state : (Door) -> String =
+	  (#Open()) { "open" }
+	& (#Closed()) { "closed" }
+	& (#Locked()) { "locked" }
 
 main = () {
-	door = #Closed() |> lock |> unlock |> open
+	door = #Closed()
+		|> lock
+		|> unlock
+		|> open
 	print(letter("Ada", door))
 	// 'open(#Locked())' does not compile: a door that is locked cannot be opened.
 	print(show(lock(close(door))))

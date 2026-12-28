@@ -6,7 +6,9 @@ A small, statically typed language for .NET, in which a program is sets and func
 #Circle = (radius = Float)
 #Square = (side = Float)
 
-area = (#Circle(radius = r)) { 3.14 * r * r } & (#Square(side = s)) { s * s }
+area =
+	  (#Circle(radius)) { 3.14 * radius * radius }
+	& (#Square(side)) { side * side }
 
 main = () {
 	print(show(area(#Circle(radius = 1.0))))

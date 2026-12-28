@@ -14,21 +14,27 @@
 
 special_forms = arrays.of("quote", "if", "cond", "lambda", "let", "begin", "and", "or", "set!", "define")
 
-is_special = (name : String) { arrays.contains(special_forms, name) }
+// is_special reports whether 'name' is the keyword of a special form.
+is_special = (name : String) -> Bool { arrays.contains(special_forms, name) }
 
-// The name and the expression of a 'define', which has two shapes.
-definition =
+// definition returns the name and the expression of a 'define', which has two shapes, if 'form' is one.
+definition : (Value) -> Option[(String, Value)] =
 	  (#Pair(#Symbol("define"), #Pair(#Symbol(name), #Pair(expression, #Null())))) { #Some((name, expression)) }
 	& (#Pair(#Symbol("define"), #Pair(#Pair(#Symbol(name), parameters), forms))) {
 		#Some((name, #Pair(#Symbol("lambda"), #Pair(parameters, forms))))
 	}
-	& (_ : Value) { #None() }
+	& (_) { #None() }
 
-// Splits the bindings of a 'let' into a list of names and a list of expressions.
-unzip =
-	  (#Null()) { (#Null(), #Null()) }
-	& (#Pair(#Pair(name, #Pair(expression, #Null())), others)) {
-		(names, expressions) = unzip(others)
-		(#Pair(name, names), #Pair(expression, expressions))
-	}
-	& (bindings : Value) { raise(#InvalidSyntax("let", bindings)) }
+// unzip splits the bindings of a 'let' into a list of names and a list of expressions. It raises '#InvalidSyntax' if
+// they are not pairs of a name and an expression.
+unzip = (bindings : Value) -> (Value, Value) { split(bindings, #Nil(), #Nil()) }
+
+// split is 'unzip' with the names and expressions so far, the last one first.
+split = (bindings : Value, names : List[Value], expressions : List[Value]) -> (Value, Value) {
+	bindings
+	|> (#Null()) { (values.from_list(lists.reverse(names)), values.from_list(lists.reverse(expressions))) }
+	 & (#Pair(#Pair(name, #Pair(expression, #Null())), others)) {
+		split(others, #Cons(name, names), #Cons(expression, expressions))
+	 }
+	 & (_) { raise(#InvalidSyntax(name = "let", form = bindings)) }
+}

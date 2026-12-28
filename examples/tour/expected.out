@@ -10,7 +10,7 @@ Ada
 42 started
 Hello, i!
 #Ok(5)
-#Error("odd number: 7")
+#Error(#OddNumber(number = 7))
 arrays.of(0, 1, 4, 9, 16, 25)
 55
 #None()

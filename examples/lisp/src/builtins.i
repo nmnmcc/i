@@ -12,6 +12,7 @@
 	call,
 )
 
+// names are the names of the primitive procedures.
 names = arrays.of(
 	"+",
 	"-",
@@ -44,10 +45,14 @@ names = arrays.of(
 	"error",
 )
 
-// Operators that work on integers and on reals.
+// Arithmetic is an operator that works on integers and on reals.
 Arithmetic = (Int, Int) -> Int & (Float, Float) -> Float
+
+// Comparison is a comparison of integers and of reals.
 Comparison = (Int, Int) -> Bool & (Float, Float) -> Bool
 
+// call applies the primitive procedure 'name' to the arguments. It raises '#InvalidArguments' where it cannot, as it
+// always does for 'error'.
 call = (name : String, arguments : List[Value]) <- (console : #Console) -> Value {
 	(name, arguments)
 	|> (("+", _)) { accumulate(name, #Integer(0), arguments, (first, second) { first + second }) }
@@ -60,8 +65,12 @@ call = (name : String, arguments : List[Value]) <- (console : #Console) -> Value
 	 & ((">", #Cons(x, #Cons(y, #Nil())))) { compare_numbers(name, x, y, (first, second) { first > second }) }
 	 & (("<=", #Cons(x, #Cons(y, #Nil())))) { compare_numbers(name, x, y, (first, second) { first <= second }) }
 	 & ((">=", #Cons(x, #Cons(y, #Nil())))) { compare_numbers(name, x, y, (first, second) { first >= second }) }
-	 & (("quotient", #Cons(#Integer(first), #Cons(#Integer(second), #Nil())))) { #Integer(first / nonzero(name, second)) }
-	 & (("remainder", #Cons(#Integer(first), #Cons(#Integer(second), #Nil())))) { #Integer(first % nonzero(name, second)) }
+	 & (("quotient", #Cons(#Integer(first), #Cons(#Integer(second), #Nil())))) {
+		#Integer(first / nonzero(name, second))
+	 }
+	 & (("remainder", #Cons(#Integer(first), #Cons(#Integer(second), #Nil())))) {
+		#Integer(first % nonzero(name, second))
+	 }
 	 & (("modulo", #Cons(#Integer(first), #Cons(#Integer(second), #Nil())))) {
 		divisor = nonzero(name, second)
 		#Integer({ first % divisor + divisor } % divisor)
@@ -69,14 +78,12 @@ call = (name : String, arguments : List[Value]) <- (console : #Console) -> Value
 	 & (("car", #Cons(#Pair(head, _), #Nil()))) { head }
 	 & (("cdr", #Cons(#Pair(_, tail), #Nil()))) { tail }
 	 & (("cons", #Cons(head, #Cons(tail, #Nil())))) { #Pair(head, tail) }
-	 & (("list", _)) { values.of_list(arguments) }
+	 & (("list", _)) { values.from_list(arguments) }
 	 & (("null?", #Cons(x, #Nil()))) { x == #Null() }
 	 & (("pair?", #Cons(x, #Nil()))) { x |> (#Pair(..)) { #True() } & (_) { #False() } }
 	 & (("symbol?", #Cons(x, #Nil()))) { x |> (#Symbol(_)) { #True() } & (_) { #False() } }
-	 & (("number?", #Cons(x, #Nil()))) { x |> (#Integer(_)) { #True() } & (#Real(_)) { #True() } & (_) { #False() } }
-	 & (("procedure?", #Cons(x, #Nil()))) {
-		x |> (#Closure(..)) { #True() } & (#Primitive(_)) { #True() } & (_) { #False() }
-	 }
+	 & (("number?", #Cons(x, #Nil()))) { x |> (_ : #Integer | #Real) { #True() } & (_) { #False() } }
+	 & (("procedure?", #Cons(x, #Nil()))) { x |> (_ : #Closure | #Primitive) { #True() } & (_) { #False() } }
 	 & (("eq?", #Cons(x, #Cons(y, #Nil())))) { x == y }
 	 & (("equal?", #Cons(x, #Cons(y, #Nil())))) { x == y }
 	 & (("not", #Cons(x, #Nil()))) { x == #False() }
@@ -93,10 +100,10 @@ call = (name : String, arguments : List[Value]) <- (console : #Console) -> Value
 		#Void()
 	 }
 	 // This also implements 'error', whose only effect is to fail with its arguments.
-	 & (_) { raise(#InvalidArguments(name, arguments)) }
+	 & (_) { raise(#InvalidArguments(name = name, arguments = arguments)) }
 }
 
-// The result is an integer if both operands are integers, and a real otherwise.
+// arithmetic returns an integer if both operands are integers, and a real otherwise.
 arithmetic = (name : String, first : Value, second : Value, operate : Arithmetic) -> Value {
 	(first, second)
 	|> ((#Integer(x), #Integer(y))) { #Integer(operate(x, y)) }
@@ -110,10 +117,10 @@ compare_numbers = (name : String, first : Value, second : Value, test : Comparis
 }
 
 accumulate = (name : String, first : Value, rest : List[Value], operate : Arithmetic) -> Value {
-	lists.fold(rest, first, (total : Value, next : Value) -> Value { arithmetic(name, total, next, operate) })
+	lists.fold(rest, first, (total, next) -> Value { arithmetic(name, total, next, operate) })
 }
 
-// Integers that do not divide evenly give a real.
+// divide returns an integer if both operands are integers that divide evenly, and a real otherwise.
 divide = (first : Value, second : Value) -> Value {
 	(first, second)
 	|> ((#Integer(x), #Integer(y)) ? x % nonzero("/", y) == 0) { #Integer(x / y) }
@@ -122,11 +129,11 @@ divide = (first : Value, second : Value) -> Value {
 
 to_real = (name : String, value : Value) -> Float {
 	value
-	|> (#Integer(n)) { to_float(n) }
-	 & (#Real(x)) { x }
-	 & (_) { raise(#InvalidArguments(name, #Cons(value, #Nil()))) }
+	|> (#Integer(number)) { to_float(number) }
+	 & (#Real(number)) { number }
+	 & (_) { raise(#InvalidArguments(name = name, arguments = #Cons(value, #Nil()))) }
 }
 
 nonzero = (name : String, divisor : Int) -> Int {
-	@if(divisor == 0, raise(#InvalidArguments(name, #Cons(#Integer(0), #Nil()))), divisor)
+	@if(divisor == 0, raise(#InvalidArguments(name = name, arguments = #Cons(#Integer(0), #Nil()))), divisor)
 }

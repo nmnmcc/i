@@ -1,20 +1,24 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// A generator: the body pauses with each number.
+// A generator: it pauses with each number.
 
 (
 	count,
 	print_all,
 )
 
-count = (from : Int, to : Int, yield : (Int) -> ()) {
-	from > to |> (#True()) { () } & (#False()) {
-		yield(from)
-		count(from + 1, to, yield)
-	}
+// count calls 'action' with each number from 'from' to 'to', in ascending order.
+count = [N](from : Int, to : Int, action : (Int) <- (..N) -> ()) -> () {
+	@if(from <= to, {
+		action(from)
+		count(from + 1, to, action)
+	}, ())
 }
 
-print_all : (Step[Int, (), ()]) <- (#Console) -> () = (#Done(_)) { () } & (#Wait(value, resume)) {
-	print(show(value))
-	print_all(resume(()))
-}
+// print_all prints each number with which a generator pauses, until it ends.
+print_all : (Step[Int, (), ()]) <- (#Console) -> () =
+	  (#Done(_)) { () }
+	& (#Wait(value, resume)) {
+		print(show(value))
+		print_all(resume(()))
+	}

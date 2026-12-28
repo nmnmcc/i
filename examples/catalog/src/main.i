@@ -7,7 +7,6 @@
 	catalog/input,
 	catalog/model,
 	catalog/report,
-	std/system/time,
 )
 
 main = () {
@@ -19,7 +18,7 @@ main = () {
 	})
 }
 
-// Prints the report of one set of records, or why there is none.
+// summarize prints the report of one set of records, or why there is none.
 summarize = (records : String) {
 	catch(() {
 		entries = report.entries(schemas.parse(model.library, records))
@@ -34,4 +33,5 @@ summarize = (records : String) {
 	 & (#Error(json.#InvalidJson(message, line, ..))) { print("Line " <> show(line) <> ": " <> message) }
 }
 
+// money returns an amount of cents as it is written, such as "5.00".
 money = (cents : Int) -> String { show(cents / 100) <> "." <> strings.pad_start(show(cents % 100), 2, "0") }

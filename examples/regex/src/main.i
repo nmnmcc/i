@@ -3,26 +3,27 @@
 // Matches some patterns, and searches some lines.
 
 (
-	(regex) = regex/compiler,
-	(matches) = regex/matcher,
+	regex/compiler,
+	regex/matcher,
+	regex/parser,
 )
 
-// Prints which of the texts a pattern matches as a whole, or why the pattern is wrong.
+// show_matches prints which of the texts 'pattern' matches as a whole, or why the pattern is wrong.
 show_matches = (pattern : String, texts : Array[String]) {
 	label = strings.pad_end(pattern, 16, " ")
-	catch(() { regex(pattern) })
+	catch(() { compiler.compile(pattern) })
 	|> (#Ok(program)) {
-		(yes, no) = arrays.partition(texts, (text) { matches(program, text) })
-		print(label <> " matches " <> show(yes) <> ", not " <> show(no))
+		(matching, others) = arrays.partition(texts, (text) { matcher.matches(program, text) })
+		print(label <> " matches " <> show(matching) <> ", not " <> show(others))
 	}
-	 & (#Error(message)) { print(label <> " error: " <> message) }
+	 & (#Error(error : parser.ParseError)) { print(label <> " error: " <> parser.describe(error)) }
 }
 
-// Prints the lines that contain a match.
+// grep prints the lines that contain a match.
 grep = (pattern : String, lines : Array[String]) {
-	program = regex(".*(" <> pattern <> ").*")
+	program = compiler.compile(".*(" <> pattern <> ").*")
 	print("Lines that contain " <> pattern <> ":")
-	arrays.each(arrays.filter(lines, (line) { matches(program, line) }), (line) { print("  " <> line) })
+	arrays.each(arrays.filter(lines, (line) { matcher.matches(program, line) }), (line) { print("  " <> line) })
 }
 
 main = () {
@@ -39,11 +40,11 @@ main = () {
 
 	// A backtracking engine tries about 2^30 ways to match this. This one follows them all in one pass over the text.
 	text = strings.repeat("a", 30)
-	hard = results.or_panic(catch(() { regex(strings.repeat("a?", 30) <> text) }))
-	print("30 times 'a?' and then 30 times 'a' matches 30 times 'a': " <> show(matches(hard, text)))
+	hard = or_panic(() { compiler.compile(strings.repeat("a?", 30) <> text) })
+	print("30 times 'a?' and then 30 times 'a' matches 30 times 'a': " <> show(matcher.matches(hard, text)))
 
 	// These patterns are part of the program, so a mistake in one of them stops it.
-	results.or_panic(catch(() {
+	or_panic(() {
 		grep("(disk|net) (error|timeout)", arrays.of(
 			"boot: disk 1 ready",
 			"net timeout after 30 s",
@@ -51,5 +52,5 @@ main = () {
 			"disk error at block 4096",
 			"net: link up",
 		))
-	}))
+	})
 }

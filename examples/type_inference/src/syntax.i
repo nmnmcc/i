@@ -15,7 +15,9 @@
 #Integer = (Int)
 #Boolean = (Bool)
 #Name = (String)
-#Lambda = (String, Expression)
-#Apply = (Expression, Expression)
-#Let = (String, Expression, Expression)
+#Lambda = (name = String, body = Expression)
+#Apply = (function = Expression, argument = Expression)
+#Let = (name = String, value = Expression, body = Expression)
+
+// Expression is an expression of the calculus: a literal, a name, a function of 'name', an application, or a 'let'.
 Expression = #Integer | #Boolean | #Name | #Lambda | #Apply | #Let

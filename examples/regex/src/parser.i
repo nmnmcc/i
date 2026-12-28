@@ -1,58 +1,97 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// A parser that follows the grammar, function by function.
+// Parses a regular expression, with a function for each rule of the grammar.
 
 (
-	(#Choice, #Class, #Optional, #Plus, #Sequence, #Star, Node, literal) = regex/syntax,
+	(#Choice, #Class, #Optional, #Plus, #Sequence, #Star, Node) = regex/syntax,
 )
 
 (
+	#Unclosed(..),
+	#Unopened(..),
+	#NothingToRepeat(..),
+	#TrailingBackslash(..),
+	ParseError,
 	parse,
+	describe,
 )
 
-// A parser takes the characters that are left, and returns a tree with the characters that it did not use.
+// #Unclosed says that a group or a class of characters lacks its closing character.
+#Unclosed = (closing = ")" | "]")
+
+// #Unopened says that a ')' closes a group that no '(' has opened.
+#Unopened = ()
+
+// #NothingToRepeat says that nothing comes before a repetition.
+#NothingToRepeat = (operator = "*" | "+" | "?")
+
+// #TrailingBackslash says that no character follows a '\'.
+#TrailingBackslash = ()
+
+// ParseError is why a pattern is not a regular expression.
+ParseError = #Unclosed | #Unopened | #NothingToRepeat | #TrailingBackslash
+
+// Parsed is a tree, with the characters that its parser did not use.
 Parsed = (Node, List[String])
 
-parse_choice = (input : List[String]) -> Parsed {
-	(left, rest) = parse_sequence(input, arrays.of())
-	rest |> (#Cons("|", more)) {
-		(right, end) = parse_choice(more)
-		(#Choice(left, right), end)
-	} & (_) { (left, rest) }
+// parse returns the syntax tree of 'pattern', and raises a 'ParseError' if it is not a regular expression.
+parse = (pattern : String) -> Node {
+	(node, rest) = parse_choice(lists.from_array(strings.chars(pattern)))
+	rest |> (#Nil()) { node } & (_) { raise(#Unopened()) }
 }
 
-parse_sequence = (input : List[String], parts : Array[Node]) -> Parsed {
+// describe returns what is wrong with a pattern, for a message.
+describe : (ParseError) -> String =
+	  (#Unclosed(closing)) { "missing '" <> closing <> "'" }
+	& (#Unopened()) { "unmatched ')'" }
+	& (#NothingToRepeat(operator)) { "nothing before '" <> operator <> "'" }
+	& (#TrailingBackslash()) { "nothing after '\\'" }
+
+parse_choice = (input : List[String]) -> Parsed {
+	(first, rest) = parse_sequence(input, #Nil())
+	rest
+	|> (#Cons("|", more)) {
+		(second, end) = parse_choice(more)
+		(#Choice(first = first, second = second), end)
+	}
+	 & (_) { (first, rest) }
+}
+
+// parse_sequence parses one part after another. 'parts' holds those so far, the last one first.
+parse_sequence = (input : List[String], parts : List[Node]) -> Parsed {
 	input
 	|> (#Cons(c, rest) ? c != "|" && c != ")") {
 		(atom, after) = parse_atom(c, rest)
 		(part, end) = parse_postfix(atom, after)
-		parse_sequence(end, arrays.append(parts, arrays.of(part)))
+		parse_sequence(end, #Cons(part, parts))
 	}
-	 & (_) { (#Sequence(parts), input) }
+	 & (_) { (#Sequence(lists.to_array(lists.reverse(parts))), input) }
 }
 
-// The first argument is the next character. The written type gives every branch the types of its names.
-parse_atom : (String, List[String]) <- (#Fail[String]) -> Parsed =
+// parse_atom parses what starts with its first argument, a character. The written type gives every branch the types of
+// its names.
+parse_atom : (String, List[String]) <- (#Fail[ParseError]) -> Parsed =
 	  ("(", input) {
 		(inner, rest) = parse_choice(input)
-		rest |> (#Cons(")", more)) { (inner, more) } & (_) { raise("missing ')'") }
+		rest |> (#Cons(")", more)) { (inner, more) } & (_) { raise(#Unclosed(closing = ")")) }
 	  }
-	& (".", rest) { (#Class(#True(), arrays.of()), rest) }
-	& ("[", #Cons("^", rest)) { parse_class(#True(), arrays.of(), rest) }
-	& ("[", rest) { parse_class(#False(), arrays.of(), rest) }
-	& ("\\", #Cons(c, rest)) { (literal(c), rest) }
-	& ("\\", #Nil()) { raise("nothing after '\\'") }
-	& (c, _ ? c == "*" || c == "+" || c == "?") { raise("nothing before '" <> c <> "'") }
-	& (c, rest) { (literal(c), rest) }
+	& (".", rest) { (#Class(negated = #True(), ranges = arrays.of()), rest) }
+	& ("[", #Cons("^", rest)) { parse_class(negated = #True(), #Nil(), rest) }
+	& ("[", rest) { parse_class(negated = #False(), #Nil(), rest) }
+	& ("\\", #Cons(c, rest)) { (syntax.literal(c), rest) }
+	& ("\\", #Nil()) { raise(#TrailingBackslash()) }
+	& (operator : "*" | "+" | "?", _) { raise(#NothingToRepeat(operator = operator)) }
+	& (c, rest) { (syntax.literal(c), rest) }
 
-parse_class = (negated : Bool, ranges : Array[(String, String)], input : List[String]) -> Parsed {
+// parse_class parses a class of characters after its '[' or '[^'. 'ranges' holds those so far, the last one first.
+parse_class = (negated : Bool, ranges : List[(low = String, high = String)], input : List[String]) -> Parsed {
 	input
-	|> (#Nil()) { raise("missing ']'") }
-	 & (#Cons("]", rest)) { (#Class(negated, ranges), rest) }
+	|> (#Nil()) { raise(#Unclosed(closing = "]")) }
+	 & (#Cons("]", rest)) { (#Class(negated = negated, ranges = lists.to_array(lists.reverse(ranges))), rest) }
 	 & (#Cons(low, #Cons("-", #Cons(high, rest))) ? high != "]") {
-		parse_class(negated, arrays.append(ranges, arrays.of((low, high))), rest)
+		parse_class(negated, #Cons((low = low, high = high), ranges), rest)
 	 }
-	 & (#Cons(c, rest)) { parse_class(negated, arrays.append(ranges, arrays.of((c, c))), rest) }
+	 & (#Cons(c, rest)) { parse_class(negated, #Cons((low = c, high = c), ranges), rest) }
 }
 
 parse_postfix = (atom : Node, input : List[String]) -> Parsed {
@@ -61,9 +100,4 @@ parse_postfix = (atom : Node, input : List[String]) -> Parsed {
 	 & (#Cons("+", rest)) { parse_postfix(#Plus(atom), rest) }
 	 & (#Cons("?", rest)) { parse_postfix(#Optional(atom), rest) }
 	 & (_) { (atom, input) }
-}
-
-parse = (pattern : String) {
-	(node, rest) = parse_choice(lists.from_array(strings.chars(pattern)))
-	rest |> (#Nil()) { node } & (_) { raise("unmatched ')'") }
 }

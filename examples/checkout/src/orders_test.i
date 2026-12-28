@@ -3,8 +3,8 @@
 // The tests of 'orders', with a database in memory, a clock that the test moves, and the simulated shop.
 
 (
-	(fulfil, orders) = checkout/orders,
-	(simulated) = checkout/shop,
+	(#Order) = checkout/orders,
+	checkout/shops,
 )
 
 (
@@ -17,13 +17,13 @@ happened = (item : String, total : Float) <- (clock : #Clock) -> Array[String] {
 	said = queues.unbounded[String]()
 	sqlite.memory(() {
 		jobs.prepare()
-		simulated(said.offer, () {
-			_ = jobs.add(orders, (item = item, count = 1, total = total, email = "ada@example.org"))
-			_ = jobs.drain(orders, fulfil)
+		shops.simulated(said.offer, () {
+			_ = jobs.add(orders.queue, #Order(item = item, count = 1, total = total, email = "ada@example.org"))
+			_ = jobs.drain(orders.queue, orders.fulfil)
 			clock.sleep(time.seconds(1).milliseconds)
-			_ = jobs.drain(orders, fulfil)
+			_ = jobs.drain(orders.queue, orders.fulfil)
 			clock.sleep(time.days(7).milliseconds)
-			_ = jobs.drain(orders, fulfil)
+			_ = jobs.drain(orders.queue, orders.fulfil)
 			()
 		})
 	})
@@ -49,7 +49,11 @@ a_declined_payment_releases_the_goods = () {
 	log.silent(() {
 		testing.equal(
 			happened("Ulysses", 640.0),
-			arrays.of("reserved 1 of Ulysses", "released 1 of Ulysses", "mail to ada@example.org: the payment was declined"),
+			arrays.of(
+				"reserved 1 of Ulysses",
+				"released 1 of Ulysses",
+				"mail to ada@example.org: the payment was declined",
+			),
 		)
 	})
 }

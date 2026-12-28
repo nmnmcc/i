@@ -3,7 +3,7 @@
 // The members of a club. Signing up saves the member and the mail that welcomes them: both, or neither.
 
 (
-	(welcomes) = club/mail,
+	club/mail,
 )
 
 (
@@ -12,7 +12,7 @@
 	sign_up,
 )
 
-// The name of a new member is that of another one.
+// #Taken says that a member has the name already.
 #Taken = (name = String)
 
 members = @orm.table(
@@ -21,16 +21,17 @@ members = @orm.table(
 	key = "id",
 )
 
-// Creates the tables of the members and of the mails, unless they are there.
-prepare = () {
+// prepare creates the tables of the members and of the mails, unless they are there.
+prepare = () -> () {
 	orm.create(members.all, orm.unique(members.name))
 	jobs.prepare()
 }
 
-sign_up = (name : String, address : String) <- (db : #Sql) {
+// sign_up adds a member, and the job that welcomes them by mail. It raises '#Taken' if a member has the name already.
+sign_up = (name : String, address : String) <- (db : #Sql) -> () {
 	catch(() {
 		db.transaction(() {
-			_ = jobs.add(welcomes, (name = name, address = address))
+			_ = jobs.add(mail.welcomes, (name = name, address = address))
 			_ = orm.insert(members.all, (name = name, address = address))
 			()
 		})

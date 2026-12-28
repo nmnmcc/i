@@ -7,6 +7,7 @@
 	broken,
 )
 
+// valid are records that the schema accepts.
 valid = strings.join(
 	arrays.of(
 		"{\"books\": [",
@@ -28,6 +29,7 @@ valid = strings.join(
 	"\n",
 )
 
+// broken are records with a mistake in almost every value.
 broken = strings.join(
 	arrays.of(
 		"{\"books\": [{\"isbn\": \"0131103628\", \"title\": \"\", \"authors\": []}],",

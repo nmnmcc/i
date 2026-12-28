@@ -25,7 +25,7 @@ Then some programs of a few hundred lines:
 | [`regex`](regex) | a regular expression engine: parsing with patterns, sets |
 | [`raytracer`](raytracer) | a ray tracer: nominal types, unions, random numbers as a service |
 | [`virtual_machine`](virtual_machine) | a compiler and a stack machine: maps, lists, failures |
-| [`type_inference`](type_inference) | Hindley-Milner type inference: state and failures as services |
+| [`type_inference`](type_inference) | Hindley-Milner type inference: a substitution and failures as services |
 | [`lisp`](lisp) | a Lisp interpreter |
 | [`changelog`](changelog) | other programs and files: release notes from the commits of Git |
 | [`catalog`](catalog) | data described once: JSON in and out, schemas, time |

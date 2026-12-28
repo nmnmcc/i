@@ -6,28 +6,37 @@
 	#Mailer(..),
 	#Unavailable(..),
 	#NoSuchAddress(..),
+	SendError,
 	welcomes,
 	welcome,
-	worth_another_try,
+	is_temporary,
 )
 
-// A mail server, which sends a text to an address. A mail with the same 'request' as one that it has sent is that one,
-// so it is sent once.
-#Mailer = (send = (String, String, String) <- (#Fail[#Unavailable | #NoSuchAddress]) -> ())
+// #Mailer is a mail server.
+#Mailer = (
+	// send sends 'text' to the address. A mail with the same 'request' as one that it has sent is that one, so it is
+	// sent once.
+	send = (request : String, address : String, text : String) <- (#Fail[SendError]) -> (),
+)
 
+// #Unavailable says that the mail server cannot take a mail now.
 #Unavailable = ()
+
+// #NoSuchAddress says that the mail server knows no such address.
 #NoSuchAddress = (address = String)
 
-// Each mail waits in the table until it has been sent.
+// SendError is what sending a mail can raise.
+SendError = #Unavailable | #NoSuchAddress
+
+// welcomes is the queue of the welcome mails: each waits in the table until it has been sent.
 welcomes = jobs.queue("welcome", @schemas.of[(name = String, address = String)]())
 
-// Sends one welcome. A mail that a worker sends again, after a crash, has the number of the same job, so it reaches the
-// member once.
-welcome = (member : (name = String, address = String)) <- (mailer : #Mailer, attempt : jobs.#Attempt) {
+// welcome sends a member their welcome. A mail that a worker sends again, after a crash, has the number of the same
+// job, so it reaches the member once.
+welcome = (member : (name = String, address = String)) <- (mailer : #Mailer, attempt : jobs.#Attempt) -> () {
 	mailer.send("welcome-" <> show(attempt.job), member.address, "Welcome, " <> member.name <> "!")
 }
 
-// An address that does not exist will not exist later either.
-worth_another_try = (error : #Unavailable | #NoSuchAddress) -> Bool {
-	error |> (#Unavailable(..)) { #True() } & (#NoSuchAddress(..)) { #False() }
-}
+// is_temporary reports whether sending a mail can be tried again after the failure. An address that does not exist will
+// not exist later either.
+is_temporary : (SendError) -> Bool = (#Unavailable(..)) { #True() } & (#NoSuchAddress(..)) { #False() }

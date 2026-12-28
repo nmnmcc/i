@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 // Tells apart the values of unions, intersections, and differences.
 
 Word = Any & String
@@ -8,7 +9,7 @@ elements = (_ : Array[Int]) { "numbers" } & (_ : Array[Int | String]) { "mixed" 
 held = (_ : #Some[Int - 0]) { "a number" } & (_ : #Some[Int]) { "zero" } & (_ : #Some[String]) { "text" }
 divided = (n : Int - 0) { 100 / n } & (0) { 0 }
 other = (value : Any - Int - "a") { show(value) } & (_ : Int) { "number" } & (_ : "a") { "letter" }
-either = [A](value : A | #None) -> A | Int { value |> (#None()) { 7 } & (some) { some } }
+either = [A](value : A | #None) -> A | Int { value |> (#None()) { 7 } & (present) { present } }
 narrow = (value : #Some[Int | String] - #Some[Int]) { value }
 both = (value : Any) { value |> (word : Word - "") { word } & (_) { "no word" } }
 

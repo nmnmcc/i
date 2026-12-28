@@ -1,38 +1,38 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// A small Scheme interpreter. It runs each program in 'programs' and prints the value of each form that has one.
+// A small Scheme interpreter. It runs each program of the directory 'programs' and prints the value of each form that
+// has one.
 
 (
 	lisp/evaluator,
-	lisp/machine,
+	lisp/machines,
 	lisp/printer,
-	lisp/programs,
+	(#Program) = lisp/programs,
 	lisp/reader,
-	(#Void, Error, Value) = lisp/values,
+	(#Void, ReadError, SchemeError, Value) = lisp/values,
 )
 
 main = () {
-	arrays.each(programs.all, interpret)
+	arrays.each(programs.sources, interpret)
 }
 
-// Runs one program on a new machine.
-interpret = ((name : String, source : String)) {
+// interpret runs one program on a new machine.
+interpret = (#Program(name, source)) {
 	print("== " <> name)
-	_ = states.run(machine.empty, () {
+	machines.live(() {
 		evaluator.install()
 		catch(() { reader.read(source) })
 		|> (#Ok(forms)) { lists.each(forms, run_form) }
-		 & (#Error(error)) { report(error) }
+		 & (#Error(error : ReadError)) { report(error) }
 	})
-	()
 }
 
-// An error ends one top-level form, not the program.
+// run_form runs one top-level form, so that an error ends only the form.
 run_form = (form : Value) {
-	catch(() { evaluator.top_level(form) })
+	catch(() { evaluator.run(form) })
 	|> (#Ok(#Void())) { () }
 	 & (#Ok(value)) { print("=> " <> printer.write(value)) }
-	 & (#Error(error)) { report(error) }
+	 & (#Error(error : SchemeError)) { report(error) }
 }
 
-report = (error : Error) { print("error: " <> printer.describe(error)) }
+report = (error : SchemeError) { print("error: " <> printer.describe(error)) }

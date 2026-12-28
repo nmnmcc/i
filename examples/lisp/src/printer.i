@@ -4,10 +4,10 @@
 
 (
 	(
-		#Arity,
 		#Closure,
 		#Integer,
 		#InvalidArguments,
+		#InvalidArity,
 		#InvalidSyntax,
 		#NotAProcedure,
 		#Null,
@@ -17,9 +17,11 @@
 		#Symbol,
 		#Text,
 		#Unbound,
-		#Unreadable,
+		#UnexpectedEnd,
+		#UnopenedList,
+		#UnterminatedString,
 		#Void,
-		Error,
+		SchemeError,
 		Value,
 	) = lisp/values,
 )
@@ -30,45 +32,51 @@
 	describe,
 )
 
-// As Scheme source text, with strings in quotes, as 'write' prints.
-write = (value : Value) -> String { to_string(value, #True()) }
+// write returns a value as Scheme source text, with strings in quotes, as the procedure 'write' prints it.
+write = (value : Value) -> String { to_string(value, quoted = #True()) }
 
-// With strings as they are, as 'display' prints.
-display = (value : Value) -> String { to_string(value, #False()) }
+// display returns a value with its strings as they are, as the procedure 'display' prints it.
+display = (value : Value) -> String { to_string(value, quoted = #False()) }
 
 to_string = (value : Value, quoted : Bool) -> String {
 	value
-	|> (#Integer(n)) { show(n) }
-	 & (#Real(x)) { show(x) }
+	|> (#Integer(number)) { show(number) }
+	 & (#Real(number)) { show(number) }
 	 & (#Text(text)) { @if(quoted, show(text), text) }
 	 & (#Symbol(name)) { name }
 	 & (#True()) { "#t" }
 	 & (#False()) { "#f" }
 	 & (#Null()) { "()" }
-	 & (#Pair(head, tail)) { "(" <> to_string(head, quoted) <> tail_to_string(tail, quoted) <> ")" }
-	 & (#Closure(name, _, _, _)) { "#<procedure " <> name <> ">" }
+	 & (#Pair(_, _)) { "(" <> strings.join(element_texts(value, quoted, #Nil()), " ") <> ")" }
+	 & (#Closure(name, ..)) { "#<procedure " <> name <> ">" }
 	 & (#Primitive(name)) { "#<primitive " <> name <> ">" }
 	 & (#Void()) { "" }
 }
 
-// What follows the first element of a pair.
-tail_to_string = (tail : Value, quoted : Bool) -> String {
-	tail
-	|> (#Null()) { "" }
-	 & (#Pair(head, rest)) { " " <> to_string(head, quoted) <> tail_to_string(rest, quoted) }
-	 & (_) { " . " <> to_string(tail, quoted) }
+// element_texts returns 'texts', which are held the last one first, followed by those of the elements of the list
+// 'value'. The last value of a list that does not end as a list does comes after a '.'.
+element_texts = (value : Value, quoted : Bool, texts : List[String]) -> Array[String] {
+	value
+	|> (#Null()) { lists.to_array(lists.reverse(texts)) }
+	 & (#Pair(head, tail)) { element_texts(tail, quoted, #Cons(to_string(head, quoted), texts)) }
+	 & (_) { lists.to_array(lists.reverse(#Cons(". " <> to_string(value, quoted), texts))) }
 }
 
-describe : (Error) -> String =
+// describe returns what is wrong in a Scheme program, for a message.
+describe : (SchemeError) -> String =
 	  (#Unbound(name)) { "unbound variable: " <> name }
 	& (#InvalidArguments(name, arguments)) {
-		written = arguments |> lists.map(write) |> lists.to_array |> strings.join(" ")
-
+		written = arguments
+			|> lists.map(write)
+			|> lists.to_array
+			|> strings.join(" ")
 		"bad arguments to " <> name <> ": " <> written
 	}
 	& (#NotAProcedure(value)) { "not a procedure: " <> write(value) }
-	& (#InvalidSyntax(what, form)) { "bad syntax in " <> what <> ": " <> write(form) }
-	& (#Arity(name, expected, count)) {
+	& (#InvalidSyntax(name, form)) { "bad syntax in " <> name <> ": " <> write(form) }
+	& (#InvalidArity(name, expected, count)) {
 		"wrong number of arguments to " <> name <> ": expected " <> show(expected) <> ", got " <> show(count)
 	}
-	& (#Unreadable(problem)) { "cannot read: " <> problem }
+	& (#UnterminatedString()) { "cannot read: unterminated string" }
+	& (#UnexpectedEnd()) { "cannot read: unexpected end of input" }
+	& (#UnopenedList()) { "cannot read: unexpected ')'" }

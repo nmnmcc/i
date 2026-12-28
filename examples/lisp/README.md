@@ -9,8 +9,8 @@ subset, and prints the value of each form that has one.
   describe errors handle every case.
 - **Functions as branches.** The evaluator recognizes special forms by matching the shape of a list, with guards where
   the shape is not enough.
-- **Services instead of global state.** The heap of the interpreter is a `#State` service, so the inferred types show
-  which functions read or change it.
+- **Services instead of global state.** The heap of the interpreter is behind the service `#Machine`, so the inferred
+  types show which functions read or change it.
 - **Failures as a service.** An error in a Scheme program is raised with `raise`, and `catch` ends only the form that
   failed.
 - **The standard library.** Lists, maps, options, and strings do the work that is not specific to Scheme.
@@ -29,7 +29,7 @@ subset, and prints the value of each form that has one.
 | [`syntax`](src/syntax.i) | the shapes of special forms, `define`, and `let` |
 | [`evaluator`](src/evaluator.i) | special forms and the application of procedures |
 | [`builtins`](src/builtins.i) | the primitive procedures |
-| [`machine`](src/machine.i) | the heap and the global names, as a service |
+| [`machines`](src/machines.i) | the heap and the global names, as a service |
 | [`printer`](src/printer.i) | values and errors as text |
 
 ## Limitations

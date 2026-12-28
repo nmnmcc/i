@@ -1,21 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// The notes of a release, and what the program asks of Git, which a test answers itself.
+// The notes of a release.
 
 (
-	git = (#Repository) = changelog/git,
 	changelog/notes,
-	std/collections/arrays,
-	(#None, #Some) = std/options,
-	commands = (#Commands) = std/system/commands,
-	std/testing,
 )
 
 (
 	a_section_groups_what_readers_need,
+	a_section_without_features_or_fixes_has_only_its_heading,
 	the_next_version_follows_from_the_commits,
 	a_section_goes_above_the_older_ones,
-	git_is_asked_for_the_commits_since_the_last_tag,
 )
 
 subjects = arrays.of("feat: lend books", "docs: explain the fines", "fix: count the days right")
@@ -23,6 +18,9 @@ subjects = arrays.of("feat: lend books", "docs: explain the fines", "fix: count 
 a_section_groups_what_readers_need = () {
 	expected = "## 1.1.0\n\n### Added\n\n- lend books\n\n### Fixed\n\n- count the days right\n"
 	testing.equal(notes.section("1.1.0", subjects), expected)
+}
+
+a_section_without_features_or_fixes_has_only_its_heading = () {
 	testing.equal(notes.section("1.0.1", arrays.of("docs: explain the fines")), "## 1.0.1\n\n")
 }
 
@@ -38,18 +36,4 @@ a_section_goes_above_the_older_ones = () {
 		"# Changelog\n\n## 1.1.0\n\n## 1.0.0\n\n- the first\n",
 	)
 	testing.equal(notes.inserted("# Changelog\n", "## 1.0.0\n"), "# Changelog\n\n## 1.0.0\n")
-}
-
-git_is_asked_for_the_commits_since_the_last_tag = () {
-	// What Git would answer: the subjects after the tag, and to any other command the tag.
-	found = commands.fixed((command, _) {
-		output = command.arguments == arrays.of("log", "--reverse", "--format=%s", "v1.0.0..HEAD")
-			|> (#True()) { "feat: a\nfix: b\n" }
-			 & (#False()) { "v1.0.0\n" }
-		commands.#Finished(status = 0, output = output, errors = "")
-	}, () <- (_ : #Commands) {
-		repository = #Repository(directory = "")
-		git.subjects_since(repository, git.last_tag(repository))
-	})
-	testing.equal(found, arrays.of("feat: a", "fix: b"))
 }

@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// From a syntax tree to the program of a small machine.
+// From a syntax tree to the program of a small machine, by Thompson's construction.
 
 (
-	(parse) = regex/parser,
+	regex/parser,
 	(#Choice, #Class, #Optional, #Plus, #Sequence, #Star, Node) = regex/syntax,
 )
 
@@ -12,42 +12,49 @@
 	#Split(..),
 	#Jump(..),
 	Instruction,
-	regex,
+	compile,
 )
 
-// A program for a machine whose threads are positions in it. Jumps are relative, so that programs can be joined
-// without being rewritten. A thread that reaches the end of its program has matched.
+// #Read reads one character that its class matches, and goes on with the next instruction.
 #Read = (#Class)
-#Split = (Int, Int)
+
+// #Split starts a thread at each of two places, which are counted from the instruction.
+#Split = (first = Int, second = Int)
+
+// #Jump goes on at a place that is counted from the instruction.
 #Jump = (Int)
+
+// Instruction is an instruction of a machine whose threads are positions in its program. Jumps are relative, so that
+// programs can be joined without being rewritten. A thread that reaches the end of its program has matched.
 Instruction = #Read | #Split | #Jump
 
-// Thompson's construction.
-compile : (Node) -> Array[Instruction] =
+// compile returns the program that matches what 'pattern' describes. It raises a 'parser.ParseError' if 'pattern' is
+// not a regular expression.
+compile = (pattern : String) -> Array[Instruction] { translate(parser.parse(pattern)) }
+
+translate : (Node) -> Array[Instruction] =
 	  (class : #Class) { arrays.of(#Read(class)) }
-	& (#Sequence(parts)) { arrays.flat_map(parts, compile) }
+	& (#Sequence(parts)) { arrays.flat_map(parts, translate) }
 	& (#Choice(first, second)) {
-		first_code = compile(first)
-		second_code = compile(second)
+		first_code = translate(first)
+		second_code = translate(second)
 		arrays.concat(arrays.of(
-			arrays.of(#Split(1, arrays.length(first_code) + 2)),
+			arrays.of(#Split(first = 1, second = arrays.length(first_code) + 2)),
 			first_code,
 			arrays.of(#Jump(arrays.length(second_code) + 1)),
 			second_code,
 		))
 	}
-	& (#Star(a)) {
-		body = compile(a)
+	& (#Star(node)) {
+		body = translate(node)
 		size = arrays.length(body)
-		arrays.concat(arrays.of(arrays.of(#Split(1, size + 2)), body, arrays.of(#Jump(-size - 1))))
+		arrays.concat(arrays.of(arrays.of(#Split(first = 1, second = size + 2)), body, arrays.of(#Jump(-size - 1))))
 	}
-	& (#Plus(a)) {
-		body = compile(a)
-		arrays.append(body, arrays.of(#Split(-arrays.length(body), 1)))
+	& (#Plus(node)) {
+		body = translate(node)
+		arrays.append(body, arrays.of(#Split(first = -arrays.length(body), second = 1)))
 	}
-	& (#Optional(a)) {
-		body = compile(a)
-		arrays.append(arrays.of(#Split(1, arrays.length(body) + 1)), body)
+	& (#Optional(node)) {
+		body = translate(node)
+		arrays.append(arrays.of(#Split(first = 1, second = arrays.length(body) + 1)), body)
 	}
-
-regex = (pattern : String) { compile(parse(pattern)) }

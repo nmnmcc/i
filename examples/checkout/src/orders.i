@@ -5,21 +5,25 @@
 // program that stops goes on where it was.
 
 (
-	(#Declined, #Shop, #Unavailable) = checkout/shop,
+	(#Declined, #Shop, #Unavailable) = checkout/shops,
 )
 
 (
-	orders,
+	#Order(..),
+	queue,
 	fulfil,
 )
 
-orders = jobs.queue("orders", @schemas.of[(item = String, count = Int, total = Float, email = String)]())
+// An #Order is some copies of a book, what they cost, and where the customer's mail goes.
+#Order = (item = String, count = Int, total = Float, email = String)
 
-fulfil = (order : (item = String, count = Int, total = Float, email = String)) <- (
-	shop    : #Shop,
-	steps   : jobs.#Steps,
-	attempt : jobs.#Attempt,
-) {
+// queue holds a job for each order.
+queue = jobs.queue("orders", @schemas.of[#Order]())
+
+// fulfil reserves the goods of an order, takes the payment, sends the receipt, and a week later asks how the goods are.
+// A declined payment releases the goods. It raises '#Unavailable' if the payment service cannot be reached, so that the
+// job is tried again.
+fulfil = (order : #Order) <- (shop : #Shop, steps : jobs.#Steps, attempt : jobs.#Attempt) -> () {
 	goods = show(order.count) <> " of " <> order.item
 	steps.run("reserve", () { shop.reserve(goods) })
 	// The number of the job is the same on every attempt, so a repeat of the request is not a second payment.

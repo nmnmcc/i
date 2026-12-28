@@ -11,8 +11,8 @@ tokens.
   that a copy of the cookie is worth nothing.
 - **A database for everything.** The messages and the sessions are in SQLite, so both survive a restart of the server.
 - **Text stays text.** [`pages`](src/pages.i) escapes what visitors write, so `<world>` appears as it was written.
-- **A browser without a browser.** [`visit`](src/visit.i) calls the handler with `http.fixed`, keeps the cookie of the
-  session, and sends the forms, so the whole flow runs without a network.
+- **A browser without a browser.** [`browser`](src/browser.i) calls the handler with `http.fixed`, keeps the cookie of
+  the session, and sends the forms, so the whole flow runs without a network.
 
 ## Modules
 
@@ -21,7 +21,7 @@ tokens.
 | [`main`](src/main.i) | serves the guestbook, or visits it |
 | [`site`](src/site.i) | what answers the browser |
 | [`pages`](src/pages.i) | the page, with what visitors wrote escaped |
-| [`visit`](src/visit.i) | the visit that the program shows |
+| [`browser`](src/browser.i) | the visit that the program shows |
 
 ```console
 $ i run examples/guestbook

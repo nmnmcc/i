@@ -1,65 +1,59 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Answers the procedures of the contract. The bookmarks are in the service '#State', so a test or a different program
-// chooses where they live. The owner signs in with a password, of which the service keeps only the hash, and gets a
-// token; the procedures that change something ask for it.
+// Answers the procedures of the contract. The bookmarks are behind the service '#Bookmarks', so a test or a different
+// program chooses where they live. The owner signs in with a password, of which the service keeps only the hash, and
+// gets a token; the procedures that change something ask for it.
 
 (
-	(#AlreadySaved, #Bookmark, #NotFound, #Unauthorized, #WrongPassword, add_bookmark, find_bookmark, list_bookmarks, remove_bookmark, sign_in) = bookmarks/contract,
-	(is_owner, issued) = bookmarks/tokens,
+	(
+		#NotFound,
+		#Unauthorized,
+		#WrongPassword,
+		add_bookmark,
+		find_bookmark,
+		list_bookmarks,
+		remove_bookmark,
+		sign_in,
+	) = bookmarks/contract,
+	(#Bookmarks) = bookmarks/store,
+	bookmarks/tokens,
 	(#Key) = jose/jose,
-	std/data/hashes,
 )
 
 (
-	Saved,
 	handlers,
 )
 
-Saved = #Map[Int, #Bookmark]
-
-handlers = (password_hash : String, key : #Key) <- (saved : #State[Saved]) {
+// handlers returns what answers each procedure. 'password_hash' is what 'hashes.hash_password' made of the password of
+// the owner, and 'key' signs the tokens.
+handlers = (password_hash : String, key : #Key) <- (
+	bookmarks : #Bookmarks,
+) -> Array[rpc.#Handler[(rpc.#Caller, #Clock)]] {
 	// Refuses a caller who does not show the token of the owner.
-	owner = () {
+	require_owner = () {
 		rpc.token()
-		|> (#Some(token) ? is_owner(key, token)) { () }
+		|> (#Some(token) ? tokens.is_owner(key, token)) { () }
 		 & (_) { raise(#Unauthorized()) }
 	}
 	arrays.of(
 		rpc.handle(sign_in, (input) {
 			@if(hashes.verify_password(input.password, password_hash), (), raise(#WrongPassword()))
-			(token = issued(key))
+			(token = tokens.issue(key))
 		}),
 		rpc.handle(list_bookmarks, (input) {
-			all = maps.values(saved.get())
+			all = bookmarks.all()
 			input.tag
-			|> (#Some(tag)) { arrays.filter(all, (each : #Bookmark) -> Bool { arrays.contains(each.tags, tag) }) }
+			|> (#Some(tag)) { arrays.filter(all, (bookmark) { arrays.contains(bookmark.tags, tag) }) }
 			 & (#None()) { all }
 		}),
 		rpc.handle(find_bookmark, (input) {
-			maps.get(saved.get(), input.id)
-			|> (#Some(found)) { found }
+			bookmarks.find(input.id)
+			|> (#Some(bookmark)) { bookmark }
 			 & (#None()) { raise(#NotFound(id = input.id)) }
 		}),
-		rpc.handle_authenticated(add_bookmark, owner, (draft, _) {
-			// Looking for the address and storing it are one step, so two requests cannot both save it.
-			states.modify((before : Saved) -> (Saved, Option[#Bookmark]) {
-				arrays.exists(maps.values(before), (each : #Bookmark) -> Bool { each.url == draft.url })
-				|> (#True()) { (before, #None()) }
-				 & (#False()) {
-					number = maps.max(before) |> (#Some((greatest, _))) { greatest + 1 } & (#None()) { 1 }
-					added = #Bookmark(id = number, url = draft.url, title = draft.title, tags = draft.tags)
-					(maps.insert(before, number, added), #Some(added))
-				 }
-			})
-			|> (#Some(added)) { added }
-			 & (#None()) { raise(#AlreadySaved(url = draft.url)) }
-		}),
-		rpc.handle_authenticated(remove_bookmark, owner, (input, _) {
-			found = states.modify((before : Saved) -> (Saved, Bool) {
-				(maps.remove(before, input.id), maps.contains_key(before, input.id))
-			})
-			@if(found, (), raise(#NotFound(id = input.id)))
+		rpc.handle_authenticated(add_bookmark, require_owner, (draft, _) { bookmarks.add(..draft) }),
+		rpc.handle_authenticated(remove_bookmark, require_owner, (input, _) {
+			@if(bookmarks.remove(input.id), (), raise(#NotFound(id = input.id)))
 		}),
 	)
 }

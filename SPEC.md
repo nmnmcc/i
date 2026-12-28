@@ -240,7 +240,7 @@ A call passes its items as one set. A function therefore takes positions and lab
 positions as a caller gives, and it can pass them on:
 
 ```
-join = (..parts : String, separator = s : String = ", ") { arrays.of(..parts) |> strings.join(s) }
+join = (..parts : String, separator = between : String = ", ") { arrays.of(..parts) |> strings.join(between) }
 both = () { (join("a", "b"), join("a", "b", separator = "-")) }
 ```
 
@@ -775,10 +775,10 @@ label with that name. A name with a type can have a **default**:
 connect = (host : String, port : Int = 80, secure : Bool = port == 443) { (host, port, secure) }
 
 all = () {
-    a = connect("example.com")                        // ("example.com", 80, #False())
-    b = connect(port = 443, host = "example.com")     // ("example.com", 443, #True())
-    (x, y) = (y = 2, x = 1)                           // x is 1, and y is 2
-    (a, b, x, y)
+	a = connect("example.com")                    // ("example.com", 80, #False())
+	b = connect(port = 443, host = "example.com") // ("example.com", 443, #True())
+	(x, y) = (y = 2, x = 1)                       // x is 1, and y is 2
+	(a, b, x, y)
 }
 ```
 
@@ -992,7 +992,7 @@ A module can say what the source of its nominal types is, with a function named 
 
 ```
 #Celsius = (degrees = Float)
-to_source = (heat : #Celsius) -> String { "temperatures.celsius(" <> show(heat.degrees) <> ")" }
+to_source = (temperature : #Celsius) -> String { "temperatures.celsius(" <> show(temperature.degrees) <> ")" }
 ```
 
 The function MUST take one value of a nominal type that the module defines at its top level, or of several such types,
@@ -1211,7 +1211,7 @@ function receives the syntax of each of them (Section 7.2) as an argument by pos
 
 ```
 #Book = (title = String, born = Int)
-book = @schemas.of[#Book]()          // 'of' of 'std/data/schemas' has the parameter '..written : #Syntax'
+book = @schemas.of[#Book]() // 'of' of 'std/data/schemas' has the parameter '..written : #Syntax'
 ```
 
 Expansion precedes type checking, so a macro sees the types that are written for it, and no others. Arguments are given by
@@ -1232,7 +1232,7 @@ module. A call that terminates abnormally is an error. An implementation MAY lim
 
 ```
 text = (path : String) <- (files : #Files) -> String { files.read(path) }
-page = @text("page.html")           // what the file holds when the program is compiled
+page = @text("page.html") // what the file holds when the program is compiled
 ```
 
 A relative path starts at the directory of the package with the invocation, or at that of the file if this is a whole
@@ -1324,7 +1324,7 @@ shout = (name : String, text : String) -> #Syntax {
 --- shout greeting
 hello
 --- i
-main = () { print(greeting) }          // HELLO
+main = () { print(greeting) } // HELLO
 ```
 
 A divider is found before the tokens of Section 3.2, so a region can contain any line that is not a divider.
