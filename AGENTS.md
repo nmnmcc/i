@@ -41,6 +41,8 @@ If the change makes or reverses a decision, change `DESIGN.md` as well.
 
 ## Changing the implementation
 
+- Write i code as the [style guide](style/README.md) says. The guide guides the code: where the code does not follow a
+  rule, change the code, and where a rule is wrong, change the rule first, with its reason.
 - Format i code with `i fmt`. The tests fail if a `.i` file of the repository is not formatted.
 - `dotnet test` must pass. Warnings are errors. The tests of `i publish` are skipped where the C compiler and linker
   of the platform are missing; change the compiler, the runtime, or the standard library with them present.
@@ -50,16 +52,14 @@ If the change makes or reverses a decision, change `DESIGN.md` as well.
 - `I.Compiler` does not reference the compiler of a foreign language: C# and F# implement `ILanguage`. Every other language of a
   region is a function that is written in i.
 - The packages in `pkgs/` come with the toolchain. They are ordinary packages: the toolchain gives none of them a
-  private mechanism. `std`, the standard library, reaches .NET only through foreign regions, and every public function
-  has a comment. See [`pkgs/README.md`](pkgs/README.md).
+  private mechanism. `std`, the standard library, reaches .NET only through foreign regions. See
+  [`pkgs/README.md`](pkgs/README.md).
 - `I.Runtime` depends only on .NET and `FSharp.Core`, because it ships with users' programs.
 - Every directory in `examples/` is a project that a newcomer can learn from: an `i.toml` file, a `README.md`, modules
   under `src` that each have one responsibility, and its output in `expected.out`. A test program in `tests/run/` is
   one file with a `.out` file. Set `I_ACCEPT=1` to update expected output, and review the difference.
 - The tests of a package are its modules whose names end with `_test`. Run them with `i test`; `dotnet test` includes
   them.
-- A function that only matches its parameter is written as its branches, as in
-  `not = (#True()) { #False() } & (#False()) { #True() }`, and not as a function with a pipeline inside.
 - Do not work around a defect of .NET. Add it to the known limits, with a link to its report, and let no test depend on
   what it prevents.
 - A test that starts a server uses port 0 or a port that it has found to be free. After a program that opens thousands of

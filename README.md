@@ -86,6 +86,7 @@ Run the tests with `dotnet test`. They include those of the packages, which `i t
 | [`tools/pm`](tools/pm) | the package manager, the first large program that is written in i |
 | [`SPEC.md`](SPEC.md) | the specification |
 | [`DESIGN.md`](DESIGN.md) | why i is as it is, and what was decided against |
+| [`style/`](style/README.md) | how to write i code, modeled on the Go Style Guide |
 | [`ROADMAP.md`](ROADMAP.md) | what exists, and what comes next |
 | [`src/README.md`](src/README.md) | how the implementation works, written to be learned from |
 | [`editors/vscode`](editors/vscode) | the Visual Studio Code extension, a client of `i lsp` |
