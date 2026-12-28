@@ -190,7 +190,13 @@ let private namesOfRegion
               yield occurrence line column written (Index.Global(path, Names.fromDotNet written)) true
           let typesOf (written: string) =
               if not (Char.IsAsciiLetterUpper written[0]) then []
-              else [ "#" + written; written ] |> List.map name |> List.filter _.IsGlobal
+              else
+                  match [ "#" + written; written ] |> List.map name |> List.filter _.IsGlobal with
+                  // A union brings the structs of its cases, which a region names also where the module does not.
+                  | [] ->
+                      [ for internal' in Languages.NamesOf region do
+                            if Structs.structName internal' = written then yield Modules.symbol internal' ]
+                  | found -> found
           for written, line, column in service.Types(region, typesOf >> List.isEmpty >> not) do
               for symbol in typesOf written do yield occurrence line column written symbol false
           let references = Interop.referencePaths () @ Languages.TypesOf region
@@ -326,7 +332,7 @@ let private compileForeign
     let visible = if List.exists (fst >> (=) "#Foreign") visible then visible else visible @ [ "#Foreign", "#Foreign" ]
     // Without the types of the functions that it calls, the errors of a region would only be consequences.
     let unknown () : 'a = giveUp pos
-    let imports, structs, refused =
+    let imports, structs, refused, names =
         // Typing the definitions above a region takes time, so only those count that the region mentions.
         // The namespace 'I.Runtime' is no function, unless there is one with this name.
         let called = calledBy region |> List.filter (fun name -> name <> "runtime" || List.exists (fst >> (=) name) visible)
@@ -339,7 +345,7 @@ let private compileForeign
             else unfinished || List.contains (Names.pascal name) called
         let candidates = visible |> List.filter (fst >> mentioned)
         note (List.map fst candidates)
-        if candidates.IsEmpty then [], [], []
+        if candidates.IsEmpty then [], [], [], []
         else
             let scope =
                 above.Value
@@ -383,12 +389,12 @@ let private compileForeign
                       match signatures.Reason source with
                       | Some reason -> yield language.Spelling source, source, reason
                       | None -> () ]
-            imports, signatures.Paths, refused
+            imports, signatures.Paths, refused, signatures.Names
     for spelled, same in imports |> List.groupBy (fun (i, _) -> Names.pascal i.Name) do
         if same.Length > 1 then
             let written = String.Join(" and ", [ for i, _ in same -> $"'{i.Name}'" ])
             fail "6.4" pos $"{written} have the same .NET name, '{spelled}'."
-    Languages.Record(region, List.map fst imports, structs)
+    Languages.Record(region, List.map fst imports, structs, names)
     let frameworks = language.Frameworks region
     for framework in frameworks do
         if framework <> Languages.AspNet then

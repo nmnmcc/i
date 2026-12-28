@@ -156,6 +156,16 @@ let private afterRename (files: (string * string) list) (name: string) : string 
     result
 
 [<Fact>]
+let ``A region that names a case through its union is renamed with the case`` () =
+    let shapes = "(\n\t#Circle(..),\n\t#Square(..),\n\tShape,\n)\n\n#Cir¦cle = (radius = Float)\n#Square = (side = Float)\nShape = #Circle | #Square\n"
+    let main =
+        "(\n\t(csharp) = std/languages,\n\t(Shape) = app/shapes,\n)\n\n--- csharp pure\npublic static Shape Unit() => new Circle(1.0);\n"
+        + "--- i\nmain = () { print(show(unit())) }\n"
+    let after = afterRename [ "i.toml", "name = \"app\"\n"; "src/shapes.i", shapes; "src/main.i", main ] "#Disc"
+    equal (shapes.Replace("#Cir¦cle", "#Disc").Replace("| #Circle", "| #Disc").Replace("#Circle", "#Disc")) after[0]
+    equal (main.Replace("new Circle", "new Disc")) after[1]
+
+[<Fact>]
 let ``The name of a page is defined and renamed on the divider of its region`` () =
     let pages = "(\n\thello,\n)\n\n--- html hello\n<h1>Hello</h1>\n"
     let project =

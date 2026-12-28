@@ -2552,6 +2552,21 @@ twice = [N](f : (Int) <- (..N) -> Int, n : Int) { f(f(n)) }
 public static long Twelve() => I.Twice(n => n * 2, 3);
 --- i
 main = () { twelve() == 12 |> (#True()) { () } & (#False()) { panic("range") } }
+== 6.4 ok A region names a case of a union that the module sees and does not import
+//module app/main
+(
+	(csharp) = std/languages,
+	(Shape) = app/shapes,
+)
+--- csharp pure
+public static Shape Unit() => new Circle(1.0);
+--- i
+main = () { show(unit()) == "#Circle(radius = 1.0)" |> (#True()) { () } & (#False()) { panic("case") } }
+//module app/shapes
+(#Circle(..), #Square(..), Shape)
+#Circle = (radius = Float)
+#Square = (side = Float)
+Shape = #Circle | #Square
 == 6.4 err A need of an exported function comes last
 #Timer = (now = () -> Int)
 --- csharp

@@ -262,6 +262,10 @@ type Signatures(algebra: Algebra, file: int, types: (string * Def) list, own: Ty
     /// The assemblies of the structs that have been declared.
     member _.Paths : string list = [ for s in declared.Values -> s.Path ] |> List.distinct
 
+    /// The internal names of the types that have a struct, which a region can name. They include the cases of the unions
+    /// that the region sees, although the module may not import them.
+    member _.Names : string list = List.ofSeq declared.Keys
+
     /// Declares the struct of a type that a region mentions, if it has one.
     member _.Declare(d: Def) : unit =
         if d.IsNominal || isUnion d then

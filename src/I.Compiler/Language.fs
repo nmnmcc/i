@@ -136,6 +136,7 @@ type Languages private () =
     static let loaded = Dictionary<string, Assembly>()
     static let imported = Dictionary<struct (string * int), ImportedFunction list>()
     static let typed = Dictionary<struct (string * int), string list>()
+    static let named = Dictionary<struct (string * int), string list>()
     static let required = Dictionary<string, string list>()
     static let compilers = Dictionary<struct (string * string), ILanguage>()
 
@@ -172,10 +173,18 @@ type Languages private () =
     static member Register(language: ILanguage) =
         lock languages (fun () -> languages[language.Name] <- language)
 
-    static member internal Record(region: Region, imports: ImportedFunction list, types: string list) =
+    static member internal Record(region: Region, imports: ImportedFunction list, types: string list, names: string list) =
         lock imported (fun () ->
             imported[struct (region.Path, region.Line)] <- imports
-            typed[struct (region.Path, region.Line)] <- types)
+            typed[struct (region.Path, region.Line)] <- types
+            named[struct (region.Path, region.Line)] <- names)
+
+    /// The internal names of the types of i that a region could name when it was last compiled.
+    static member NamesOf(region: Region) : string list =
+        lock imported (fun () ->
+            match named.TryGetValue(struct (region.Path, region.Line)) with
+            | true, names -> names
+            | _ -> [])
 
     /// Takes note that a language of a file passes its text to a compiler, for the editor.
     static member internal Learn(region: Region, language: ILanguage) =
