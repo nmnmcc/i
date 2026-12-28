@@ -3,7 +3,9 @@
 
 // The driver of PostgreSQL, for 'std/sql' and 'std/sql/orm':
 //
-//     postgresql.open("postgresql://ada:secret@localhost/library", () { sql.all(schemas.string, "select title from book") })
+//     postgresql.open("postgresql://ada:secret@localhost/library", () {
+//         sql.all(schemas.string, "select title from book")
+//     })
 //
 // A statement has its parameters as '?', and an operator that contains a question mark is written with two, as in
 // "tags ?? 'new'". PostgreSQL decides from the statement what type a parameter has, as it does for a literal in quotes.
@@ -14,7 +16,6 @@
 
 (
 	std/data/decimals,
-	std/sql,
 )
 
 (
@@ -468,12 +469,13 @@ private static async ValueTask<Result<T, (string, string)>> Attempt<T>(object co
 }
 
 --- i
-// Calls 'body' with the database of a URL, "postgresql://user:password@host:port/database", which can end with the
+// open calls 'body' with the database of 'url', "postgresql://user:password@host:port/database", which can end with the
 // parameters of 'libpq' for encryption and other settings, such as "?sslmode=verify-full". At most 'connections'
-// statements run at once.
+// statements run at once. It raises 'sql.#Unreachable' before 'body' runs where the database cannot be reached.
 //
 // Each connection prepares the statements that it runs often, which saves the server from reading them again. A program
-// that reaches PostgreSQL through something that gives each transaction another connection sets 'prepared' to '#False()'.
+// that reaches PostgreSQL through something that gives each transaction another connection sets 'prepared' to
+// '#False()'.
 open = [A, N](
 	url         : String,
 	body        : () <- (..N, #Sql) -> A,
@@ -481,21 +483,21 @@ open = [A, N](
 	prepared    : Bool = #True(),
 ) <- (network : #Network) -> A {
 	driver = sql.#Driver(
-		connect = () -> sql.#Connection {
-			link = connect(url, prepared) <- (network)
-			link
-			|> results.map_error((message : String) -> SqlError { sql.#Unreachable(message = message) })
+		connect = () {
+			opened = connect(url, prepared) <- (network)
+			opened
+			|> results.map_error((message) { sql.#Unreachable(message = message) })
 			|> results.or_raise()
-			|> connected()
+			|> connection()
 		},
 		dialect = dialect,
 	)
-	sql.open(driver, body, connections)
+	sql.open(driver, body, connections = connections)
 }
 
-connected = (handle : Any) -> sql.#Connection {
+connection = (handle : Any) -> sql.#Connection {
 	sql.#Connection(
-		run = (statement : String, values : Array[sql.Value]) -> sql.#Answer {
+		run = (statement, values) {
 			(columns, rows, changed) = answer(run_on[sql.Value](handle, statement, values, nothing))
 			sql.#Answer(columns = columns, rows = rows, changed = changed, id = #None())
 		},
@@ -504,8 +506,8 @@ connected = (handle : Any) -> sql.#Connection {
 				action(sql.#Answer(columns = columns, rows = rows, changed = 0, id = #None()))
 			}))
 		},
-		script = (statements : String) { answer(script_on(handle, statements)) },
-		works  = (idle : Int) { works(handle, idle) },
+		script = (statements) { answer(script_on(handle, statements)) },
+		works  = (idle) { works(handle, idle) },
 		close  = () { disconnect(handle) },
 	)
 }
@@ -513,7 +515,7 @@ connected = (handle : Any) -> sql.#Connection {
 // What an operation has made. It fails with what a refusal means.
 answer = [A](result : Result[A, (String, String)]) <- (_ : #Fail[SqlError]) -> A {
 	result
-	|> results.map_error(((state : String, message : String)) -> SqlError { problem(state, message) })
+	|> results.map_error(((state, message)) { problem(state, message) })
 	|> results.or_raise()
 }
 
@@ -521,18 +523,18 @@ nothing : Any = json.#Null()
 
 // See appendix A of the documentation of PostgreSQL. The first two characters of a SQLSTATE are its class.
 problem = (state : String, message : String) -> SqlError {
-	violation = (constraint : sql.Constraint) -> SqlError { sql.#Violation(message = message, constraint = constraint) }
+	violation = (constraint : sql.Constraint) { sql.#Violation(message = message, constraint = constraint) }
 	state
-	|> ("23505") -> SqlError { violation("unique") }
-	 & (_ : "23503" | "23001") -> SqlError { violation("foreign key") }
-	 & ("23502") -> SqlError { violation("not null") }
-	 & ("23514") -> SqlError { violation("check") }
-	 & (_ : "40001" | "40P01" | "55P03" | "57014") -> SqlError { sql.#Busy(message = message) }
-	 & (_) -> SqlError {
+	|> ("23505") { violation("unique") }
+	 & (_ : "23503" | "23001") { violation("foreign key") }
+	 & ("23502") { violation("not null") }
+	 & ("23514") { violation("check") }
+	 & (_ : "40001" | "40P01" | "55P03" | "57014") { sql.#Busy(message = message) }
+	 & (_) {
 		strings.slice(state, 0, 2)
-		|> ("23") -> SqlError { violation("other") }
-		 & (_ : "08" | "53" | "57") -> SqlError { sql.#Unreachable(message = message) }
-		 & (_) -> SqlError { sql.#Rejected(message = message) }
+		|> ("23") { violation("other") }
+		 & (_ : "08" | "53" | "57") { sql.#Unreachable(message = message) }
+		 & (_) { sql.#Rejected(message = message) }
 	 }
 }
 
@@ -550,8 +552,8 @@ type_of = (kind : sql.Kind, longest : Int) -> String {
 	 & ("uuid") { "uuid" }
 }
 
-// The types that hold the same values for a program. A type that is in none of them, such as an enumeration, is read and
-// written as a text.
+// The types that hold the same values for a program. A type that is in none of them, such as an enumeration, is read
+// and written as a text.
 families = arrays.of(
 	arrays.of("bigint", "integer", "smallint"),
 	arrays.of("boolean"),
@@ -564,20 +566,18 @@ families = arrays.of(
 	arrays.of("uuid"),
 )
 
-family = (type : String) -> Int {
+// The family of a type, or nothing for the types that are read and written as a text.
+family = (type : String) -> Option[Int] {
 	name = strings.trim(regex.replace(type, "\\([^)]*\\)", ""))
-	arrays.find_index(families, (members : Array[String]) -> Bool { arrays.contains(members, name) })
-	|> options.default_value(-1)
+	arrays.find_index(families, (members) { arrays.contains(members, name) })
 }
 
 dialect = sql.#Dialect(
 	name = "postgresql",
-	begin = (isolation : sql.Isolation) -> String {
-		isolation
-		|> (_ : sql.#Usual) { "begin" }
-		 & (_ : sql.#Snapshot) { "begin isolation level repeatable read" }
-		 & (_ : sql.#Serializable) { "begin isolation level serializable" }
-	},
+	begin =
+		  (_ : sql.#Usual) { "begin" }
+		& (_ : sql.#Snapshot) { "begin isolation level repeatable read" }
+		& (_ : sql.#Serializable) { "begin isolation level serializable" },
 	// After a statement that failed, 'commit' alone would undo the transaction and succeed.
 	commit = "select 1; commit",
 	// The number stands for the migrations of i.
@@ -590,9 +590,9 @@ dialect = sql.#Dialect(
 	key              = "bigint generated by default as identity primary key",
 	declares_indexes = #False(),
 	options          = "",
-	fits             = (wanted : String, actual : String) -> Bool { family(wanted) == family(actual) },
+	fits             = (wanted, actual) { family(wanted) == family(actual) },
 	text             = sql.quoted,
-	bytes            = (digits : String) -> String { "'\\x" <> digits <> "'::bytea" },
+	bytes            = (digits) { "'\\x" <> digits <> "'::bytea" },
 	time             = "yyyy-MM-ddTHH:mm:ss.fffZ",
 	decimal          = (number) { decimals.to_text(number) },
 	columns = strings.join(
@@ -628,5 +628,5 @@ dialect = sql.#Dialect(
 	),
 	alters_keys = #True(),
 	instead     = sql.on_conflict,
-	proposed    = (column : String) -> String { "excluded." <> column },
+	proposed    = (column) { "excluded." <> column },
 )

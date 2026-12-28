@@ -4,22 +4,13 @@
 // Sends the spans, measurements, and messages of a program to a collector of OpenTelemetry, such as the OpenTelemetry
 // Collector, Jaeger, or Grafana, with the protocol OTLP:
 //
-//     main = () {
-//         otel.run("library", () { server.listen(handler, 8080) })
-//     }
+//     greet = (_ : #Request) -> #Response { http.text("Hello") }
+//
+//     main = () { otel.run("greeter", () { server.listen(greet, 8080) }) }
 //
 // It sends the spans and measurements of 'std/system/telemetry', those of the requests that the program answers and
 // makes, the measurements of the runtime of .NET, and the messages of '#Log', which also go where they went before. The
 // variables of the environment that OpenTelemetry defines, such as 'OTEL_EXPORTER_OTLP_ENDPOINT', apply.
-
-(
-	(ensure) = std/concurrency/scopes,
-	(csharp) = std/languages,
-	(#Some) = std/options,
-	(#Log) = std/system/log,
-	(#Process) = std/system/process,
-	telemetry = (#Telemetry) = std/system/telemetry,
-)
 
 (
 	run,
@@ -88,7 +79,7 @@ public static object Connect(string service, string endpoint) => new Sending(ser
 
 public static void Disconnect(object sending) => ((Sending)sending).Dispose();
 
-public static void Send(object sending, long level, string message, object fields)
+public static void Send(object sending, string level, string message, object fields)
 {
     var set = (SetValue)fields;
     var state = new List<KeyValuePair<string, object>>();
@@ -97,46 +88,50 @@ public static void Send(object sending, long level, string message, object field
         var value = set.Fields[set.Shape.Positions + i];
         state.Add(new(set.Shape.Labels[i], value is long or double or string ? value : Runtime.Show(value)));
     }
-    var severity = level switch { 0 => LogLevel.Debug, 1 => LogLevel.Information, 2 => LogLevel.Warning, _ => LogLevel.Error };
+    var severity = level switch { "debug" => LogLevel.Debug, "info" => LogLevel.Information, "warn" => LogLevel.Warning, _ => LogLevel.Error };
     ((Sending)sending).Log.Log(severity, default, (IReadOnlyList<KeyValuePair<string, object>>)state, null, (_, _) => message);
 }
 
 --- i
-// Runs 'body' with telemetry and a log whose records go to the collector at 'endpoint', as those of 'service'. Without
-// an endpoint, the variables of the environment say where, and otherwise it is 'http://localhost:4318'. What is still
-// waiting is sent when 'body' returns. A message of the level 'debug' is sent only if 'I_LOG' is 'debug'.
+// run calls 'body' with telemetry and a log whose records also go to the collector at 'endpoint', as those of
+// 'service'. Without an endpoint, the variables of the environment say where, and otherwise it is
+// 'http://localhost:4318'. What is still waiting is sent when 'body' returns or fails. A message of the level 'debug'
+// is sent only if 'I_LOG' is 'debug'.
 run = [A, N](service : String, body : () <- (..N, #Log, #Telemetry) -> A, endpoint : String = "") <- (
 	log     : #Log,
 	process : #Process,
 	foreign : #Foreign,
 ) -> A {
-	sending = connect(service, endpoint) <- (foreign)
+	exporter = connect(service, endpoint)
 	verbose = process.variable("I_LOG") == #Some("debug")
-	sent = (level : Int, message : String, fields : Any) { send(sending, level, message, fields) <- (foreign) }
+	// The operations of the log need no service, so they keep the one that sends.
+	forward = (level : "debug" | "info" | "warn" | "error", message : String, fields : Any) {
+		send(exporter, level, message, fields) <- (foreign)
+	}
 	ensure(
-		() -> A {
+		() {
 			body() <- (
 				#Log(
-					debug = (message : String, .. = fields : Any) {
-						verbose |> (#True()) { sent(0, message, fields) } & (#False()) { () }
+					debug = (message, .. = fields) {
+						@if(verbose, forward("debug", message, fields), ())
 						log.debug(message, ..fields)
 					},
-					info = (message : String, .. = fields : Any) {
-						sent(1, message, fields)
+					info = (message, .. = fields) {
+						forward("info", message, fields)
 						log.info(message, ..fields)
 					},
-					warn = (message : String, .. = fields : Any) {
-						sent(2, message, fields)
+					warn = (message, .. = fields) {
+						forward("warn", message, fields)
 						log.warn(message, ..fields)
 					},
-					error = (message : String, .. = fields : Any) {
-						sent(3, message, fields)
+					error = (message, .. = fields) {
+						forward("error", message, fields)
 						log.error(message, ..fields)
 					},
 				),
-				telemetry.live() <- (foreign),
+				telemetry.live(),
 			)
 		},
-		() { disconnect(sending) <- (foreign) },
+		() { disconnect(exporter) },
 	)
 }

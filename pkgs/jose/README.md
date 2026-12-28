@@ -12,7 +12,11 @@ jose = { toolchain = true }
 
 A program signs claims that a schema describes, and whoever has the key reads them back:
 
-```
+```i
+(
+	jose/jose,
+)
+
 claims = @schemas.of((user = schemas.string))
 
 sign_in = (name : String, key : jose.#Key) <- (_ : #Clock) -> String {
@@ -21,6 +25,11 @@ sign_in = (name : String, key : jose.#Key) <- (_ : #Clock) -> String {
 
 signed_in = (token : String, key : jose.#Key) <- (_ : #Clock, _ : #Fail[jose.#Refused]) -> String {
 	jose.verify(key, claims, token, issuer = "https://example.com").user
+}
+
+main = () {
+	key = jose.secret_key(random.bytes(32))
+	print(signed_in(sign_in("ada", key), key))
 }
 ```
 
@@ -36,3 +45,7 @@ an expiration time, after its time, before its `nbf`, with a `crit` header, and,
 audience that `verify` was not told to be. The time is that of `#Clock`, so a test decides it.
 
 EdDSA, which .NET does not have, and encrypted tokens (JWE) are not supported.
+
+## Tests
+
+`i test pkgs/jose` runs the tests of the package. They need no services.

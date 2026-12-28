@@ -13,7 +13,6 @@
 
 (
 	std/data/decimals,
-	std/sql,
 )
 
 (
@@ -145,7 +144,8 @@ private sealed class Connection(MySqlConnection link, bool prepares, bool undoes
 
     public ValueTask Close() => link.DisposeAsync();
 
-    // What the server has refused. When it has undone the transaction, the statements that follow would be kept at once.
+    // What the server has refused. When it has undone the transaction, the statements that follow would be kept at
+    // once.
     public Refused Problem(Exception problem)
     {
         var refused = Refused.Of(problem, link.State == ConnectionState.Open);
@@ -223,7 +223,8 @@ private sealed class Connection(MySqlConnection link, bool prepares, bool undoes
         }
         finally
         {
-            // Closing the reader reads the rows that are left. The server need not send them to a task that is cancelled.
+            // Closing the reader reads the rows that are left. The server need not send them to a task that is
+            // cancelled.
             if (stop.IsCancellationRequested) command.Cancel();
         }
     }
@@ -401,13 +402,13 @@ public static ValueTask Disconnect(object connection) => ((Connection)connection
 
 public static ValueTask<bool> Works(object connection, long idle) => ((Connection)connection).Works(idle);
 
-// The columns, the rows, the number of rows that have changed, and the last identifier. 'V' is a value of i in a cell,
-// so a row reaches i without a copy.
 // A decimal of i as one of .NET, which holds 28 digits. A number with more stays a text, which keeps them.
-public static object Numeric(string text) =>
+public static object ToDecimal(string text) =>
     decimal.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var number)
     && number.ToString(CultureInfo.InvariantCulture) == text ? number : text;
 
+// The columns, the rows, the number of rows that have changed, and the last identifier. 'V' is a value of i in a cell,
+// so a row reaches i without a copy.
 public static ValueTask<Result<(string[], ImmutableArray<ImmutableArray<V>>, long, long), (long, string)>> RunOn<V>(
     object connection, string text, ImmutableArray<object> values, object nothing) =>
     Attempt(connection, link => link.Run<V>(text, values, nothing));
@@ -445,9 +446,10 @@ private static async ValueTask<Result<T, (long, string)>> Attempt<T>(object conn
 }
 
 --- i
-// Calls 'body' with the database of a URL, "mysql://user:password@host:port/database", which can end with the parameters
-// that the programs of MySQL have for encryption and other settings, such as "?ssl-mode=VERIFY_IDENTITY". At most
-// 'connections' statements run at once.
+// open calls 'body' with the database of 'url', "mysql://user:password@host:port/database", which can end with the
+// parameters that the programs of MySQL have for encryption and other settings, such as "?ssl-mode=VERIFY_IDENTITY". At
+// most 'connections' statements run at once. It raises 'sql.#Unreachable' before 'body' runs where the database cannot
+// be reached.
 //
 // Each connection prepares the statements that it runs often, which saves the server from reading them again, unless
 // 'prepared' is '#False()'.
@@ -458,21 +460,21 @@ open = [A, N](
 	prepared    : Bool = #True(),
 ) <- (network : #Network) -> A {
 	driver = sql.#Driver(
-		connect = () -> sql.#Connection {
-			link = connect(url, prepared) <- (network)
-			link
-			|> results.map_error((message : String) -> SqlError { sql.#Unreachable(message = message) })
+		connect = () {
+			opened = connect(url, prepared) <- (network)
+			opened
+			|> results.map_error((message) { sql.#Unreachable(message = message) })
 			|> results.or_raise()
-			|> connected()
+			|> connection()
 		},
 		dialect = dialect,
 	)
-	sql.open(driver, body, connections)
+	sql.open(driver, body, connections = connections)
 }
 
-connected = (handle : Any) -> sql.#Connection {
+connection = (handle : Any) -> sql.#Connection {
 	sql.#Connection(
-		run = (statement : String, values : Array[sql.Value]) -> sql.#Answer {
+		run = (statement, values) {
 			(columns, rows, changed, id) = answer(run_on[sql.Value](handle, statement, sent(values), nothing))
 			// MySQL says 0 where the statement has not numbered a row.
 			sql.#Answer(columns = columns, rows = rows, changed = changed, id = @if(id == 0, #None(), #Some(id)))
@@ -482,25 +484,23 @@ connected = (handle : Any) -> sql.#Connection {
 				action(sql.#Answer(columns = columns, rows = rows, changed = 0, id = #None()))
 			}))
 		},
-		script = (statements : String) { answer(script_on(handle, statements)) },
-		works  = (idle : Int) { works(handle, idle) },
+		script = (statements) { answer(script_on(handle, statements)) },
+		works  = (idle) { works(handle, idle) },
 		close  = () { disconnect(handle) },
 	)
 }
 
 // The values with each decimal as one of .NET, which the driver sends as a number.
-sent = (values : Array[sql.Value]) -> Array[sql.Value | Any] {
-	arrays.map(values, (value : sql.Value) -> sql.Value | Any {
-		value
-		|> (number : decimals.#Decimal) -> sql.Value | Any { numeric(decimals.to_text(number)) }
-		 & (other) -> sql.Value | Any { other }
-	})
-}
+sent = (values : Array[sql.Value]) -> Array[sql.Value | Any] { arrays.map(values, sent_value) }
+
+sent_value : (sql.Value) -> sql.Value | Any =
+	  (number : decimals.#Decimal) { to_decimal(decimals.to_text(number)) }
+	& (other) { other }
 
 // What an operation has made. It fails with what a refusal means.
 answer = [A](result : Result[A, (Int, String)]) <- (_ : #Fail[SqlError]) -> A {
 	result
-	|> results.map_error(((number : Int, message : String)) -> SqlError { problem(number, message) })
+	|> results.map_error(((number, message)) { problem(number, message) })
 	|> results.or_raise()
 }
 
@@ -508,15 +508,15 @@ nothing : Any = json.#Null()
 
 // See the references of the error messages of MySQL and MariaDB.
 problem = (number : Int, message : String) -> SqlError {
-	violation = (constraint : sql.Constraint) -> SqlError { sql.#Violation(message = message, constraint = constraint) }
+	violation = (constraint : sql.Constraint) { sql.#Violation(message = message, constraint = constraint) }
 	number
-	|> (_ : 1062 | 1586) -> SqlError { violation("unique") }
-	 & (_ : 1216 | 1217 | 1451 | 1452) -> SqlError { violation("foreign key") }
-	 & (_ : 1048 | 1364) -> SqlError { violation("not null") }
-	 & (_ : 3819 | 4025) -> SqlError { violation("check") }
-	 & (_ : 1020 | 1205 | 1213 | 1317 | 1969 | 3024 | 3572) -> SqlError { sql.#Busy(message = message) }
-	 & (_ : 0 | 1040 | 1053 | 1203 | 1927) -> SqlError { sql.#Unreachable(message = message) }
-	 & (_) -> SqlError { sql.#Rejected(message = message) }
+	|> (_ : 1062 | 1586) { violation("unique") }
+	 & (_ : 1216 | 1217 | 1451 | 1452) { violation("foreign key") }
+	 & (_ : 1048 | 1364) { violation("not null") }
+	 & (_ : 3819 | 4025) { violation("check") }
+	 & (_ : 1020 | 1205 | 1213 | 1317 | 1969 | 3024 | 3572) { sql.#Busy(message = message) }
+	 & (_ : 0 | 1040 | 1053 | 1203 | 1927) { sql.#Unreachable(message = message) }
+	 & (_) { sql.#Rejected(message = message) }
 }
 
 // An index holds at most 768 characters of a text, so there is nothing to gain from a longer 'varchar', and a row can
@@ -537,8 +537,8 @@ type_of = (kind : sql.Kind, longest : Int) -> String {
 	 & ("uuid") { "char(36)" }
 }
 
-// The types that hold the same values for a program. A type that is in none of them, such as an enumeration, is read and
-// written as a text.
+// The types that hold the same values for a program. A type that is in none of them, such as an enumeration, is read
+// and written as a text.
 families = arrays.of(
 	arrays.of("bigint", "int", "mediumint", "smallint", "tinyint", "year"),
 	arrays.of("boolean", "bool"),
@@ -549,15 +549,16 @@ families = arrays.of(
 	arrays.of("date"),
 )
 
-family = (type : String) -> Int {
+// The family of a type, or nothing for the types that are read and written as a text.
+family = (type : String) -> Option[Int] {
 	// MySQL has no other boolean than this.
 	name = @if(type == "tinyint(1)", "boolean", strings.trim(regex.replace(type, "\\([^)]*\\)| unsigned| zerofill", "")))
-	arrays.find_index(families, (members : Array[String]) -> Bool { arrays.contains(members, name) })
-	|> options.default_value(-1)
+	arrays.find_index(families, (members) { arrays.contains(members, name) })
 }
 
-// MySQL cannot read its own copy of a default that has a quotation mark or a backslash, such as "('it''s')".
-text_of = (text : String) -> String {
+// The SQL of a text. MySQL cannot read its own copy of a default that has a quotation mark or a backslash, such as
+// "('it''s')".
+literal = (text : String) -> String {
 	@if(
 		regex.is_match(text, "['\\\\]"),
 		"convert(x'" <> encoding.to_hex(encoding.to_utf8(text)) <> "' using utf8mb4)",
@@ -567,7 +568,7 @@ text_of = (text : String) -> String {
 
 dialect = sql.#Dialect(
 	name = "mysql",
-	begin = (isolation : sql.Isolation) -> String {
+	begin = (isolation) {
 		level = isolation
 			|> (_ : sql.#Usual) { "" }
 			 & (_ : sql.#Snapshot) { "set transaction isolation level repeatable read; " }
@@ -588,9 +589,9 @@ dialect = sql.#Dialect(
 	// Texts are equal only if they have the same characters, as in the other databases. The first comment is for MySQL,
 	// and the second is for MariaDB, which has another name for it.
 	options = " character set utf8mb4 /*!80017 collate utf8mb4_0900_bin */ /*M!100200 collate utf8mb4_nopad_bin */",
-	fits    = (wanted : String, actual : String) -> Bool { family(wanted) == family(actual) },
-	text    = text_of,
-	bytes   = (digits : String) -> String { "x'" <> digits <> "'" },
+	fits    = (wanted, actual) { family(wanted) == family(actual) },
+	text    = literal,
+	bytes   = (digits) { "x'" <> digits <> "'" },
 	time    = "yyyy-MM-dd HH:mm:ss.fff",
 	// The driver sends it as a number: with a text, MySQL compares some expressions of decimals as two 'Float' values.
 	decimal = (number) -> sql.Value { number },
@@ -617,8 +618,8 @@ dialect = sql.#Dialect(
 	),
 	alters_keys = #True(),
 	// A row that is there already is a violation. MySQL can ignore it only together with other mistakes.
-	instead = (_ : Array[String], changes : Array[String]) -> String {
+	instead = (_, changes) {
 		@if(arrays.is_empty(changes), "", " on duplicate key update " <> strings.join(changes, ", "))
 	},
-	proposed = (column : String) -> String { "values(" <> column <> ")" },
+	proposed = (column) { "values(" <> column <> ")" },
 )

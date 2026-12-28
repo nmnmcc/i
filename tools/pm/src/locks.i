@@ -6,11 +6,6 @@
 (
 	pm/manifests,
 	(#Refused) = pm/refusals,
-	std/collections/arrays,
-	json = (Json) = std/data/json,
-	std/data/regex,
-	std/data/strings,
-	(#None, #Some) = std/options,
 )
 
 (
@@ -19,67 +14,78 @@
 	write,
 )
 
-// A package of a repository that a build takes. 'version' is "" for a commit that no release names.
-#Locked = (name = String, url = String, directory = String, version = String, commit = String, hash = String)
+// A #Locked is a package of a repository that a build takes. 'version' is that of the release at 'commit', if the
+// commit is that of one, and 'directory' is "" for the root of the repository.
+#Locked = (name = String, url = String, directory = String, version = Option[String], commit = String, hash = String)
 
-// The packages that the text of a lock records.
+// read returns the packages that the text of a lock records. It raises '#Refused' where the text is not a lock that
+// this version of i writes; 'file' names the text in the message.
 read = (text : String, file : String) <- (_ : #Fail[#Refused]) -> Array[#Locked] {
 	value = manifests.document(text, file)
 	json.get(value, "version")
 	|> (#Some(1)) { () }
-	 & (_) { refusals.refuse(file <> ": This version of i cannot read this lock. Update i, or delete it and run 'i lock'.") }
+	 & (_) {
+		refusals.refuse("This version of i cannot read '" <> file <> "'. Update i, or delete the file and run 'i lock'.")
+	 }
 	json.get(value, "package")
 	|> (#None()) { arrays.of() }
-	 & (#Some(packages : Array[Json])) { arrays.map(packages, (entry : Json) -> #Locked { locked(entry, file) }) }
-	 & (#Some(_)) { refusals.refuse(file <> ": 'package' must be an array of tables.") }
+	 & (#Some(packages : Array[Json])) { arrays.map(packages, (entry) { parse_entry(entry, file) }) }
+	 & (#Some(_)) { refusals.refuse("In '" <> file <> "', 'package' must be an array of tables.") }
 }
 
-locked = (entry : Json, file : String) <- (_ : #Fail[#Refused]) -> #Locked {
+// The package that an entry of the lock records.
+parse_entry = (entry : Json, file : String) <- (_ : #Fail[#Refused]) -> #Locked {
 	text = (key : String) -> String {
 		json.get(entry, key)
-		|> (#Some(found : String)) { found }
-		 & (_) { refusals.refuse(file <> ": A package has no '" <> key <> "'.") }
+		|> (#Some(written : String)) { written }
+		 & (_) { refusals.refuse("A package in '" <> file <> "' has no '" <> key <> "'.") }
 	}
-	optional = (key : String) -> String {
-		json.get(entry, key) |> (#Some(found : String)) { found } & (_) { "" }
+	optional = (key : String) -> Option[String] {
+		json.get(entry, key)
+		|> (#Some(written : String) ? written != "") { #Some(written) }
+		 & (_) { #None() }
 	}
-	found = #Locked(
+	package = #Locked(
 		name      = text("name"),
 		url       = text("git"),
-		directory = optional("directory"),
+		directory = options.default_value(optional("directory"), ""),
 		version   = optional("version"),
 		commit    = text("commit"),
 		hash      = text("hash"),
 	)
 	// The lock is a file of the project, which can come from anywhere, and what it says becomes paths and arguments.
-	valid = regex.is_match(found.name, "^[a-z][A-Za-z0-9_]*$")
-		&& manifests.is_address(found.url)
-		&& { found.directory == "" || manifests.within("", found.directory) == #Some(found.directory) }
-		&& manifests.is_commit(found.commit)
-		&& regex.is_match(found.hash, "^sha256:[0-9a-f]{64}$")
-	@if(valid, found, refusals.refuse(file <> ": The package '" <> found.name <> "' is not recorded as i records one."))
+	valid = regex.is_match(package.name, "^[a-z][A-Za-z0-9_]*$")
+		&& manifests.is_address(package.url)
+		&& { package.directory == "" || manifests.within("", package.directory) == #Some(package.directory) }
+		&& manifests.is_commit(package.commit)
+		&& regex.is_match(package.hash, "^sha256:[0-9a-f]{64}$")
+	@if(
+		valid,
+		package,
+		refusals.refuse("The package '" <> package.name <> "' in '" <> file <> "' is not recorded as i records one."),
+	)
 }
 
-// The text of a lock of these packages, in the order of their names, so that a change of one of them changes only its
-// lines.
+// write returns the text of a lock of these packages, in the order of their names, so that a change of one of them
+// changes only its lines.
 write = (packages : Array[#Locked]) -> String {
-	sorted = arrays.sort_by(packages, (package : #Locked) { package.name })
 	header = "# Written by 'i lock'. It records what a build takes from git repositories.\nversion = 1\n"
-	entries = arrays.map(sorted, (package : #Locked) -> String {
-		fields = arrays.of(
-			("name", package.name),
-			("git", package.url),
-			("directory", package.directory),
-			("version", package.version),
-			("commit", package.commit),
-			("hash", package.hash),
-		)
-		written = arrays.filter(fields, (field : (String, String)) -> Bool { field.1 != "" })
-		"\n[[package]]\n" <> strings.join(arrays.map(written, (field : (String, String)) -> String {
-			field.0 <> " = " <> quoted(field.1) <> "\n"
-		}), "")
-	})
+	entries = arrays.map(arrays.sort_by(packages, (package) { package.name }), entry_text)
 	header <> strings.join(entries, "")
+}
+
+// The lines of the lock for a package, without the keys that have nothing to say.
+entry_text = (package : #Locked) -> String {
+	fields = arrays.of(
+		("name", package.name),
+		("git", package.url),
+		("directory", package.directory),
+		("version", options.default_value(package.version, "")),
+		("commit", package.commit),
+		("hash", package.hash),
+	)
+	written = arrays.filter(fields, ((_, value)) { value != "" })
+	"\n[[package]]\n" <> strings.join(arrays.map(written, ((key, value)) { key <> " = " <> quoted(value) <> "\n" }), "")
 }
 
 // A basic string of TOML. What the lock holds has no control characters.

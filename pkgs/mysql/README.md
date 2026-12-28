@@ -8,7 +8,7 @@ The driver of MySQL and MariaDB for [`std/sql` and `std/sql/orm`](../std#databas
 mysql = { toolchain = true }
 ```
 
-```
+```i
 (
 	mysql/mysql,
 )

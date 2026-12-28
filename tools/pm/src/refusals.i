@@ -3,9 +3,7 @@
 // Why the package manager refuses to do what it was asked, in a sentence for the person who asked.
 
 (
-	(catch, raise) = std/failures,
-	(#Error, #Ok) = std/results,
-	(#Denied, #IoFailed, #NotFound, FileError) = std/system/files,
+	(FileError) = std/system/files,
 )
 
 (
@@ -15,21 +13,19 @@
 	explained,
 )
 
+// A #Refused says why the package manager does not do what it was asked.
 #Refused = (message = String)
 
+// refuse raises '#Refused' with the message.
 refuse = (message : String) <- (_ : #Fail[#Refused]) -> Never { raise(#Refused(message = message)) }
 
-// The result of 'body', whose failures to use files are refusals.
+// of_files returns the result of 'body'. A failure of 'body' to use a file is a refusal, which says what failed.
 of_files = [A, N](body : () <- (..N, #Fail[FileError]) -> A) <- (_ : #Fail[#Refused]) -> A {
-	catch(body)
-	|> (#Ok(value)) { value }
-	 & (#Error(error)) { refuse(explained(error)) }
+	catch(body) |> (#Ok(value)) { value } & (#Error(error)) { refuse(explained(error)) }
 }
 
-// A failure to use a file, in a sentence.
-explained = (error : FileError) -> String {
-	error
-	|> (#NotFound(path)) { "There is no " <> path <> "." }
-	 & (#Denied(path)) { "Access to " <> path <> " is denied." }
-	 & (#IoFailed(path, message)) { path <> ": " <> message }
-}
+// explained returns a failure to use a file as a sentence.
+explained : (FileError) -> String =
+	  (files.#NotFound(path)) { "There is no '" <> path <> "'." }
+	& (files.#Denied(path)) { "Access to '" <> path <> "' is denied." }
+	& (files.#IoFailed(path, message)) { "Using '" <> path <> "' failed: " <> message }

@@ -10,16 +10,14 @@ project asks for it in `i.toml`:
 otel = { toolchain = true }
 ```
 
-```
+```i
 (
 	otel/otel,
 )
 
-main = () {
-	otel.run("library", () {
-		server.listen(handler, 8080)
-	})
-}
+greet = (_ : #Request) -> #Response { http.text("Hello") }
+
+main = () { otel.run("greeter", () { server.listen(greet, 8080) }) }
 ```
 
 `otel.run` calls its function with telemetry and a log that also go to the collector, and sends what is still waiting
@@ -37,3 +35,8 @@ The collector is at the address in `endpoint`, or else where the variables of Op
 
 A request carries its trace: the program at the other end continues it, because .NET sends and reads the header
 `traceparent` of W3C. So the spans of a request that one of your programs makes to another are parts of one trace.
+
+## Tests
+
+`i test pkgs/otel` runs the tests of the package. They need no services: a collector of their own receives what the
+programs of the tests send.

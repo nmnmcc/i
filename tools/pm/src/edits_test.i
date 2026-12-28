@@ -2,8 +2,6 @@
 
 (
 	pm/edits,
-	(not) = std/core,
-	std/testing,
 )
 
 (
@@ -48,9 +46,9 @@ a_dependency_goes_with_its_line = () {
 }
 
 a_dependency_as_a_table_is_replaced = () {
-	given = "[dependencies]\nb = 1\n\n[dependencies.shapes]\npath = \"../shapes\"\n\n[overrides]\n"
-	testing.equal(edits.set(given, "shapes", "2"), "[dependencies]\nb = 1\nshapes = 2\n\n[overrides]\n")
-	testing.equal(edits.remove(given, "shapes"), "[dependencies]\nb = 1\n\n[overrides]\n")
+	with_table = "[dependencies]\nb = 1\n\n[dependencies.shapes]\npath = \"../shapes\"\n\n[overrides]\n"
+	testing.equal(edits.set(with_table, "shapes", "2"), "[dependencies]\nb = 1\nshapes = 2\n\n[overrides]\n")
+	testing.equal(edits.remove(with_table, "shapes"), "[dependencies]\nb = 1\n\n[overrides]\n")
 }
 
 dependencies_as_a_value_are_told_apart = () {

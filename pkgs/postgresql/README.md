@@ -8,7 +8,7 @@ with the toolchain, and a project asks for it in `i.toml`:
 postgresql = { toolchain = true }
 ```
 
-```
+```i
 (
 	postgresql/postgresql,
 )

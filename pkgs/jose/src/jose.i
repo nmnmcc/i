@@ -1,28 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-i-runtime-exception
 // See RUNTIME-EXCEPTION for the additional permission for your programs.
 
-// Signed tokens as JOSE defines them: JSON Web Tokens (RFC 7519) with a signature (RFC 7515), made with a secret or with
-// a private key. A program signs what it says about somebody, and whoever has the key knows that it came from it:
+// Signed tokens as JOSE defines them: JSON Web Tokens (RFC 7519) with a signature (RFC 7515), made with a secret or
+// with a private key. A program signs what it says about somebody, and whoever has the key knows that it came from it:
 //
-//     key = jose.secret_key(config.secret)
-//     token = jose.sign(key, claims, #Claims(user = "ada"), lifetime = time.hours(1))
-//     found = jose.verify(key, claims, token) // #Claims(user = "ada"), or the failure #Refused
+//     claims = @schemas.of((user = schemas.string))
+//     key = jose.secret_key(random.bytes(32))
+//     token = jose.sign(key, claims, (user = "ada"), time.hours(1))
+//     holder = jose.verify(key, claims, token).user // "ada", or the failure '#Refused'
 //
-// The key decides the algorithm: a token cannot choose another one, and one without a signature is refused. A token needs
-// an expiration time, and one that names an audience is refused unless 'verify' is told that it is that audience.
-
-(
-	(#Map) = std/collections/maps,
-	(Bytes) = std/data/bytes,
-	std/data/encoding,
-	json = (Json) = std/data/json,
-	std/data/schemas,
-	(catch) = std/failures,
-	(csharp) = std/languages,
-	(#Error, #Ok, Result) = std/results,
-	(#Clock) = std/system/clock,
-	time = std/system/time/time,
-)
+// The key decides the algorithm: a token cannot choose another one, and one without a signature is refused. A token
+// needs an expiration time, and one that names an audience is refused unless 'verify' is told that it is that audience.
 
 (
 	#Key,
@@ -36,13 +24,16 @@
 	verify,
 )
 
-// What signs and verifies tokens, with the algorithms that it does so with. It is never shown.
+// A #Key signs or verifies tokens with the algorithms that it allows. 'show' writes nothing of it, so that no log has
+// it.
 #Key = (handle = Any)
 
-// A key that cannot be read, or that is too weak.
+to_source = (_ : #Key) -> String { "jose.#Key(..)" }
+
+// #InvalidKey says why a key cannot be read, or that it is too weak.
 #InvalidKey = (message = String)
 
-// Why a token is not accepted.
+// #Refused says why a token is not accepted.
 #Refused = (message = String)
 
 --- csharp pure
@@ -197,33 +188,38 @@ private static string Reason(Exception exception) => exception switch
 };
 
 --- i
-// A key from a secret, which signs with HMAC and verifies what it has signed. The secret has at least as many bytes as
-// the digest: 32 for "HS256".
+// secret_key returns a key from a secret, which signs with HMAC and verifies what it has signed. It raises
+// '#InvalidKey' where the secret has fewer bytes than the digest: 32 for "HS256".
 secret_key = (value : String | Bytes, algorithm : "HS256" | "HS384" | "HS512" = "HS256") <- (_ : #Fail[#InvalidKey]) -> #Key {
-	bytes = value |> (text : String) { encoding.to_utf8(text) } & (encoded : Bytes) { encoded }
-	held(hmac_key(bytes, algorithm))
+	secret = value |> (text : String) { encoding.to_utf8(text) } & (encoded : Bytes) { encoded }
+	key_of(hmac_key(secret, algorithm))
 }
 
-// A private key in PEM, which signs and verifies: an RSA key with "RS256", or "PS256" if asked for, and a key of an
-// elliptic curve with the algorithm of its curve, such as "ES256" for P-256.
-signing_key = (pem : String, algorithm : String = "") <- (_ : #Fail[#InvalidKey]) -> #Key { held(pem_key(pem, algorithm, #True())) }
+// signing_key returns a key from a private key in PEM, which signs and verifies: an RSA key with "RS256", or "PS256" if
+// asked for, and a key of an elliptic curve with the algorithm of its curve, such as "ES256" for P-256. An 'algorithm'
+// of "" takes the first that the key allows. It raises '#InvalidKey' where the key cannot be read, is too weak, or does
+// not allow the algorithm.
+signing_key = (pem : String, algorithm : String = "") <- (_ : #Fail[#InvalidKey]) -> #Key {
+	key_of(pem_key(pem, algorithm, signs = #True()))
+}
 
-// A public key in PEM, which verifies what its private key has signed.
+// verifying_key returns a key from a public key in PEM, which verifies what its private key has signed. 'algorithm' is
+// as for 'signing_key', and so are the failures.
 verifying_key = (pem : String, algorithm : String = "") <- (_ : #Fail[#InvalidKey]) -> #Key {
-	held(pem_key(pem, algorithm, #False()))
+	key_of(pem_key(pem, algorithm, signs = #False()))
 }
 
-// The public keys of a document of JSON Web Keys (JWKS), such as the one that a provider of identities publishes.
-key_set = (document : String) <- (_ : #Fail[#InvalidKey]) -> #Key { held(key_set_of(document)) }
+// key_set returns a key that verifies with the public keys of a document of JSON Web Keys (JWKS), such as the one that
+// a provider of identities publishes. It raises '#InvalidKey' where the document has none.
+key_set = (document : String) <- (_ : #Fail[#InvalidKey]) -> #Key { key_of(key_set_of(document)) }
 
-held = (found : Result[Any, String]) <- (fail : #Fail[#InvalidKey]) -> #Key {
-	found
-	|> (#Ok(handle)) { #Key(handle = handle) }
-	 & (#Error(message)) { fail.raise(#InvalidKey(message = message)) }
-}
+key_of : (Result[Any, String]) <- (#Fail[#InvalidKey]) -> #Key =
+	  (#Ok(handle)) { #Key(handle = handle) }
+	& (#Error(message)) { raise(#InvalidKey(message = message)) }
 
-// A token with these claims, which 'schema' writes as a record, signed with 'key' and valid for 'lifetime' from now.
-// 'issuer' and 'audience' are written as the claims 'iss' and 'aud', unless they are empty.
+// sign returns a token with these claims, which 'schema' writes as a record, signed with 'key' and valid for 'lifetime'
+// from now. 'issuer' and 'audience' are written as the claims 'iss' and 'aud', unless they are empty. It stops the
+// program where the claims are not a record, or the key only verifies.
 sign = [A](
 	key      : #Key,
 	schema   : schemas.#Schema[A],
@@ -238,23 +234,24 @@ sign = [A](
 	signed(key.handle, payload, clock.now(), lifetime.milliseconds, issuer, audience)
 }
 
-// The claims of a token that 'key' accepts, read with 'schema'. An 'issuer' is checked if it is given, and so is the
-// 'audience'. A clock that is 'leeway' apart from the one of the signer does not refuse a token.
+// verify returns the claims of a token that 'key' accepts, read with 'schema'. An 'issuer' is checked if it is given,
+// and so is the 'audience'. A clock that is 'leeway' apart from the one of the signer does not refuse a token. It
+// raises '#Refused' where the key does not accept the token, or its claims do not fit 'schema'.
 verify = [A](
 	key      : #Key,
 	schema   : schemas.#Schema[A],
 	token    : String,
 	issuer   : String = "",
 	audience : String = "",
-	leeway   : time.#Duration = time.#Duration(milliseconds = 30000),
-) <- (clock : #Clock, fail : #Fail[#Refused]) -> A {
+	leeway   : time.#Duration = time.seconds(30),
+) <- (clock : #Clock, _ : #Fail[#Refused]) -> A {
 	payload = verified(key.handle, token, clock.now(), leeway.milliseconds, issuer, audience)
-		|> (#Ok(found)) { found }
-		 & (#Error(message)) { fail.raise(#Refused(message = message)) }
-	read = catch(() { schemas.validate(schema, json.parse(payload)) })
+		|> (#Ok(written)) { written }
+		 & (#Error(message)) { raise(#Refused(message = message)) }
+	checked = catch(() { schemas.validate(schema, json.parse(payload)) })
 		|> (#Ok(result)) { result }
-		 & (#Error(_)) { fail.raise(#Refused(message = "The claims are not JSON.")) }
-	read
+		 & (#Error(json.#InvalidJson(..))) { raise(#Refused(message = "The claims are not JSON.")) }
+	checked
 	|> (#Ok(claims)) { claims }
-	 & (#Error(issues)) { fail.raise(#Refused(message = "The claims do not fit: " <> schemas.report(issues))) }
+	 & (#Error(issues)) { raise(#Refused(message = "The claims do not fit: " <> schemas.report(issues))) }
 }

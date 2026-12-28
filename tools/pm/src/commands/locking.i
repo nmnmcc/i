@@ -6,29 +6,18 @@
 	pm/locks,
 	pm/manifests,
 	(#Refused) = pm/refusals,
-	repositories = (#Package, #Repositories, #Unusable) = pm/repositories,
+	(#Package, #Repositories, #Unusable) = pm/repositories,
 	pm/resolution,
-	std/collections/arrays,
-	(if) = std/core,
-	std/data/strings,
-	(csharp) = std/languages,
-	options = (#None, #Some) = std/options,
 	(#Commands) = std/system/commands,
-	console = (#Console) = std/system/console,
-	(#Files) = std/system/files,
-	std/system/paths,
-	process = (#Process) = std/system/process,
-	(#Random) = std/system/random,
 )
 
 (
 	lock,
-	fetch,
 	relock,
-	project,
+	fetch,
+	read_lock,
 	directory_of,
 	manifest_in,
-	read_lock,
 	cache,
 )
 
@@ -40,121 +29,123 @@
 	replaced     = Array[(String, Array[resolution.#Requirement])],
 )
 
---- csharp pure
+--- csharp
 public static string Home() => System.Environment.GetFolderPath(System.Environment.SpecialFolder.UserProfile);
 
 --- i
-// Chooses the versions, records them in the lock, and keeps their files in the cache.
+// lock chooses the versions for the project that 'path' names, records them in its lock, and keeps their files in the
+// cache. It raises '#Refused' where no version of a package is what all that ask for it take, or a repository cannot
+// give what is asked.
 lock = (path : String) <- (
-	runner  : #Commands,
-	disk    : #Files,
-	numbers : #Random,
-	screen  : #Console,
-	host    : #Process,
-	foreign : #Foreign,
-	_       : #Fail[#Refused],
+	_ : #Commands,
+	_ : #Files,
+	_ : #Random,
+	_ : #Console,
+	_ : #Process,
+	_ : #Foreign,
+	_ : #Fail[#Refused],
 ) -> () {
 	directory = directory_of(path)
-	previous = read_lock(paths.join(directory, "i.lock")) <- (disk)
-	repositories.live(cache() <- (host), previous, () {
-		relock(directory, previous, previous) <- (disk, screen)
-	}) <- (runner, disk, numbers, screen, foreign)
+	previous = read_lock(paths.join(directory, "i.lock"))
+	repositories.live(cache(), previous, () { relock(directory, previous, previous) })
 }
 
-// Chooses the versions for what the program in 'directory' asks, keeping those of 'previous' where it can, records them,
-// and says what changed from 'before'.
+// relock chooses the versions for what the program in 'directory' asks, keeping those of 'previous' where it can,
+// records them, and says what changed from 'before'. It raises '#Refused' where the versions cannot be chosen.
 relock = (directory : String, previous : Array[locks.#Locked], before : Array[locks.#Locked]) <- (
-	_      : #Repositories,
-	disk   : #Files,
-	screen : #Console,
-	_      : #Fail[#Refused],
+	_ : #Repositories,
+	_ : #Files,
+	_ : #Console,
+	_ : #Fail[#Refused],
 ) -> () {
-	asked = project(directory) <- (disk)
-	chosen = resolution.resolve(asked.requirements, previous, asked.overrides, asked.replaced)
-	entries = arrays.map(chosen, (package : resolution.#Chosen) -> locks.#Locked {
+	asked = project(directory)
+	chosen = resolution.resolve(asked.requirements, previous, asked.overrides, replaced = asked.replaced)
+	entries = arrays.map(chosen, (package) {
 		locks.#Locked(
 			name      = package.name,
 			url       = package.url,
 			directory = package.directory,
-			version   = package.version |> (#Some(found)) { found.text } & (#None()) { "" },
+			version   = options.map(package.version, (version) { version.text }),
 			commit    = package.commit,
 			hash      = package.hash,
 		)
 	})
-	report(before, entries) <- (screen)
-	refusals.of_files(() { record(paths.join(directory, "i.lock"), entries) <- (disk) })
+	report(before, entries)
+	refusals.of_files(() { record(paths.join(directory, "i.lock"), entries) })
 }
 
 // Writes the lock, unless it says the same already, and removes it where there is nothing to record.
-record = (file : String, entries : Array[locks.#Locked]) <- (disk : #Files) -> () {
+record = (file : String, entries : Array[locks.#Locked]) <- (files : #Files) -> () {
 	text = locks.write(entries)
-	arrays.is_empty(entries)
-	|> (#True()) { disk.delete(file) }
-	 & (#False()) { @if(disk.exists(file) && disk.read(file) == text, (), disk.write(file, text)) }
+	@if(arrays.is_empty(entries), files.delete(file), {
+		@if(files.exists(file) && files.read(file) == text, (), files.write(file, text))
+	})
 }
 
-// Fetches what the lock records, and checks it against its hashes.
+// fetch fetches what the lock of the project that 'path' names records, and checks it against its hashes. It raises
+// '#Refused' where the project asks for packages of repositories but has no lock, or a repository does not give what
+// the lock records.
 fetch = (path : String) <- (
-	runner  : #Commands,
-	disk    : #Files,
-	numbers : #Random,
-	screen  : #Console,
-	host    : #Process,
-	foreign : #Foreign,
-	_       : #Fail[#Refused],
+	_     : #Commands,
+	files : #Files,
+	_     : #Random,
+	_     : #Console,
+	_     : #Process,
+	_     : #Foreign,
+	_     : #Fail[#Refused],
 ) -> () {
 	directory = directory_of(path)
-	asked = project(directory) <- (disk)
+	asked = project(directory)
 	file = paths.join(directory, "i.lock")
 	@if(
-		disk.exists(file) || arrays.is_empty(asked.requirements),
+		files.exists(file) || arrays.is_empty(asked.requirements),
 		(),
-		refusals.refuse("There is no " <> file <> ", which would say what to fetch. Run 'i lock'."),
+		refusals.refuse("There is no '" <> file <> "', which would say what to fetch. Run 'i lock'."),
 	)
-	entries = read_lock(file) <- (disk)
-	repositories.live(cache() <- (host), entries, () <- (source : #Repositories) {
-		arrays.each(entries, (entry : locks.#Locked) {
-			source.package(entry.url, entry.directory, entry.commit)
+	entries = read_lock(file)
+	repositories.live(cache(), entries, () <- (repositories : #Repositories) {
+		arrays.each(entries, (entry) {
+			repositories.package(entry.url, entry.directory, entry.commit)
 			|> (#Unusable(message = message)) { refusals.refuse(message) }
 			 & (package : #Package) {
 				@if(
 					package.name == entry.name,
 					(),
-					refusals.refuse("i.lock names '" <> entry.name <> "', and its repository has '" <> package.name <> "'."),
+					refusals.refuse("'i.lock' names '" <> entry.name <> "', and its repository has '" <> package.name <> "'."),
 				)
 			 }
 		})
-	}) <- (runner, disk, numbers, screen, foreign)
+	})
 }
 
-report = (before : Array[locks.#Locked], after : Array[locks.#Locked]) <- (screen : #Console) -> () {
-	arrays.each(after, (entry : locks.#Locked) {
-		old = arrays.find(before, (other : locks.#Locked) -> Bool { other.name == entry.name })
-		old
-		|> (#None()) { screen.write_error("Locked " <> entry.name <> " " <> at(entry) <> "\n") }
-		 & (#Some(found)) {
-			@if(
-				found.commit == entry.commit,
-				(),
-				screen.write_error("Changed " <> entry.name <> " from " <> at(found) <> " to " <> at(entry) <> "\n"),
-			)
+// Says on standard error what the new lock changes.
+report = (before : Array[locks.#Locked], after : Array[locks.#Locked]) <- (console : #Console) -> () {
+	arrays.each(after, (entry) {
+		arrays.find(before, (other) { other.name == entry.name })
+		|> (#None()) { console.write_error("Locked " <> entry.name <> " " <> label(entry) <> "\n") }
+		 & (#Some(old) ? old.commit != entry.commit) {
+			console.write_error("Changed " <> entry.name <> " from " <> label(old) <> " to " <> label(entry) <> "\n")
 		 }
+		 & (#Some(_)) { () }
 	})
-	arrays.each(before, (entry : locks.#Locked) {
-		kept = arrays.exists(after, (other : locks.#Locked) -> Bool { other.name == entry.name })
-		@if(kept, (), screen.write_error("Removed " <> entry.name <> " from i.lock\n"))
+	arrays.each(before, (entry) {
+		kept = arrays.exists(after, (other) { other.name == entry.name })
+		@if(kept, (), console.write_error("Removed " <> entry.name <> " from i.lock\n"))
 	})
 }
 
-at = (entry : locks.#Locked) -> String {
-	@if(entry.version == "", "commit " <> strings.take(entry.commit, 12), entry.version)
+// What the lock records of a package: its version, or the commit where no release names it.
+label = (entry : locks.#Locked) -> String {
+	options.default_value(entry.version, "commit " <> strings.take(entry.commit, 12))
 }
 
-read_lock = (file : String) <- (disk : #Files, _ : #Fail[#Refused]) -> Array[locks.#Locked] {
-	@if(disk.exists(file), locks.read(refusals.of_files(() { disk.read(file) }), file), arrays.of())
+// read_lock returns the packages that the lock in 'file' records, or none where there is no such file. It raises
+// '#Refused' where the lock cannot be read.
+read_lock = (file : String) <- (files : #Files, _ : #Fail[#Refused]) -> Array[locks.#Locked] {
+	@if(files.exists(file), locks.read(refusals.of_files(() { files.read(file) }), file), arrays.of())
 }
 
-// The directory of the project that a command names: a directory, or its 'i.toml'.
+// directory_of returns the directory of the project that a command names: a directory, or its 'i.toml'.
 directory_of = (path : String) -> String {
 	@if(paths.name(path) == "i.toml", {
 		above = paths.directory(path)
@@ -163,69 +154,69 @@ directory_of = (path : String) -> String {
 }
 
 // What the program in 'directory' asks of repositories.
-project = (directory : String) <- (disk : #Files, _ : #Fail[#Refused]) -> #Project {
-	root = manifest_in(directory) <- (disk)
-	(required, _) = local_requirements(directory, directory, root, root.overrides, arrays.of(paths.normalize(directory))) <- (disk)
-	replaced = arrays.flat_map(root.overrides, (entry : (String, manifests.Source)) -> Array[(String, Array[resolution.#Requirement])] {
-		entry.1
+project = (directory : String) <- (_ : #Files, _ : #Fail[#Refused]) -> #Project {
+	root = manifest_in(directory)
+	overrides = maps.from_array(root.overrides)
+	visited = sets.from_array(arrays.of(paths.normalize(directory)))
+	(required, _) = local_requirements(directory, directory, root, overrides, visited)
+	replaced = arrays.choose(root.overrides, ((name, source)) {
+		source
 		|> (manifests.#Local(path = path)) {
 			next = paths.normalize(paths.join(directory, path))
-			found = manifest_in(next) <- (disk)
-			(theirs, _) = local_requirements(directory, next, found, root.overrides, arrays.of(next)) <- (disk)
-			arrays.of((entry.0, theirs))
+			(theirs, _) = local_requirements(directory, next, manifest_in(next), overrides, sets.from_array(arrays.of(next)))
+			#Some((name, theirs))
 		}
-		 & (_) { arrays.of() }
+		 & (_) { #None() }
 	})
 	#Project(requirements = required, overrides = root.overrides, replaced = replaced)
 }
 
-manifest_in = (directory : String) <- (disk : #Files, _ : #Fail[#Refused]) -> manifests.#Manifest {
+// manifest_in returns the manifest in a directory. It raises '#Refused' where there is none, or it cannot be read.
+manifest_in = (directory : String) <- (files : #Files, _ : #Fail[#Refused]) -> manifests.#Manifest {
 	file = paths.join(directory, "i.toml")
-	@if(disk.exists(file), (), refusals.refuse("There is no " <> file <> "."))
-	manifests.manifest(refusals.of_files(() { disk.read(file) }), file)
+	@if(files.exists(file), (), refusals.refuse("There is no " <> file <> "."))
+	manifests.manifest(refusals.of_files(() { files.read(file) }), file)
 }
 
-// What a package in a directory, and the packages that it reaches by path, ask of repositories, and the directories that
-// are done, so that each is read once. An override of the root takes the place of a dependency, and its path starts at
-// the root.
+// What a package in a directory, and the packages that it reaches by path, ask of repositories, and the directories
+// that are done, so that each is read once. An override of the root takes the place of a dependency, and its path
+// starts at the root.
 local_requirements = (
 	root      : String,
 	directory : String,
 	manifest  : manifests.#Manifest,
-	overrides : Array[(String, manifests.Source)],
-	visited   : Array[String],
-) <- (disk : #Files, _ : #Fail[#Refused]) -> (Array[resolution.#Requirement], Array[String]) {
+	overrides : #Map[String, manifests.Source],
+	visited   : #Set[String],
+) <- (_ : #Files, _ : #Fail[#Refused]) -> (Array[resolution.#Requirement], #Set[String]) {
 	arrays.fold(manifest.dependencies, (arrays.of(), visited), (
-		(found : Array[resolution.#Requirement], done : Array[String]),
-		(name : String, declared : manifests.Source),
-	) -> (Array[resolution.#Requirement], Array[String]) {
-		replaced = arrays.find(overrides, (entry : (String, manifests.Source)) -> Bool { entry.0 == name })
-		(base, asked) = replaced |> (#Some(entry)) { (root, entry.1) } & (#None()) { (directory, declared) }
+		(found : Array[resolution.#Requirement], done : #Set[String]),
+		(name, declared),
+	) {
+		(base, asked) = maps.get(overrides, name)
+			|> (#Some(replacement)) { (root, replacement) }
+			 & (#None()) { (directory, declared) }
 		asked
 		|> (git : manifests.#Git) {
-			requirement = resolution.#Requirement(name = name, git = git, by = manifest.name, from = "")
+			requirement = resolution.#Requirement(name = name, git = git, by = manifest.name, from = #None())
 			(arrays.append(found, arrays.of(requirement)), done)
 		}
 		 & (manifests.#Local(path = path)) {
 			next = paths.normalize(paths.join(base, path))
-			arrays.contains(done, next)
-			|> (#True()) { (found, done) }
-			 & (#False()) {
-				child = manifest_in(next) <- (disk)
-				(more, after) = local_requirements(root, next, child, overrides, arrays.append(done, arrays.of(next))) <- (disk)
+			@if(sets.contains(done, next), (found, done), {
+				(more, after) = local_requirements(root, next, manifest_in(next), overrides, sets.add(done, next))
 				(arrays.append(found, more), after)
-			 }
+			})
 		 }
-		 & (_) { (found, done) }
+		 & (_ : manifests.#Toolchain | manifests.#NuGet | manifests.#Assembly) { (found, done) }
 	})
 }
 
-// The directory of the cache: that of the variable 'I_PACKAGES', which names an absolute path, or '.i/packages' in the
-// home directory.
-cache = () <- (host : #Process, _ : #Fail[#Refused]) -> String {
-	given = options.default_value(host.variable("I_PACKAGES"), "")
-	@if(given == "", paths.join(home(), ".i", "packages"), {
-		@if(paths.is_absolute(given), (), refusals.refuse("I_PACKAGES must be an absolute path, and '" <> given <> "' is not one."))
-		given
-	})
+// cache returns the directory of the cache: that of the variable 'I_PACKAGES', which names an absolute path, or
+// '.i/packages' in the home directory. It raises '#Refused' for a path that is not absolute.
+cache = () <- (process : #Process, _ : #Foreign, _ : #Fail[#Refused]) -> String {
+	process.variable("I_PACKAGES")
+	|> options.filter((path) { path != "" })
+	|> (#None()) { paths.join(home(), ".i", "packages") }
+	 & (#Some(path) ? paths.is_absolute(path)) { path }
+	 & (#Some(path)) { refusals.refuse("I_PACKAGES must be an absolute path, and '" <> path <> "' is not one.") }
 }

@@ -6,17 +6,6 @@
 (
 	(#Refused) = pm/refusals,
 	pm/versions,
-	std/collections/arrays,
-	(#Map) = std/collections/maps,
-	(if) = std/core,
-	json = (#InvalidJson, Json) = std/data/json,
-	std/data/regex,
-	std/data/strings,
-	(catch) = std/failures,
-	(csharp) = std/languages,
-	options = (#None, #Some, Option) = std/options,
-	(#Error, #Ok, Result) = std/results,
-	std/system/paths,
 )
 
 (
@@ -27,26 +16,34 @@
 	#Assembly(..),
 	Source,
 	#Manifest(..),
-	manifest,
 	document,
+	manifest,
 	is_address,
 	is_commit,
 	within,
 )
 
-// A package in a directory of a repository, at a range of versions or a commit.
+// A #Git is a package in a directory of a git repository, at a range of versions or a commit. 'directory' is "" for the
+// root of the repository.
 #Git = (url = String, directory = String, range = Option[String], commit = Option[String])
 
+// A #Local is the package in a directory, named by a path.
 #Local = (path = String)
 
+// A #Toolchain is a package that comes with the toolchain.
 #Toolchain = ()
 
+// A #NuGet is a NuGet package, at a range of versions.
 #NuGet = (range = String)
 
+// An #Assembly is a .NET assembly, named by a path.
 #Assembly = (path = String)
 
+// Source is where a dependency comes from.
 Source = #Git | #Local | #Toolchain | #NuGet | #Assembly
 
+// A #Manifest is what the package manager needs of an 'i.toml': the name of the package, and its dependencies and
+// overrides, in the order of their names.
 #Manifest = (name = String, dependencies = Array[(String, Source)], overrides = Array[(String, Source)])
 
 --- csharp pure
@@ -111,25 +108,32 @@ private static void WriteValue(Utf8JsonWriter writer, object value)
 }
 
 --- i
-// The tables of a TOML text, as JSON values. 'file' names the text in a refusal.
+// document returns the tables of a TOML text as JSON values. It raises '#Refused' where the text cannot be read; 'file'
+// names the text in the message.
 document = (text : String, file : String) <- (_ : #Fail[#Refused]) -> Json {
 	toml_to_json(text)
-	|> (#Error(message)) { refusals.refuse(file <> ": " <> message) }
+	|> (#Error(message)) { refusals.refuse("'" <> file <> "' is not valid TOML: " <> message) }
 	 & (#Ok(written)) {
 		catch(() { json.parse(written) })
 		|> (#Ok(value)) { value }
-		 & (#Error(#InvalidJson(message = message, ..))) { refusals.refuse(file <> ": " <> message) }
+		 & (#Error(json.#InvalidJson(message = message, ..))) {
+			refusals.refuse("'" <> file <> "' cannot be read: " <> message)
+		 }
 	 }
 }
 
-// The manifest that a text writes.
+// manifest returns the manifest that a text writes. It raises '#Refused' where the text is not TOML, has no valid name,
+// or names a dependency in a form that is not known; 'file' names the text in the message.
 manifest = (text : String, file : String) <- (_ : #Fail[#Refused]) -> #Manifest {
 	value = document(text, file)
 	name = json.get(value, "name")
 		|> (#Some(name : String)) { name }
-		 & (_) { refusals.refuse(file <> ": 'name' is required.") }
-	valid = regex.is_match(name, "^[a-z][A-Za-z0-9_]*$")
-	@if(valid, (), refusals.refuse(file <> ": '" <> name <> "' is not a valid package name."))
+		 & (_) { refusals.refuse("'" <> file <> "' has no 'name'.") }
+	@if(
+		regex.is_match(name, "^[a-z][A-Za-z0-9_]*$"),
+		(),
+		refusals.refuse("'" <> name <> "' in '" <> file <> "' is not a valid package name."),
+	)
 	#Manifest(name = name, dependencies = sources(value, "dependencies", file), overrides = sources(value, "overrides", file))
 }
 
@@ -138,50 +142,48 @@ sources = (value : Json, key : String, file : String) <- (_ : #Fail[#Refused]) -
 	json.get(value, key)
 	|> (#None()) { arrays.of() }
 	 & (#Some(table : #Map[String, Json])) {
-		entries = arrays.sort_by(maps.to_array(table), (entry : (String, Json)) { entry.0 })
-		arrays.map(entries, (entry : (String, Json)) -> (String, Source) { (entry.0, source(entry.0, entry.1, file)) })
+		arrays.map(maps.to_array(table), ((name, value)) { (name, source(name, value, file)) })
 	 }
-	 & (#Some(_)) { refusals.refuse(file <> ": '" <> key <> "' must be a table.") }
+	 & (#Some(_)) { refusals.refuse("In '" <> file <> "', '" <> key <> "' must be a table.") }
 }
 
 source = (name : String, value : Json, file : String) <- (_ : #Fail[#Refused]) -> Source {
-	invalid = () -> Never { refusals.refuse(file <> ": The dependency '" <> name <> "' has a form that is not known.") }
+	at = "The dependency '" <> name <> "' in '" <> file <> "' "
+	invalid = () -> Never { refusals.refuse(at <> "has a form that is not known.") }
 	value
 	|> (range : String) { #NuGet(range = range) }
 	 & (table : #Map[String, Json]) {
 		text = (key : String) -> Option[String] {
 			maps.get(table, key)
 			|> (#None()) { #None() }
-			 & (#Some(found : String)) { #Some(found) }
+			 & (#Some(written : String)) { #Some(written) }
 			 & (_) { invalid() }
 		}
 		(text("path"), text("assembly"), maps.get(table, "toolchain"), text("git"))
 		|> ((#Some(path), #None(), #None(), #None())) { #Local(path = path) }
 		 & ((#None(), #Some(path), #None(), #None())) { #Assembly(path = path) }
 		 & ((#None(), #None(), #Some(#True()), #None())) { #Toolchain() }
-		 & ((#None(), #None(), #None(), #Some(url))) { git(name, url, text("directory"), text("version"), text("commit"), file) }
+		 & ((#None(), #None(), #None(), #Some(url))) { git(url, text("directory"), text("version"), text("commit"), at) }
 		 & (_) { invalid() }
 	 }
 	 & (_) { invalid() }
 }
 
+// The dependency on a git repository. 'at' names it at the start of a message.
 git = (
-	name      : String,
 	url       : String,
 	directory : Option[String],
 	range     : Option[String],
 	commit    : Option[String],
-	file      : String,
+	at        : String,
 ) <- (_ : #Fail[#Refused]) -> #Git {
-	at = file <> ": The dependency '" <> name <> "' "
 	@if(is_address(url), (), refusals.refuse(at <> "has no address of a git repository, such as 'https://host/path'."))
-	inside = directory
-		|> (#None()) { "" }
-		 & (#Some(path)) {
-			within("", path)
-			|> (#Some(found)) { @if(found == "", refusals.refuse(at <> "has a 'directory' that is not in the repository."), found) }
-			 & (#None()) { refusals.refuse(at <> "has a 'directory' that is not in the repository.") }
-		 }
+	inside = options.map(directory, (path) {
+		within("", path)
+		|> (#Some(inner) ? inner != "") { inner }
+		 & (_) { refusals.refuse(at <> "has a 'directory' that is not in the repository.") }
+	})
+	|> options.default_value("")
 	(range, commit)
 	|> ((#Some(written), #None())) {
 		versions.range(written)
@@ -198,7 +200,8 @@ git = (
 	 & (_) { refusals.refuse(at <> "needs a 'version' or a 'commit', and not both.") }
 }
 
-// An address that git can clone from. A user or a host that starts with '-' could be read as an option of a program.
+// is_address reports whether git can clone from the text. A user or a host that starts with '-' could be read as an
+// option of a program.
 is_address = (text : String) -> Bool {
 	regex.is_match(
 		text,
@@ -206,10 +209,11 @@ is_address = (text : String) -> Bool {
 	)
 }
 
-// The full hash of a commit, which is that of SHA-1 or of SHA-256.
+// is_commit reports whether the text is the full hash of a commit, which is that of SHA-1 or of SHA-256.
 is_commit = (text : String) -> Bool { regex.is_match(text, "^([0-9a-f]{40}|[0-9a-f]{64})$") }
 
-// The directory that 'path' names from 'directory', or nothing if it is not in the directory that both start in.
+// within returns the directory that 'path' names from 'directory', or nothing if it is not in the directory that both
+// start in.
 within = (directory : String, path : String) -> Option[String] {
 	joined = paths.normalize(@if(directory == "", path, directory <> "/" <> path))
 	outside = paths.is_absolute(path) || strings.contains(path, ":") || joined == ".." || strings.starts_with(joined, "../")

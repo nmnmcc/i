@@ -6,8 +6,6 @@
 
 (
 	postgresql/postgresql,
-	(#Null) = std/data/json,
-	(#Busy, #Mismatch, #Rejected, #Sql, #Unreachable, #Violation, SqlError) = std/sql,
 	std/sql/drivers,
 )
 
@@ -45,12 +43,15 @@ with_server = (body : () <- (#Fail[SqlError | String], #Sql, #Clock, testing.#Te
 	on_server((url) { postgresql.open(url, body) })
 }
 
-kind =
-	  (_ : #Busy) { "busy" }
-	& (#Violation(constraint, ..)) -> String { constraint }
-	& (_ : #Rejected) { "rejected" }
-	& (_ : #Unreachable) { "unreachable" }
-	& (_ : #Mismatch) { "mismatch" }
+kind : (SqlError) -> String =
+	  (_ : sql.#Busy) { "busy" }
+	& (sql.#Violation(constraint, ..)) { constraint }
+	& (_ : sql.#Rejected) { "rejected" }
+	& (_ : sql.#Unreachable) { "unreachable" }
+	& (_ : sql.#Mismatch) { "mismatch" }
+
+// The kind of the failure of what a task did, or "" where it succeeded.
+outcome_kind : [A](Result[A, SqlError]) -> String = (#Ok(_)) { "" } & (#Error(problem)) { kind(problem) }
 
 value = (expression : String) { arrays.concat(sql.rows("select " <> expression)) |> arrays.first }
 
@@ -77,7 +78,7 @@ each_type_has_a_value = () {
 				("'infinity'::timestamptz", "infinity"),
 				("'1 day 2 hours'::interval", "P1DT2H"),
 				("'6F1C1D9E-2C0F-4B43-9D5B-0A4A5D1F7C11'::uuid", "6f1c1d9e-2c0f-4b43-9d5b-0a4a5d1f7c11"),
-				("null::integer", #Null()),
+				("null::integer", json.#Null()),
 			),
 			((expression, expected)) { testing.equal(value(expression), #Some(expected)) },
 		)
@@ -87,8 +88,8 @@ each_type_has_a_value = () {
 			db.script("set local bytea_output = 'escape'")
 			testing.equal(value("'\\x005c41ff'::bytea"), #Some(bytes.from_array(arrays.of(0, 92, 65, 255))))
 		})
-		found = sql.first(@schemas.of((day = schemas.string, at = time.schema)), "select current_date as day, now() as at")
-		testing.check(options.is_some(found), "There is no row.")
+		row = sql.first(@schemas.of((day = schemas.string, at = time.schema)), "select current_date as day, now() as at")
+		testing.check(options.is_some(row), "There is no row.")
 	})
 }
 
@@ -113,15 +114,16 @@ a_question_mark_is_a_parameter_only_in_a_statement = () {
 
 a_failed_statement_ends_its_transaction = () {
 	with_server(() <- (db : #Sql) {
-		said = testing.raises(() {
+		refused = testing.raises(() {
 			db.transaction(() {
 				_ = catch(() { sql.rows("select 1 / 0") })
 				sql.rows("select 1")
 			})
 		})
-		testing.equal(kind(said), "rejected")
+		testing.equal(kind(refused), "rejected")
 		// A function that does not look at the failure does not succeed.
-		testing.equal(kind(testing.raises(() { db.transaction(() { catch(() { sql.rows("select 1 / 0") }) }) })), "rejected")
+		unnoticed = testing.raises(() { db.transaction(() { catch(() { sql.rows("select 1 / 0") }) }) })
+		testing.equal(kind(unnoticed), "rejected")
 		testing.equal(value("1"), #Some(1))
 	})
 }
@@ -133,7 +135,7 @@ a_transaction_that_loses_is_busy = () {
 		second = queues.unbounded[()]()
 		add = (x : Int) { sql.execute("update driver_race set n = n + 1 where x = ?", x).changed }
 		// Each holds the row that the other one wants.
-		ended = tasks.both(
+		(one, other) = tasks.both(
 			() {
 				catch(() {
 					db.transaction(() {
@@ -155,9 +157,8 @@ a_transaction_that_loses_is_busy = () {
 				})
 			},
 		)
-		kinds = arrays.of(ended.0, ended.1) |> arrays.map((outcome) { outcome |> (#Ok(_)) { "" } & (#Error(problem)) { kind(problem) } })
-		testing.equal(arrays.sort(kinds), arrays.of("", "busy"))
-		_ = tasks.both(
+		testing.equal(arrays.sort(arrays.of(outcome_kind(one), outcome_kind(other))), arrays.of("", "busy"))
+		(_, waited) = tasks.both(
 			() {
 				db.transaction(() {
 					_ = add(1)
@@ -168,10 +169,12 @@ a_transaction_that_loses_is_busy = () {
 			},
 			() {
 				_ = first.take()
-				testing.equal(kind(testing.raises(() { sql.rows("select x from driver_race where x = 1 for update nowait") })), "busy")
+				refused = catch(() { sql.rows("select x from driver_race where x = 1 for update nowait") })
 				second.offer(())
+				refused
 			},
 		)
+		testing.equal(outcome_kind(waited), "busy")
 		db.script("drop table driver_race")
 	})
 }
@@ -180,12 +183,12 @@ a_prepared_statement_sees_a_changed_table = () {
 	with_server(() <- (db : #Sql) {
 		db.script("drop table if exists driver_change; create table driver_change (x integer); insert into driver_change values (1)")
 		read = () { sql.rows("select * from driver_change") }
-		arrays.each(arrays.range(0, 5), (_) { testing.equal(read(), arrays.of(arrays.of(1))) })
+		testing.equal(arrays.init(5, (_) { read() }), arrays.repeat(arrays.of(arrays.of(1)), 5))
 		db.script("alter table driver_change alter column x type text")
-		testing.equal(read(), arrays.of(arrays.of("1")))
-		arrays.each(arrays.range(0, 5), (_) { testing.equal(read(), arrays.of(arrays.of("1"))) })
+		// The statement that was prepared before the change, and then those that are prepared anew.
+		testing.equal(arrays.init(6, (_) { read() }), arrays.repeat(arrays.of(arrays.of("1")), 6))
 		db.script("drop table driver_change")
-		arrays.each(arrays.range(0, 5), (_) { testing.equal(value("2"), #Some(2)) })
+		testing.equal(arrays.init(5, (_) { value("2") }), arrays.repeat(#Some(2), 5))
 		db.script("deallocate all")
 		testing.equal(value("2"), #Some(2))
 	})
@@ -193,20 +196,23 @@ a_prepared_statement_sees_a_changed_table = () {
 
 a_statement_need_not_be_prepared = () {
 	on_server((url) {
-		names = (prepared : Bool) {
+		// The statements that the server has prepared after a connection has run one five times.
+		prepared_count = (prepared : Bool) {
 			postgresql.open(url, () {
-				arrays.each(arrays.range(0, 5), (n) { testing.equal(sql.rows("select ? + 1", n), arrays.of(arrays.of(n + 1))) })
+				sums = arrays.init(5, (n) { sql.rows("select ? + 1", n) })
+				testing.equal(sums, arrays.init(5, (n) { arrays.of(arrays.of(n + 1)) }))
 				sql.first(schemas.int, "select count(*) from pg_prepared_statements where statement like 'select $1 + 1'")
 			}, connections = 1, prepared = prepared)
 		}
-		testing.equal((names(#True()), names(#False())), (#Some(1), #Some(0)))
+		testing.equal(prepared_count(prepared = #True()), #Some(1))
+		testing.equal(prepared_count(prepared = #False()), #Some(0))
 	})
 }
 
 a_lost_connection_is_replaced = () {
 	with_server(() {
-		ended = testing.raises(() { sql.rows("select pg_terminate_backend(pg_backend_pid())") })
-		testing.equal(kind(ended), "unreachable")
+		refused = testing.raises(() { sql.rows("select pg_terminate_backend(pg_backend_pid())") })
+		testing.equal(kind(refused), "unreachable")
 		testing.equal(value("1"), #Some(1))
 	})
 }
@@ -235,8 +241,8 @@ a_database_that_cannot_be_reached_is_a_failure = () {
 				"postgresql://localhost/test?connect_timeout=soon",
 			),
 			(wrong) {
-				said = testing.raises(() { postgresql.open(wrong, () { sql.rows("select 1") }) })
-				testing.equal(kind(said), "unreachable")
+				refused = testing.raises(() { postgresql.open(wrong, () { sql.rows("select 1") }) })
+				testing.equal(kind(refused), "unreachable")
 			},
 		)
 	})

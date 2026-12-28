@@ -5,16 +5,7 @@
 
 (
 	(#Refused) = pm/refusals,
-	std/collections/arrays,
-	(if) = std/core,
-	std/data/regex,
-	std/data/schemas,
-	std/data/strings,
-	(catch) = std/failures,
-	options = (#None, #Some) = std/options,
-	(#Error, #Ok) = std/results,
-	commands = (#Command, #Commands, #NotStarted) = std/system/commands,
-	process  = (#Process) = std/system/process,
+	(#Commands) = std/system/commands,
 )
 
 (
@@ -23,21 +14,20 @@
 	live,
 )
 
-// A package of the sources, under the name that they give it, with its versions.
+// A #Found is a package of the sources, under the name that they give it, with its versions.
 #Found = (id = String, versions = Array[String])
 
+// #Sources are the NuGet sources of a project.
 #Sources = (
 	// The versions of the package of a name, with its pre-releases, or a refusal if no source has it.
 	versions = (id : String) <- (#Fail[#Refused]) -> #Found,
 )
 
-// The sources that 'dotnet' finds from 'directory'. 'DOTNET_HOST_PATH' names the 'dotnet' that runs the program, which
-// need not be on the path.
-live = [A, N](directory : String, body : () <- (..N, #Sources) -> A) <- (runner : #Commands, around : #Process) -> A {
-	dotnet = around.variable("DOTNET_HOST_PATH") |> options.default_value("dotnet")
-	body() <- (#Sources(
-		versions = (id : String) <- (_ : #Fail[#Refused]) -> #Found { search(dotnet, directory, id) <- (runner) },
-	))
+// live returns the sources that 'dotnet' finds from 'directory'. 'DOTNET_HOST_PATH' names the 'dotnet' that runs the
+// program, which need not be on the path.
+live = (directory : String) <- (runner : #Commands, process : #Process) -> #Sources {
+	dotnet = process.variable("DOTNET_HOST_PATH") |> options.default_value("dotnet")
+	#Sources(versions = (id) { search(dotnet, directory, id) <- (runner) })
 }
 
 problem = @schemas.of((text = schemas.string))
@@ -63,28 +53,36 @@ search = (dotnet : String, directory : String, id : String) <- (runner : #Comman
 		(),
 		refusals.refuse("'" <> id <> "' is not a name of a NuGet package."),
 	)
-	command = #Command(
+	command = commands.#Command(
 		program   = dotnet,
 		arguments = arrays.of("package", "search", id, "--exact-match", "--prerelease", "--format", "json"),
 		directory = directory,
 		variables = arrays.of(("DOTNET_NOLOGO", "1")),
 	)
 	finished = catch(() { runner.run(command, "") })
-		|> (#Ok(done)) { done }
-		 & (#Error(_ : #NotStarted)) { refusals.refuse("dotnet was not found. Install it and make sure that it is on the path.") }
-	@if(finished.status == 0, (), refusals.refuse("'dotnet package search' failed:\n" <> strings.trim(finished.output <> finished.errors)))
-	found = catch(() { schemas.parse(answer, finished.output) })
-		|> (#Ok(decoded)) { decoded }
-		 & (#Error(_)) { refusals.refuse("'dotnet package search' wrote what is not its JSON:\n" <> strings.trim(finished.output)) }
-	packages = arrays.flat_map(found.search_result, (one) { one.packages })
-	problems = arrays.flat_map(found.search_result, (one) {
-		options.to_array(one.problems) |> arrays.concat() |> arrays.map((said) { said.text })
+		|> (#Ok(finished)) { finished }
+		 & (#Error(commands.#NotStarted(..))) {
+			refusals.refuse("The program '" <> dotnet <> "' was not found. Install it and make sure that it is on the path.")
+		 }
+	@if(
+		finished.status == 0,
+		(),
+		refusals.refuse("'dotnet package search' failed:\n" <> strings.trim(finished.output <> finished.errors)),
+	)
+	searched = catch(() { schemas.parse(answer, finished.output) })
+		|> (#Ok(searched)) { searched }
+		 & (#Error(_ : json.#InvalidJson | schemas.#Invalid)) {
+			refusals.refuse("'dotnet package search' wrote what is not its JSON:\n" <> strings.trim(finished.output))
+		 }
+	packages = arrays.flat_map(searched.search_result, (result) { result.packages })
+	problems = arrays.flat_map(searched.search_result, (result) {
+		arrays.map(options.to_array(result.problems) |> arrays.concat, (problem) { problem.text })
 	})
 	// A source that fails could have newer versions, and restoring the project would fail on it as well.
 	@if(arrays.is_empty(problems), (), refusals.refuse("Searching for '" <> id <> "' failed. " <> strings.join(problems, " ")))
 	arrays.first(packages)
 	|> (#None()) { refusals.refuse("No source of nuget.config has a package '" <> id <> "'.") }
 	 & (#Some(first)) {
-		#Found(id = first.id, versions = arrays.distinct(arrays.map(packages, (one) { one.version })))
+		#Found(id = first.id, versions = arrays.distinct(arrays.map(packages, (package) { package.version })))
 	 }
 }

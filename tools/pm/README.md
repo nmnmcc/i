@@ -81,17 +81,22 @@ path, and every project shares it.
 | [`main`](src/main.i) | the commands: procedures of `std/rpc`, from which `std/rpc/cli` makes the command line |
 | [`commands/locking`](src/commands/locking.i) | `lock` and `fetch`, and what a program asks of repositories |
 | [`commands/editing`](src/commands/editing.i) | `add`, `remove`, and `update` |
+| [`commands/editing/dependencies`](src/commands/editing/dependencies.i) | the changes of `i.toml` and the lock that they make |
 | [`commands/listing`](src/commands/listing.i) | `list` and `why` |
-| [`commands/upgrading`](src/commands/upgrading.i) | `upgrade`, which runs the installer of the latest release |
+| [`commands/listing/graphs`](src/commands/listing/graphs.i) | the packages of a build, and what takes each of them |
+| [`commands/upgrading`](src/commands/upgrading.i) | `upgrade`, of the i that the installer installed |
+| [`commands/upgrading/installations`](src/commands/upgrading/installations.i) | a release, installed by the installer of the latest one |
 | [`specs`](src/specs.i) | what `i add` takes |
 | [`edits`](src/edits.i) | changes of `i.toml` that keep its comments and layout |
 | [`nuget`](src/nuget.i) | versions of NuGet packages, from `dotnet package search`; a service |
 | [`resolution`](src/resolution.i) | which version of each package a build takes |
 | [`repositories`](src/repositories.i) | releases and files of git repositories, and the cache; a service |
+| [`repositories/package_files`](src/repositories/package_files.i) | which files a package can have, and their hash |
 | [`manifests`](src/manifests.i) | the parts of `i.toml` that the package manager needs |
 | [`locks`](src/locks.i) | `i.lock` |
 | [`versions`](src/versions.i) | versions, and the ranges of npm |
 | [`refusals`](src/refusals.i) | why a command refuses |
 
-`i test tools/pm` runs the tests of the modules, which give the resolver repositories of their own. The tests with real
-repositories are in [`tests/I.Tests/PackageTests.fs`](../../tests/I.Tests/PackageTests.fs).
+`i test tools/pm` runs the tests of the modules. They need no network: doubles stand in for git, `dotnet`, the NuGet
+sources, and the release server, and the resolver gets repositories of its own. The tests with real repositories are in
+[`tests/I.Tests/PackageTests.fs`](../../tests/I.Tests/PackageTests.fs).

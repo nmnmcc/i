@@ -1,13 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-i-runtime-exception
 // See RUNTIME-EXCEPTION for the additional permission for your programs.
 
-// These tests need a database that is only for them, whose URL is in the environment variable 'I_MYSQL', and another one
-// of MariaDB in 'I_MARIADB'. They are skipped without them.
+// These tests need a database that is only for them, whose URL is in the environment variable 'I_MYSQL', and another
+// one of MariaDB in 'I_MARIADB'. They are skipped without them.
 
 (
 	mysql/mysql,
-	(#Null) = std/data/json,
-	(#Busy, #Mismatch, #Rejected, #Sql, #Unreachable, #Violation, SqlError) = std/sql,
 	std/sql/drivers,
 )
 
@@ -48,12 +46,15 @@ with_servers = (body : () <- (#Fail[SqlError | String], #Sql, #Clock, testing.#T
 	on_servers((url) { mysql.open(url, body) })
 }
 
-kind =
-	  (_ : #Busy) { "busy" }
-	& (#Violation(constraint, ..)) -> String { constraint }
-	& (_ : #Rejected) { "rejected" }
-	& (_ : #Unreachable) { "unreachable" }
-	& (_ : #Mismatch) { "mismatch" }
+kind : (SqlError) -> String =
+	  (_ : sql.#Busy) { "busy" }
+	& (sql.#Violation(constraint, ..)) { constraint }
+	& (_ : sql.#Rejected) { "rejected" }
+	& (_ : sql.#Unreachable) { "unreachable" }
+	& (_ : sql.#Mismatch) { "mismatch" }
+
+// The kind of the failure of what a task did, or "" where it succeeded.
+outcome_kind : [A](Result[A, SqlError]) -> String = (#Ok(_)) { "" } & (#Error(problem)) { kind(problem) }
 
 value = (expression : String) { arrays.concat(sql.rows("select " <> expression)) |> arrays.first }
 
@@ -84,16 +85,17 @@ each_type_has_a_value = () {
 			("datetime", "'2026-12-24 18:30:00'", "2026-12-24T18:30:00Z"),
 			("datetime(6)", "'2026-12-24 18:30:00.123456'", "2026-12-24T18:30:00.123456Z"),
 			("timestamp(3) null", "'2026-12-24 18:30:00.5'", "2026-12-24T18:30:00.5Z"),
-			("int", "null", #Null()),
+			("int", "null", json.#Null()),
 		)
 		testing.each(types, ((type, literal, expected)) {
 			db.script("drop table if exists driver_type; create table driver_type (x " <> type <> "); insert into driver_type values (" <> literal <> ")")
 			// A statement that comes again is prepared, and its results have another format.
-			arrays.each(arrays.range(0, 3), (_) { testing.equal(sql.rows("select x from driver_type"), arrays.of(arrays.of(expected))) })
+			rows = arrays.init(3, (_) { sql.rows("select x from driver_type") })
+			testing.equal(rows, arrays.repeat(arrays.of(arrays.of(expected)), 3))
 		})
 		db.script("drop table driver_type")
-		found = sql.first(@schemas.of((day = schemas.string, at = time.schema)), "select current_date as day, now(3) as at")
-		testing.check(options.is_some(found), "There is no row.")
+		row = sql.first(@schemas.of((day = schemas.string, at = time.schema)), "select current_date as day, now(3) as at")
+		testing.check(options.is_some(row), "There is no row.")
 	})
 }
 
@@ -112,7 +114,8 @@ a_question_mark_is_a_parameter_only_in_a_statement = () {
 				("select concat(?, 1--1)", "a2"),
 			),
 			((statement, expected)) {
-				arrays.each(arrays.range(0, 3), (_) { testing.equal(sql.rows(statement, "a"), arrays.of(arrays.of(expected))) })
+				rows = arrays.init(3, (_) { sql.rows(statement, "a") })
+				testing.equal(rows, arrays.repeat(arrays.of(arrays.of(expected)), 3))
 			},
 		)
 	})
@@ -122,24 +125,32 @@ a_value_is_the_same_whether_it_is_prepared = () {
 	on_servers((url) {
 		read = (prepared : Bool) {
 			mysql.open(url, () {
-				arrays.map(arrays.range(0, 3), (_) {
-					sql.rows("select ?, ?, ?, ?, ?, ?", 1, 0.1, -2.5, "it's \\ \"?\"", bytes.from_array(arrays.of(0, 39, 92, 255)), #Null())
+				arrays.init(3, (_) {
+					sql.rows(
+						"select ?, ?, ?, ?, ?, ?",
+						1,
+						0.1,
+						-2.5,
+						"it's \\ \"?\"",
+						bytes.from_array(arrays.of(0, 39, 92, 255)),
+						json.#Null(),
+					)
 				})
 			}, connections = 1, prepared = prepared)
 		}
-		row = arrays.of(1, 0.1, -2.5, "it's \\ \"?\"", bytes.from_array(arrays.of(0, 39, 92, 255)), #Null())
-		testing.equal(read(#True()), arrays.of(arrays.of(row), arrays.of(row), arrays.of(row)))
-		testing.equal(read(#False()), read(#True()))
+		row = arrays.of(1, 0.1, -2.5, "it's \\ \"?\"", bytes.from_array(arrays.of(0, 39, 92, 255)), json.#Null())
+		testing.equal(read(prepared = #True()), arrays.repeat(arrays.of(row), 3))
+		testing.equal(read(prepared = #False()), read(prepared = #True()))
 	})
 }
 
 a_change_of_a_table_ends_its_transaction = () {
 	with_servers(() <- (db : #Sql) {
 		db.script("drop table if exists driver_change")
-		said = testing.raises(() { db.transaction(() { db.script("create table driver_change (x integer)") }) })
+		refused = testing.raises(() { db.transaction(() { db.script("create table driver_change (x integer)") }) })
 		testing.equal(
-			said,
-			#Rejected(message = "The transaction did not happen as a whole, because a statement such as 'create table' ended it."),
+			refused,
+			sql.#Rejected(message = "The transaction did not happen as a whole, because a statement such as 'create table' ended it."),
 		)
 		db.transaction(() { db.script("insert into driver_change values (1)") })
 		testing.equal(value("count(*) from driver_change"), #Some(1))
@@ -163,7 +174,7 @@ a_deadlock_undoes_a_transaction = () {
 				add(3)
 			})
 		}
-		ended = tasks.both(
+		(one, other) = tasks.both(
 			() {
 				catch(() {
 					worker(1, 2, () { first.offer(()) }, () {
@@ -181,8 +192,7 @@ a_deadlock_undoes_a_transaction = () {
 				})
 			},
 		)
-		kinds = arrays.of(ended.0, ended.1) |> arrays.map((outcome) { outcome |> (#Ok(_)) { "" } & (#Error(problem)) { kind(problem) } })
-		testing.equal(arrays.sort(kinds), arrays.of("", "busy"))
+		testing.equal(arrays.sort(arrays.of(outcome_kind(one), outcome_kind(other))), arrays.of("", "busy"))
 		// The one that has won did all of its work, and the other one none.
 		testing.equal(sql.rows("select n from driver_race order by x"), arrays.of(arrays.of(1), arrays.of(1), arrays.of(1)))
 		db.script("drop table driver_race")
@@ -194,7 +204,7 @@ a_lock_can_be_busy = () {
 		db.script("drop table if exists driver_lock; create table driver_lock (x integer primary key); insert into driver_lock values (1)")
 		held = queues.unbounded[()]()
 		seen = queues.unbounded[()]()
-		_ = tasks.both(
+		(_, (refused, alive)) = tasks.both(
 			() {
 				db.transaction(() {
 					_ = sql.rows("select x from driver_lock for update")
@@ -205,14 +215,17 @@ a_lock_can_be_busy = () {
 			},
 			() {
 				_ = held.take()
-				db.transaction(() {
-					testing.equal(kind(testing.raises(() { sql.rows("select x from driver_lock for update nowait") })), "busy")
+				answered = db.transaction(() {
+					refused = catch(() { sql.rows("select x from driver_lock for update nowait") })
 					// The transaction goes on.
-					testing.equal(value("1"), #Some(1))
+					(refused, value("1"))
 				})
 				seen.offer(())
+				answered
 			},
 		)
+		testing.equal(outcome_kind(refused), "busy")
+		testing.equal(alive, #Some(1))
 		db.script("drop table driver_lock")
 	})
 }
@@ -222,11 +235,11 @@ texts_are_equal_if_they_have_the_same_characters = () {
 		words = @orm.table("driver_word", (text = schemas.string |> schemas.max_length(20), more = schemas.string), key = "id")
 		db.script("drop table if exists driver_word")
 		orm.create(words.all, orm.unique(words.text))
-		given = arrays.of("a", "A", "á", "a ", "\\", "'")
-		orm.insert_all(words.all, arrays.map(given, (text) { (text = text, more = text) }))
-		arrays.each(given, (text) {
-			testing.equal(orm.count(orm.from(words.all) |> orm.where(orm.eq(words.text, text))), 1)
-			testing.equal(orm.count(orm.from(words.all) |> orm.where(orm.eq(words.more, text))), 1)
+		spellings = arrays.of("a", "A", "á", "a ", "\\", "'")
+		orm.insert_all(words.all, arrays.map(spellings, (text) { (text = text, more = text) }))
+		testing.each(spellings, (spelling) {
+			testing.equal(orm.count(orm.from(words.all) |> orm.where(orm.eq(words.text, spelling))), 1)
+			testing.equal(orm.count(orm.from(words.all) |> orm.where(orm.eq(words.more, spelling))), 1)
 		})
 		testing.equal(value("'a' = 'A'"), #Some(0))
 		db.script("drop table driver_word")
@@ -269,8 +282,8 @@ a_database_that_cannot_be_reached_is_a_failure = () {
 				"mysql://localhost/test?ssl-mode=SOMETIMES",
 			),
 			(wrong) {
-				said = testing.raises(() { mysql.open(wrong, () { sql.rows("select 1") }) })
-				testing.equal(kind(said), "unreachable")
+				refused = testing.raises(() { mysql.open(wrong, () { sql.rows("select 1") }) })
+				testing.equal(kind(refused), "unreachable")
 			},
 		)
 	})

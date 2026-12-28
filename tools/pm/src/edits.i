@@ -3,10 +3,6 @@
 // Edits of 'i.toml' that leave all that they do not change as it is: its comments, its order, and its spacing.
 
 (
-	(csharp) = std/languages,
-)
-
-(
 	set,
 	remove,
 	is_inline,
@@ -19,7 +15,7 @@ using System.Linq;
 using Tomlyn.Parsing;
 using Tomlyn.Syntax;
 
-// The manifest 'text' with the dependency 'name' of [dependencies] as 'value', which is written in TOML.
+// set returns the manifest 'text' with the dependency 'name' of [dependencies] as 'value', which is written in TOML.
 public static string Set(string text, string name, string value)
 {
     var document = SyntaxParser.Parse(text, "i.toml", true);
@@ -47,14 +43,14 @@ public static string Set(string text, string name, string value)
     return before + line + without.Substring(at);
 }
 
-// The manifest 'text' without the dependency 'name' of [dependencies].
+// remove returns the manifest 'text' without the dependency 'name' of [dependencies].
 public static string Remove(string text, string name)
 {
     var document = SyntaxParser.Parse(text, "i.toml", true);
     return Without(text, Items(Dependencies(document), name).Cast<SyntaxNode>().Concat(TablesOf(document, name)).ToList());
 }
 
-// Whether 'dependencies' is written as a value of the manifest, which this module does not edit.
+// is_inline reports whether 'dependencies' is written as a value of the manifest, which this module does not edit.
 public static bool IsInline(string text) =>
     SyntaxParser.Parse(text, "i.toml", true).KeyValues.Any(pair => Parts(pair.Key)[0] == "dependencies");
 
@@ -98,9 +94,3 @@ static string Without(string text, List<SyntaxNode> nodes)
 // A bare key, or a quoted one where the name has characters that a bare key does not take.
 static string Key(string name) =>
     name.All(c => char.IsAsciiLetterOrDigit(c) || c == '_' || c == '-') ? name : "\"" + name + "\"";
-
---- i
-// The region defines:
-// set(text, name, value) - the manifest with the dependency 'name' as 'value', which is TOML.
-// remove(text, name) - the manifest without the dependency 'name'.
-// is_inline(text) - whether 'dependencies' is a value, which cannot be edited here.
