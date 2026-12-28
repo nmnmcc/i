@@ -4,7 +4,7 @@
     <AssemblyName>i</AssemblyName>
   </PropertyGroup>
   <PropertyGroup>
-    <Version>0.1.0</Version>
+    <Version>0.2.0</Version>
   </PropertyGroup>
   <!-- A release, which 'tools/package.sh' builds, is compiled ahead of time (ReadyToRun), so that it starts faster. The
        installer puts each version into '<home>/versions/<version>' and the .NET SDK into '<home>/dotnet', where the
