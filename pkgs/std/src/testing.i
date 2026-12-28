@@ -114,9 +114,12 @@ public static async ValueTask<Option<End>> Attempt<E, A, B>(
     Option<long> limit, Func<Func<E, A>, Func<string, B>, ValueTask> body, [Need] Foreign foreign)
 {
     var tag = new object();
-    var fiber = new Fiber(async () => await body(
-        value => throw new Ended(tag, value, false),
-        message => throw new Ended(tag, message, true)));
+    Unheard unheard = null;
+    var fiber = new Fiber(async () =>
+    {
+        unheard = Unheard.Listen();
+        await body(value => throw new Ended(tag, value, false), message => throw new Ended(tag, message, true));
+    });
     Exception error;
     using (Fiber.Cancellation.Register(fiber.Cancel))
     {
@@ -132,7 +135,12 @@ public static async ValueTask<Option<End>> Attempt<E, A, B>(
         }
         error = await Settled(ending);
     }
-    if (error == null) return new Some<End>(new Passed());
+    if (error == null)
+        return new Some<End>(unheard.Messages is { Length: > 0 } failures
+            ? new Failed(
+                string.Join("\n", failures.Select(found => $"A task failed, and nothing was waiting for it: {found}")),
+                () => [])
+            : new Passed());
     // Finding the places takes longer than most tests, so it is left to the report.
     ImmutableArray<string> Places()
     {

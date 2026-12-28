@@ -157,6 +157,9 @@ public static (Func<ValueTask<A>>, Func<ValueTask>) Launch<A>(
 {
     A result = default;
     var awaited = false;
+    // Decides together with 'awaited' whether anything has heard of a failure.
+    var gate = new object();
+    var unheard = Unheard.Current;
     Action<bool> ended = null;
     var home = Bubble.Current;
     var fiber = new Fiber(async () =>
@@ -166,8 +169,16 @@ public static (Func<ValueTask<A>>, Func<ValueTask>) Launch<A>(
             Fiber.Current.ThrowIfCancelled();
             result = await body();
             if (!Volatile.Read(ref awaited) && await failure(result) is { Length: > 0 } found)
-                // With the line ending of i, which is that of 'print_error' on every system.
-                Console.Error.Write($"A task failed, and nothing was waiting for it: {found}\n");
+                lock (gate)
+                {
+                    if (!awaited)
+                    {
+                        // A test fails with it, unless something waits for the task before the test ends.
+                        if (unheard != null) unheard.Add(gate, found);
+                        // With the line ending of i, which is that of 'print_error' on every system.
+                        else Console.Error.Write($"A task failed, and nothing was waiting for it: {found}\n");
+                    }
+                }
         }
         catch (Exception e)
         {
@@ -193,7 +204,11 @@ public static (Func<ValueTask<A>>, Func<ValueTask>) Launch<A>(
     return (
         async () =>
         {
-            Volatile.Write(ref awaited, true);
+            lock (gate)
+            {
+                Volatile.Write(ref awaited, true);
+                unheard?.Remove(gate);
+            }
             await End(Fiber.Cancellation);
             return fiber.Ended.IsCanceled ? await cancelled() : result;
         },

@@ -971,8 +971,10 @@ services that the last parameter of `case` of `std/testing` lists. Running the t
 definitions in order. Instead of calling `main` (Section 5.1), it then calls `main` of `std/testing` with every test,
 in the order of the modules by their paths, and of the exports in each.
 
-- A test has **failed** when it raises a failure (Section 5.5) or panics (Section 5.3), or when a step of it has. The
-  other tests MUST run in either case. The exit status is 1 if a test has failed, and otherwise 0.
+- A test has **failed** when it raises a failure (Section 5.5) or panics (Section 5.3), when a step of it has, or when
+  a task that it has started fails and nothing waits for it before the test ends (Section 5.6). Such a failure is
+  reported as that of the test and not written to standard error. The other tests MUST run in either case. The exit
+  status is 1 if a test has failed, and otherwise 0.
 - A test that has passed in an earlier run MAY be reported without running again, if it does not need `#Foreign`, and
   neither the modules on which it depends have changed, nor what calls in them have read (Section 7.1), nor what it has
   read with the services that `real` gives it.

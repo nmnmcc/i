@@ -55,6 +55,27 @@ type Ambient(usual: obj) =
             }
         )
 
+/// The failures of started tasks that nothing waits for [5.6], which a test collects, so that it fails with them instead
+/// of their being written to standard error [5.7]. It flows into the tasks that the test starts, as the values of an
+/// 'AsyncLocal' do.
+[<Sealed>]
+type Unheard private () =
+    static let current = AsyncLocal<Unheard | null>()
+    let failures = Collections.Generic.Dictionary<obj, string>(HashIdentity.Reference)
+
+    /// What collects for the test that the running code belongs to, if it belongs to one.
+    static member Current: Unheard | null = current.Value
+
+    /// Collects from here on the failures of the tasks that the running code starts.
+    static member Listen() : Unheard =
+        let listener = Unheard()
+        current.Value <- listener
+        listener
+
+    member _.Add(task: obj, message: string) = lock failures (fun () -> failures[task] <- message)
+    member _.Remove(task: obj) = lock failures (fun () -> failures.Remove task |> ignore)
+    member _.Messages: string[] = lock failures (fun () -> Array.ofSeq failures.Values)
+
 /// An immutable sequence of bytes: what 'std/data/bytes' names 'Bytes', and what a 'byte[]' of .NET is in i. It takes one
 /// byte of memory for each byte, and a slice shares the memory of what it is a part of.
 [<Sealed>]

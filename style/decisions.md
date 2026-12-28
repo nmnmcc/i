@@ -2709,11 +2709,12 @@ a_page_of_no_size_is_a_mistake = () {
 
 ### Assertions in tasks and callbacks
 
-Assert in the task of the test. Do not assert inside `catch`, in a branch of `tasks.race`, or in a task that nothing
-waits for. These drop a failure or make it a value, so the test can pass. Return the result from the task, and assert on
-it. A test double or a server handler usually cannot raise the failure of an assertion, and where it can, the code under
-test can catch it. Let it `panic` instead: a panic fails the test, and code under test cannot catch it. The exception is
-a handler that `server.serve` runs: the server answers its panic with status 500, so assert on the answers.
+Assert in the task of the test. Do not assert inside `catch` or in a branch of `tasks.race`: these make a failure a
+value or drop it, so the test can pass. A test also fails when a task that it has started fails and nothing waits for
+it, but the report names no line: return the result from the task, and assert on it. A test double or a server handler
+usually cannot raise the failure of an assertion, and where it can, the code under test can catch it. Let it `panic`
+instead: a panic fails the test, and code under test cannot catch it. The exception is a handler that `server.serve`
+runs: the server answers its panic with status 500, so assert on the answers.
 
 Good:
 
@@ -2730,20 +2731,14 @@ each_list_has_its_total = () {
 }
 ```
 
-Bad, because both tests pass although the total is not 4:
+Bad, because the test passes although the total is not 4:
 
 ```i
 (
-	a_total_in_the_background,
 	a_total_that_is_caught,
 )
 
 total = (prices : Array[Int]) -> Int { arrays.sum(prices) }
-
-a_total_in_the_background = () {
-	_ = tasks.start(() { testing.equal(total(arrays.of(1, 2)), 4) })
-	()
-}
 
 a_total_that_is_caught = () {
 	_ = catch(() { testing.equal(total(arrays.of(1, 2)), 4) })
