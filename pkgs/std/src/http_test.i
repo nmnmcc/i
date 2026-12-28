@@ -34,6 +34,7 @@
 	a_client_changes_requests,
 	some_answers_have_no_body,
 	a_request_that_cannot_be_sent_fails,
+	a_request_that_cannot_be_sent_fails_where_it_is_sent,
 	a_response_that_cannot_be_sent_is_a_mistake,
 	a_trailer_that_no_header_can_be_is_a_mistake,
 	a_broken_body_whose_loss_returns_is_a_mistake,
@@ -254,6 +255,17 @@ a_request_that_cannot_be_sent_fails = () {
 		rejected("GET / HTTP/1.1\r\nX-B", arrays.of()),
 		http.#InvalidRequest(message = "'GET / HTTP/1.1\r\nX-B' is not a method."),
 	)
+}
+
+a_request_that_cannot_be_sent_fails_where_it_is_sent = () {
+	// A 'catch' in the body answers it, as it does with a client of the network.
+	http.fixed((_) { http.empty() }, () <- (client : http.#Http) {
+		request = http.request("GET\r\n", "/")
+		broken = http.#InvalidRequest(message = "'GET\r\n' is not a method.")
+		testing.equal(testing.raises(() { client.send(request) }), broken)
+		testing.equal(testing.raises(() { client.receive(request, http.body_text) }), broken)
+		testing.equal(testing.raises(() { client.connect(request, (_) { () }) }), broken)
+	})
 }
 
 a_response_that_cannot_be_sent_is_a_mistake = () {

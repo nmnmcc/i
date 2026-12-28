@@ -1731,25 +1731,26 @@ payload_of = (stream : #Stream) { stream.chunks } & (whole : String | Bytes) { w
 // with the method HEAD has no body.
 fixed = [A, N, M](handler : Handler[(..N)], body : () <- (..M, #Http) -> A) -> A {
 	// The requests come from 'body', and the services of the handler from here.
-	answer = bound((request : #Request) -> #Response {
-		sent = sendable(request)
+	answer = bound((sent : #Request) -> #Response {
 		arrived = received(with_body(sent, to_parts(sent.body)))
 		response = catch(() { handler(arrived) })
 			|> (#Ok(answered)) { verified(answered) }
 			 & (#Error(raised)) { verified(raised) }
-		is_bodiless = request.method == "HEAD" || response.status == 204 || response.status == 304
+		is_bodiless = sent.method == "HEAD" || response.status == 204 || response.status == 304
 		received(@if(is_bodiless, with_body(response, ""), response))
 	})
+	// 'sendable' runs in the operations, so that a request that cannot be sent fails where it is sent, as with 'live',
+	// and not where 'fixed' was called.
 	body() <- (#Http(
-		send = (request : #Request) -> #Response { collected(answer(request)) },
+		send = (request : #Request) -> #Response { collected(answer(sendable(request))) },
 		receive = [A, N](request : #Request, action : (#Response) <- (..N) -> A) -> A {
-			response = answer(request)
+			response = answer(sendable(request))
 			response.body
 			|> (_ : #Upgrade) { action(upgrade_required()) }
 			 & (content : Body) { action(with_body(response, to_parts(content))) }
 		},
 		connect = [A, N](request : #Request, talk : (#Socket) <- (..N) -> A) <- (_ : #Fail[HttpError]) -> A {
-			answer(request).body
+			answer(sendable(request)).body
 			|> (upgrade : #Upgrade) { meet(upgrade.serve, talk) }
 			 & (_ : Body) {
 				raise(#Unreachable(url = request.url, message = "The server does not answer with a WebSocket."))
