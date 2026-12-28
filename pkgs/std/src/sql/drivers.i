@@ -909,12 +909,13 @@ jobs_are_done_once = () <- (db : sql.#Sql) {
 		walked = queues.unbounded[String]()
 		walk = (_ : Int) <- (steps : jobs.#Steps) {
 			steps.run("before", () { walked.offer("before") })
-			steps.sleep("a moment", time.milliseconds(100))
+			// Long enough that the drain that runs the step before cannot take the job again, however slow the disk is.
+			steps.sleep("a moment", time.seconds(2))
 			kept = steps.keep("kept", schema.int, () { 7 })
 			steps.run("after", () { walked.offer("after " <> show(kept)) })
 		}
 		testing.equal(jobs.drain(walks, walk), 1)
-		time.sleep(time.milliseconds(150))
+		time.sleep(time.milliseconds(2100))
 		testing.equal(jobs.drain(walks, walk), 1)
 		walked.close()
 		testing.equal(queues.drain(walked), arrays.of("before", "after 7"))

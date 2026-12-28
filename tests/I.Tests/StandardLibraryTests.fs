@@ -464,19 +464,25 @@ handle = (_request : #Request) -> #Response {
 
 main = () {
 	started = queues.unbounded[String]()
+	connected = queues.unbounded[Int]()
 	_ = tasks.both(
 		() {
 			server.serve(handle, (address : String) {
 				started.offer(address)
-				time.sleep(time.milliseconds(500))
+				// Stops once the socket of the client is open, however slow the computer is.
+				_ = connected.take()
+				()
 			})
 			print("stopped")
 		},
 		() {
 			address = started.take() |> (#Some(found)) { found } & (#None()) { "" }
 			http.online(() {
-				// Stays connected, and says nothing, until the server has gone.
+				// Says nothing more after the echo, and stays connected until the server has gone.
 				http.connect(address, (socket) {
+					socket.send("here")
+					_ = socket.receive()
+					connected.offer(1)
 					print(show(socket.receive()))
 					print(show(socket.is_open()))
 				})
