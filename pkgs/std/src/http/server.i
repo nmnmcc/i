@@ -19,16 +19,17 @@
 // takes them up again. A second Ctrl+C ends the program at once.
 //
 // The body of a request arrives in parts, when the handler asks for it. 'http.body_text' and 'http.body_bytes' take all
-// of it, and a body longer than 'limit' bytes is answered with 413; 'http.each_chunk' takes it as it comes, however
+// of it, and a body longer than 'body_size' bytes is answered with 413; 'http.each_chunk' takes it as it comes, however
 // long it is. 'http.stream' and 'http.events' answer in parts, and 'http.websocket' talks over a WebSocket, whose
-// messages are no longer than 'limit'.
+// messages are no longer than 'body_size'.
 //
 // With a certificate and its key, both in PEM, the server speaks HTTPS:
 //
 //     certificate = files.read("fullchain.pem")
 //     server.listen(hello, 443, host = "0.0.0.0", certificate = certificate, key = files.read("privkey.pem"))
 //
-// On one port it speaks HTTP/1.1 and HTTP/2, also without HTTPS to a client that begins with HTTP/2.
+// On one port it speaks HTTP/1.1 and HTTP/2, also without HTTPS to a client that begins with HTTP/2. A server that
+// cannot listen raises '#ListenFailed'.
 //
 // Serving needs '#Network', which 'main' has. A program that uses this module needs ASP.NET Core where it runs; a
 // native executable includes it.
@@ -42,15 +43,20 @@
 	(#Request) = std/http,
 	(csharp) = std/languages,
 	(#None, #Some, Option) = std/options,
-	(#Error, #Ok) = std/results,
+	(#Error, #Ok, Result) = std/results,
 	(#Log) = std/system/log,
 	std/system/time,
 )
 
 (
+	#ListenFailed(..),
 	serve,
 	listen,
 )
+
+// #ListenFailed says why a server cannot listen: the port is taken, the address is not one of this computer or may not
+// be listened on, 'host' is no address, or the certificate or its key cannot be used.
+#ListenFailed = (message = String)
 
 --- csharp pure Microsoft.AspNetCore.App
 using System;
@@ -61,6 +67,7 @@ using System.IO;
 using System.IO.Pipelines;
 using System.Linq;
 using System.Net;
+using System.Net.Sockets;
 using System.Net.WebSockets;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
@@ -87,7 +94,7 @@ public union Payload(string, Bytes, Func<Func<Bytes, ValueTask>, ValueTask<Immut
 // Serves requests with what 'answer' makes while 'body' runs, which receives the address. 'answer' receives the method,
 // the address, the headers, whether there is a body, the body, and what says that it is lost or too large. If the
 // connection becomes a WebSocket, the last part of the answer talks over it.
-public static async ValueTask<R> ServeRequests<R>(
+public static async ValueTask<Result<R, ListenFailed>> ServeRequests<R>(
     string host,
     long port,
     string certificate,
@@ -107,17 +114,24 @@ public static async ValueTask<R> ServeRequests<R>(
     // .NET loads an assembly when it is first needed, and remembers a failure for good. The one that writes the first
     // line of every response is loaded now, so that a server that once has no file to open it with can still recover.
     _ = Microsoft.AspNetCore.WebUtilities.ReasonPhrases.GetReasonPhrase(200);
-    var endpoint = new IPEndPoint(
-        host == "localhost" ? IPAddress.Loopback
-        : IPAddress.TryParse(host, out var parsed) ? parsed
-        : throw new ProgramStoppedException($"server.serve: '{host}' is not an IP address or 'localhost'."),
-        checked((int)port));
+    IPAddress address;
+    if (host == "localhost") address = IPAddress.Loopback;
+    else if (!IPAddress.TryParse(host, out address)) return Refused<R>($"'{host}' is not an IP address or 'localhost'.");
+    var endpoint = new IPEndPoint(address, checked((int)port));
     var builder = WebApplication.CreateEmptyBuilder(new WebApplicationOptions());
     // The server ends when 'body' does. The lifetime of ASP.NET would take the signals of the program and ignore them.
     builder.Services.AddSingleton<IHostLifetime>(new Unmanaged());
     // How long a stop waits is up to 'grace', and not to the limit of ASP.NET.
     builder.Services.Configure<HostOptions>(options => options.ShutdownTimeout = System.Threading.Timeout.InfiniteTimeSpan);
-    var https = certificate.Length == 0 && key.Length == 0 ? null : Https(certificate, key);
+    HttpsConnectionAdapterOptions https = null;
+    try
+    {
+        if (certificate.Length > 0 || key.Length > 0) https = Https(certificate, key);
+    }
+    catch (Exception e) when (e is CryptographicException or ArgumentException)
+    {
+        return Refused<R>("The certificate or its key cannot be read: " + e.Message);
+    }
     var prior = new PriorKnowledge(new KestrelServerLimits().KeepAliveTimeout);
     // A client that no longer answers is found out.
     var interval = TimeSpan.FromMilliseconds(Math.Min(quiet, int.MaxValue));
@@ -154,13 +168,17 @@ public static async ValueTask<R> ServeRequests<R>(
     {
         await application.StartAsync();
     }
-    catch (IOException e)
+    // A port that is taken, an address that is not one of this computer or may not be used, and a certificate that no
+    // server can use.
+    catch (Exception e) when (e is IOException or SocketException or InvalidOperationException)
     {
-        throw new ProgramStoppedException($"server.serve: cannot listen on {host}:{port}: {e.Message}");
+        await application.DisposeAsync();
+        var reason = e.Message.EndsWith('.') ? e.Message : e.Message + ".";
+        return Refused<R>($"Cannot listen on '{endpoint}': {reason}");
     }
     try
     {
-        return await body(application.Urls.First());
+        return new Ok<R>(await body(application.Urls.First()));
     }
     finally
     {
@@ -174,6 +192,8 @@ public static async ValueTask<R> ServeRequests<R>(
         await application.DisposeAsync();
     }
 }
+
+private static Result<R, ListenFailed> Refused<R>(string message) => new Error<ListenFailed>(new ListenFailed(message));
 
 private sealed record Handler(
     Func<string, string, ImmutableArray<(string, string)>, bool, Stream, Action<string>, Action, ValueTask<(long, ImmutableArray<(string, string)>, Payload, Option<Func<WebSocket, ValueTask>>)>> Answer);
@@ -201,23 +221,16 @@ private sealed class TooLarge : OperationCanceledException
 // The first certificate of 'certificate' is that of the server, and those that follow lead to its authority.
 private static HttpsConnectionAdapterOptions Https(string certificate, string key)
 {
-    try
+    using var own = X509Certificate2.CreateFromPem(certificate, key);
+    var chain = new X509Certificate2Collection();
+    chain.ImportFromPem(certificate);
+    chain.RemoveAt(0);
+    return new HttpsConnectionAdapterOptions
     {
-        using var own = X509Certificate2.CreateFromPem(certificate, key);
-        var chain = new X509Certificate2Collection();
-        chain.ImportFromPem(certificate);
-        chain.RemoveAt(0);
-        return new HttpsConnectionAdapterOptions
-        {
-            // Not every system can serve with a key that has only been read from PEM.
-            ServerCertificate = X509CertificateLoader.LoadPkcs12(own.Export(X509ContentType.Pkcs12), null),
-            ServerCertificateChain = chain,
-        };
-    }
-    catch (Exception e) when (e is CryptographicException or ArgumentException)
-    {
-        throw new ProgramStoppedException("server.serve: the certificate or its key cannot be read: " + e.Message);
-    }
+        // Not every system can serve with a key that has only been read from PEM.
+        ServerCertificate = X509CertificateLoader.LoadPkcs12(own.Export(X509ContentType.Pkcs12), null),
+        ServerCertificateChain = chain,
+    };
 }
 
 // Kestrel takes a connection without HTTPS for HTTP/1.1. One that begins as HTTP/2 does, because the client knows that
@@ -563,17 +576,17 @@ private static void Prepare(HttpResponse target, Answered response)
 --- i
 // serve answers requests with 'handler' while 'body' runs, which receives the address, such as
 // "http://127.0.0.1:51234". A port of 0 is any port that is free. 'host' is an IP address or "localhost"; "0.0.0.0" is
-// every address of the computer. A 'certificate' and its 'key' make the server speak HTTPS. 'limit' is the most bytes
-// of a request body that a handler can take whole. 'concurrency' is the most requests whose answers are computed at the
-// same time; further ones wait. An answer that stays open, in parts or over a WebSocket, holds no thread and does not
-// count. 'connections' is the most connections that are open at the same time; the server closes further ones as they
-// arrive, so that they cannot use up what the system lets a program hold open. A proxy, or a client, closes a
-// connection on which nothing arrives for a while, so a stream of events gets a comment, and a WebSocket a ping,
-// whenever nothing was sent for as long as 'quiet'. 'grace' is how long the requests that are being answered have to
-// end when the server stops.
+// every address of the computer. A 'certificate' and its 'key' make the server speak HTTPS. 'body_size' is the most
+// bytes of a request body that a handler can take whole, and of a message over a WebSocket. 'concurrency' is the most
+// requests whose answers are computed at the same time; further ones wait. An answer that stays open, in parts or over
+// a WebSocket, holds no thread and does not count. 'connections' is the most connections that are open at the same
+// time; the server closes further ones as they arrive, so that they cannot use up what the system lets a program hold
+// open. A proxy, or a client, closes a connection on which nothing arrives for a while, so a stream of events gets a
+// comment, and a WebSocket a ping, whenever nothing was sent for as long as 'quiet'. 'grace' is how long the requests
+// that are being answered have to end when the server stops.
 //
-// It panics if it cannot listen, if the certificate or its key cannot be read, or if 'host' is no address,
-// 'concurrency' or 'connections' is less than 1, 'quiet' is not positive, or 'grace' is negative.
+// It raises '#ListenFailed' if it cannot listen, if the certificate or its key cannot be used, or if 'host' is no
+// address. It panics if 'concurrency' or 'connections' is less than 1, 'quiet' is not positive, or 'grace' is negative.
 serve = [A, N, M](
 	handler     : http.Handler[(..N)],
 	body        : (String) <- (..M) -> A,
@@ -581,7 +594,7 @@ serve = [A, N, M](
 	host        : String = "127.0.0.1",
 	certificate : String = "",
 	key         : String = "",
-	limit       : Int = 30000000,
+	body_size   : Int = 30000000,
 	concurrency : Int = 1024,
 	connections : Int = 8192,
 	quiet       : time.#Duration = time.seconds(15),
@@ -597,7 +610,7 @@ serve = [A, N, M](
 		oversized : () -> (),
 	) {
 		no_trailers = () -> Array[(String, String)] { arrays.of() }
-		content = @if(arrives, http.arriving(source, limit, lost, oversized, no_trailers), "")
+		content = @if(arrives, http.arriving(source, body_size, lost, oversized, no_trailers), "")
 		request = #Request(method = method, url = url, headers = headers, body = content)
 		response = catch(() { handler(request) })
 			|> (#Ok(answered)) { http.verified(answered) }
@@ -605,7 +618,7 @@ serve = [A, N, M](
 		(payload, talk) = response.body
 			|> (upgrade : http.#Upgrade) {
 				talk = (raw : System.Net.WebSockets.WebSocket) {
-					socket = http.linked(raw, limit)
+					socket = http.from_websocket(raw, body_size)
 					upgrade.serve(socket)
 					socket.close()
 				}
@@ -615,7 +628,7 @@ serve = [A, N, M](
 			 & (whole : String | Bytes) { (whole, #None()) }
 		(response.status, response.headers, payload, talk)
 	}
-	serve_requests(
+	served = serve_requests(
 		host,
 		port,
 		certificate,
@@ -627,18 +640,19 @@ serve = [A, N, M](
 		answer,
 		body,
 	)
+	results.or_raise(served)
 }
 
 // listen serves requests with 'handler' on 'port' until its task is cancelled, as Ctrl+C or a signal to terminate does
 // with the whole program. It logs the address. The requests that are being answered then have 'grace' to end. The other
-// parameters are those of 'serve'.
+// parameters are those of 'serve', and it raises '#ListenFailed' where 'serve' does.
 listen = [N](
 	handler     : http.Handler[(..N)],
 	port        : Int,
 	host        : String = "127.0.0.1",
 	certificate : String = "",
 	key         : String = "",
-	limit       : Int = 30000000,
+	body_size   : Int = 30000000,
 	concurrency : Int = 1024,
 	connections : Int = 8192,
 	quiet       : time.#Duration = time.seconds(15),
@@ -654,7 +668,7 @@ listen = [N](
 		host        = host,
 		certificate = certificate,
 		key         = key,
-		limit       = limit,
+		body_size   = body_size,
 		concurrency = concurrency,
 		connections = connections,
 		quiet       = quiet,

@@ -40,8 +40,8 @@
 // is what the schedule needs, such as '(#Random)' or '()'.
 Schedule = [N](Int) <- (..N) -> Option[time.#Duration]
 
-// recurs returns a schedule that tries again 'times' times, without waiting.
-recurs = (times : Int) -> Schedule[()] { limited(spaced(time.milliseconds(0)), times) }
+// recurs returns a schedule that tries again 'count' times, without waiting.
+recurs = (count : Int) -> Schedule[()] { limited(spaced(time.milliseconds(0)), count) }
 
 // spaced returns a schedule that waits 'delay' before every try, without end.
 spaced = (delay : time.#Duration) -> Schedule[()] { (_) { #Some(delay) } }
@@ -58,9 +58,9 @@ exponential = (base : time.#Duration, factor : Float = 2.0) -> Schedule[()] {
 // Longer than anyone waits, and still a number of milliseconds that an 'Int' holds.
 longest_milliseconds = 1.0e15
 
-// limited returns 'schedule' with at most 'times' delays.
-limited = [N](schedule : Schedule[(..N)], times : Int) -> Schedule[(..N)] {
-	(count) { @if(count < times, schedule(count), #None()) }
+// limited returns 'schedule' with at most 'count' delays.
+limited = [N](schedule : Schedule[(..N)], count : Int) -> Schedule[(..N)] {
+	(so_far) { @if(so_far < count, schedule(so_far), #None()) }
 }
 
 // capped returns 'schedule' with no delay longer than 'longest'.

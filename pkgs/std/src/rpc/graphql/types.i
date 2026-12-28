@@ -93,7 +93,7 @@ Form = #Scalar | #Enum | #Object | #Union | #Input
 // before it.
 public_name = (name : String) -> String {
 	words = arrays.filter(regex.split(name, "[^0-9A-Za-z]+"), (word : String) -> Bool { word != "" })
-	joined = schemas.camel_case(strings.join(words, "_"))
+	joined = schemas.to_camel_case(strings.join(words, "_"))
 	@if(regex.is_match(joined, "^[0-9]"), "_" <> joined, joined)
 }
 
@@ -256,7 +256,7 @@ failures_of = (about : rpc.#About) -> String {
 	names = arrays.flat_map(about.errors, ((status : Int, shape : schemas.Shape)) -> Array[String] {
 		cases = schemas.plain(shape)
 			|> (schemas.#Union(cases)) { arrays.map(cases, ((case, _)) { case }) }
-			 & (_) { arrays.of(schemas.shape_name(shape)) }
+			 & (_) { arrays.of(options.default_value(schemas.shape_name(shape), "")) }
 		arrays.map(cases, (name) { name <> " (" <> show(status) <> ")" })
 	})
 	@if(arrays.is_empty(names), "", "Errors: " <> strings.join(names, ", ") <> ".")
@@ -300,7 +300,9 @@ output = (making : #Making, shape : schemas.Shape, place : Place, note : String)
 	 & (schemas.#Nullable(inner)) { optional(output(making, inner, place, note)) }
 	 & (schemas.#Sequence(element)) { #Required(#List(output(making, element, place, ""))) }
 	 & (schemas.#Lazy(later)) { output(making, later(), place, note) }
-	 & (schemas.#Named(name, owner, inner)) { output(making, inner, (name = pascal_name(name), owner = owner), note) }
+	 & (schemas.#Named(name, identity = owner, shape = inner)) {
+		output(making, inner, (name = pascal_name(name), owner = owner), note)
+	 }
 	 & (schemas.#Noted(inner, annotation)) {
 		@if(schemas.is_small(shape), #Required(#Name("Int")), output(making, inner, place, text_or(annotation, note)))
 	 }
@@ -406,7 +408,9 @@ input = (making : #Making, shape : schemas.Shape, place : Place, note : String) 
 	 & (schemas.#Nullable(inner)) { optional(input(making, inner, place, note)) }
 	 & (schemas.#Sequence(element)) { #Required(#List(input(making, element, place, ""))) }
 	 & (schemas.#Lazy(later)) { input(making, later(), place, note) }
-	 & (schemas.#Named(name, owner, inner)) { input(making, inner, (name = pascal_name(name), owner = owner), note) }
+	 & (schemas.#Named(name, identity = owner, shape = inner)) {
+		input(making, inner, (name = pascal_name(name), owner = owner), note)
+	 }
 	 & (schemas.#Noted(inner, annotation)) {
 		@if(schemas.is_small(shape), #Required(#Name("Int")), input(making, inner, place, text_or(annotation, note)))
 	 }
@@ -429,9 +433,9 @@ argument = (making : #Making, member : (String, schemas.Shape), name : String) -
 		name        = public_name(member_name),
 		member      = member_name,
 		description = note_of(shape),
-		type        = @if(schemas.omissible(shape), optional(type), type),
+		type        = @if(schemas.is_omissible(shape), optional(type), type),
 		default     = arrays.first(defaults),
-		is_open     = not(is_required(type)) && not(schemas.omissible(shape)),
+		is_open     = not(is_required(type)) && not(schemas.is_omissible(shape)),
 	)
 }
 

@@ -521,14 +521,16 @@ problem = (number : Int, message : String) -> SqlError {
 
 // An index holds at most 768 characters of a text, so there is nothing to gain from a longer 'varchar', and a row can
 // hold only a few of them.
-type_of = (kind : sql.Kind, longest : Int) -> String {
+type_of = (kind : sql.Kind, longest : Option[Int]) -> String {
 	kind
 	|> ("integer") { "bigint" }
 	 & ("boolean") { "boolean" }
 	 & ("float") { "double" }
 	 // The most digits that MySQL keeps, 35 of them before the point.
 	 & ("decimal") { "decimal(65, 30)" }
-	 & ("text") { @if(longest == 0 || longest > 768, "longtext", "varchar(" <> show(longest) <> ")") }
+	 & ("text") {
+		longest |> (#Some(length) ? length <= 768) { "varchar(" <> show(length) <> ")" } & (_) { "longtext" }
+	 }
 	 & ("bytes") { "longblob" }
 	 // The type 'json' of MySQL changes what it holds, so that a value is not equal to itself any more.
 	 & ("json") { "longtext" }
@@ -578,8 +580,10 @@ dialect = sql.#Dialect(
 	// The savepoint is not there any more when a statement has ended the transaction.
 	commit = "release savepoint i_transaction; commit",
 	// A lock belongs to the server, so its name has that of the database. Changes to tables end the transaction.
-	lock             = "do get_lock(sha1(concat('i_migrations ', database())), 1000000)",
-	unlock           = "do release_lock(sha1(concat('i_migrations ', database()))); start transaction; savepoint i_transaction",
+	lock = #Some("do get_lock(sha1(concat('i_migrations ', database())), 1000000)"),
+	unlock = #Some(
+		"do release_lock(sha1(concat('i_migrations ', database()))); start transaction; savepoint i_transaction",
+	),
 	locks_rows       = #True(),
 	returning        = #False(),
 	no_values        = "() values ()",
@@ -618,8 +622,8 @@ dialect = sql.#Dialect(
 	),
 	alters_keys = #True(),
 	// A row that is there already is a violation. MySQL can ignore it only together with other mistakes.
-	instead = (_, changes) {
-		@if(arrays.is_empty(changes), "", " on duplicate key update " <> strings.join(changes, ", "))
+	instead = (_keys, changes) {
+		@if(arrays.is_empty(changes), #None(), #Some(" on duplicate key update " <> strings.join(changes, ", ")))
 	},
 	proposed = (column) { "values(" <> column <> ")" },
 )

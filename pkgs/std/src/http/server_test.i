@@ -67,8 +67,9 @@
 	a_client_whose_authority_holds_no_certificate_is_a_mistake,
 	a_body_that_arrives_is_taken_in_parts_once,
 	a_body_is_gone_after_its_request_has_been_answered,
+	a_body_is_gone_when_receive_has_returned,
 	a_server_with_a_setting_that_cannot_be_is_a_mistake,
-	a_server_on_a_port_that_is_taken_is_a_mistake,
+	a_server_that_cannot_listen_raises_why,
 	writing_after_a_response_has_ended_is_a_mistake,
 )
 
@@ -99,6 +100,21 @@ public static async Task<string> Exchange(string address, string request, [Need]
     return await new StreamReader(stream).ReadToEndAsync();
 }
 
+--- csharp
+using System;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
+
+// A certificate and its key, in PEM, that may only identify a client, so that no server can use them.
+public static (string, string) ClientCertificate()
+{
+    using var key = RSA.Create(2048);
+    var request = new CertificateRequest("CN=localhost", key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+    request.CertificateExtensions.Add(new X509EnhancedKeyUsageExtension([new Oid("1.3.6.1.5.5.7.3.2")], false));
+    using var certificate = request.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(1));
+    return (certificate.ExportCertificatePem(), key.ExportPkcs8PrivateKeyPem());
+}
+
 --- i
 // both_ways runs 'body' with the address of 'handler', in memory and over the network with HTTP/1.1 and with HTTP/2.
 both_ways = [E](
@@ -115,11 +131,13 @@ with_http_2 = (address : String) -> String { strings.replace(address, "http://",
 
 // served runs 'body' with the address of a server of 'handler' on the network.
 served = [E](
-	handler : http.Handler[(#Clock)],
-	body    : (String) <- (#Clock, #Http, #Network, #Fail[E], testing.#Test) -> (),
-	limit   : Int = 30000000,
+	handler   : http.Handler[(#Clock)],
+	body      : (String) <- (#Clock, #Http, #Network, #Fail[E], testing.#Test) -> (),
+	body_size : Int = 30000000,
 ) -> () {
-	testing.real(() { server.serve(handler, (address : String) { http.live(() { body(address) }) }, limit = limit) })
+	testing.real(() {
+		server.serve(handler, (address : String) { http.live(() { body(address) }) }, body_size = body_size)
+	})
 }
 
 // soon returns the next value of the queue, and fails the test if none comes within 30 seconds.
@@ -699,7 +717,7 @@ a_whole_body_has_a_limit = () {
 		testing.equal(http.post(address, body(1001)).status, 413)
 		// A body that is taken in parts has no limit.
 		testing.equal(http.post(address <> "/parts", body(1001)).body, "1001")
-	}, limit = 1000)
+	}, body_size = 1000)
 }
 
 an_unknown_encoding_gives_bytes = () {
@@ -907,6 +925,33 @@ a_body_is_gone_after_its_request_has_been_answered = () {
 	})
 }
 
+a_body_is_gone_when_receive_has_returned = () {
+	// One body has arrived when its response has, and the other is still being written.
+	handler = (request : #Request) -> #Response {
+		@if(
+			http.path(request) == "/whole",
+			http.text("a"),
+			http.stream((write) {
+				write("a")
+				time.sleep(time.seconds(60))
+			}),
+		)
+	}
+	gone = "http.arriving: the body is gone, because its connection has been closed."
+	served(handler, (address) <- (client : #Http) {
+		testing.each(arrays.of("/whole", "/parts"), (path) {
+			kept = client.receive(http.request("GET", address <> path), (response) { response })
+			testing.equal(testing.panics(() { http.body_text(kept) }), gone)
+		})
+		// A body that was taken whole stays.
+		taken = client.receive(http.request("GET", address <> "/whole"), (response) {
+			_ = http.body_text(response)
+			response
+		})
+		testing.equal(http.body_text(taken), "a")
+	})
+}
+
 a_server_with_a_setting_that_cannot_be_is_a_mistake = () {
 	testing.real(() {
 		idle = (_ : #Request) -> #Response { http.empty() }
@@ -926,24 +971,29 @@ a_server_with_a_setting_that_cannot_be_is_a_mistake = () {
 			testing.panics(() { server.serve(idle, (_) { () }, grace = time.milliseconds(-1)) }),
 			"server.serve: 'grace' must not be negative.",
 		)
-		testing.equal(
-			testing.panics(() { server.serve(idle, (_) { () }, host = "here") }),
-			"server.serve: 'here' is not an IP address or 'localhost'.",
-		)
-		testing.contains(
-			testing.panics(() { server.serve(idle, (_) { () }, certificate = "none", key = "none") }),
-			"server.serve: the certificate or its key cannot be read: ",
-		)
 	})
 }
 
-a_server_on_a_port_that_is_taken_is_a_mistake = () {
+a_server_that_cannot_listen_raises_why = () <- (_ : #Foreign) {
+	(certificate, key) = client_certificate()
 	testing.real(() {
 		idle = (_ : #Request) -> #Response { http.empty() }
+		no_address = server.#ListenFailed(message = "'here' is not an IP address or 'localhost'.")
+		testing.equal(testing.raises(() { server.serve(idle, (_) { () }, host = "here") }), no_address)
+		testing.equal(testing.raises(() { server.listen(idle, 0, host = "here") }), no_address)
+		unreadable = testing.raises(() { server.serve(idle, (_) { () }, certificate = "none", key = "none") })
+		testing.contains(unreadable.message, "The certificate or its key cannot be read: ")
+		unusable = testing.raises(() {
+			server.serve(idle, (_) { () }, certificate = certificate, key = key)
+		})
+		testing.contains(unusable.message, "Cannot listen on '127.0.0.1:0': ")
+		// An address that is not one of this computer.
+		elsewhere = testing.raises(() { server.serve(idle, (_) { () }, host = "192.0.2.1") })
+		testing.contains(elsewhere.message, "Cannot listen on '192.0.2.1:0': ")
 		server.serve(idle, (address) {
 			taken = options.or_panic(strings.parse_int(arrays.at(strings.split(address, ":"), 2)))
-			message = testing.panics(() { server.serve(idle, (_) { () }, port = taken) })
-			testing.contains(message, "server.serve: cannot listen on 127.0.0.1:")
+			failed = testing.raises(() { server.serve(idle, (_) { () }, port = taken) })
+			testing.contains(failed.message, "Cannot listen on '127.0.0.1:" <> show(taken) <> "': ")
 		})
 	})
 }

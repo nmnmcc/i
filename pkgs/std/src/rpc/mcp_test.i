@@ -32,12 +32,14 @@
 	a_tool_knows_who_calls_it,
 	a_server_says_what_it_offers,
 	a_result_has_contents,
+	a_link_says_only_what_is_known_of_it,
 	a_resource_has_an_address,
 	a_prompt_is_a_beginning,
 	an_argument_has_suggestions,
 	a_handler_can_ask,
 	questions_can_be_asked_together,
 	a_question_needs_a_capability,
+	a_question_of_your_own_says_what_it_needs,
 	what_a_client_keeps_is_signed,
 	a_handler_tells_how_far_it_is,
 	a_client_hears_what_changes,
@@ -209,6 +211,17 @@ a_result_has_contents = () {
 			(wrong.failed, wrong.contents),
 			(#True(), arrays.of(mcp.#Text(text = "$.id: Expected an integer, but found a string."))),
 		)
+	})
+}
+
+a_link_says_only_what_is_known_of_it = () {
+	links = rpc.query("links", schemas.nothing, schemas.array(mcp.content))
+	known = mcp.#Link(uri = "books://1", name = "Emma", description = #Some("A novel."), media_type = #Some("text/plain"))
+	unknown = mcp.#Link(uri = "books://2", name = "Poems", description = #None(), media_type = #None())
+	answering = rpc.handle(links, (_) { arrays.of[mcp.Content](known, unknown) })
+	over_http(mcp.server("test", "1", arrays.of(answering)), (connection) {
+		result = client.call(connection, tool_of(connection, "links"), json.object())
+		testing.equal(result.contents, arrays.of[mcp.Content](known, unknown))
 	})
 }
 
@@ -402,6 +415,16 @@ a_question_needs_a_capability = () {
 	 & (other) { testing.fail("Expected '#Unexpected', but got " <> show(other) <> ".") }
 }
 
+a_question_of_your_own_says_what_it_needs = () {
+	roots = (member : String) -> mcp.#Question[Json] {
+		needs = (capability = "roots", member = member)
+		mcp.question("roots", "roots/list", json.object(), needs, (answer : Json) -> Option[Json] { json.get(answer, "roots") })
+	}
+	client = mcp.#Client(..mcp.no_client, capabilities = maps.of(roots = json.object()))
+	can_answer = (member : String) -> Bool { mcp.can_ask(roots(member)) <- (client) }
+	testing.equal((can_answer(""), can_answer("listChanged")), (#True(), #False()))
+}
+
 // ---- Messages ----
 
 metadata = (capabilities : Json) -> Json {
@@ -418,7 +441,8 @@ sent = (method : String, params : Json, headers : Array[(String, String)]) -> (I
 
 posted = (body : String, headers : Array[(String, String)]) <- (network : #Http) -> (Int, Json) {
 	response = network.send(http.request("POST", address, body = body, headers = headers))
-	(response.status, @if(http.media_type(response) == "application/json", json.parse(http.body_text(response)), json.object()))
+	is_json = http.media_type(response) == #Some("application/json")
+	(response.status, @if(is_json, json.parse(http.body_text(response)), json.object()))
 }
 
 result_of = (answer : (Int, Json), name : String) -> Option[Json] {
@@ -495,7 +519,7 @@ a_handler_tells_how_far_it_is = () {
 a_client_hears_what_changes = () {
 	changes = topics.unbounded[mcp.Change]()
 	server = mcp.server("library", "1.0.0", handlers, places, changes = #Some(changes))
-	heard = queues.unbounded[String]()
+	heard = queues.unbounded[Option[String]]()
 	over_http(server, (connection) {
 		scopes.run(() {
 			listening = tasks.start(() { client.listen(connection, arrays.of("books://1"), heard.offer) })
@@ -507,8 +531,9 @@ a_client_hears_what_changes = () {
 			wait()
 			changes.publish(mcp.#ResourceUpdated(uri = "books://2"))
 			changes.publish(mcp.#ResourceUpdated(uri = "books://1"))
-			next = () -> Option[String] { heard.take() |> (#Some("")) { next() } & (other) { other } }
-			testing.equal(next(), #Some("books://1"))
+			// A change of which resources there are says no address.
+			next = () -> Option[Option[String]] { heard.take() |> (#Some(#None())) { next() } & (other) { other } }
+			testing.equal(next(), #Some(#Some("books://1")))
 			changes.close()
 			_ = listening.await()
 			()
@@ -712,7 +737,9 @@ a_description_that_cannot_be_right_stops_the_program = () {
 		"mcp.ask_all: 'color' has an answer that it does not accept.",
 	)
 	shelf = rpc.query("shelf", one_book, mcp.content)
-	linking = rpc.handle(shelf, (_) { mcp.#Link(uri = "books://1", name = "Emma", description = "", media_type = "") })
+	linking = rpc.handle(shelf, (_) {
+		mcp.#Link(uri = "books://1", name = "Emma", description = #None(), media_type = #None())
+	})
 	linked = mcp.server("test", "1", arrays.of(linking), arrays.of(mcp.resource("shelves://{id}", shelf)))
 	testing.equal(
 		testing.panics(() {

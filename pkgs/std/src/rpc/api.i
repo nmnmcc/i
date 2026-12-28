@@ -77,9 +77,9 @@
 	about  = rpc.#About,
 )
 
-// A #Body is what the body of a request holds: the member with this name, or, if the name is empty, all of 'shape',
-// which are the members that are nowhere else, or an input that has no members.
-#Body = (member = String, shape = schemas.Shape)
+// A #Body is what the body of a request holds: the member with this name, or, without one, all of 'shape', which are
+// the members that are nowhere else, or an input that has no members.
+#Body = (member = Option[String], shape = schemas.Shape)
 
 // ---- Endpoints ----
 
@@ -144,7 +144,7 @@ default_endpoint = (about : rpc.#About) -> #Endpoint {
 		method = "POST",
 		path   = arrays.of(encoding.to_url(about.name)),
 		query  = arrays.of(),
-		body   = @if(schemas.is_nothing(about.input), #None(), #Some(#Body(member = "", shape = about.input))),
+		body   = @if(schemas.is_nothing(about.input), #None(), #Some(#Body(member = #None(), shape = about.input))),
 		status = usual_status(about),
 		about  = about,
 	)
@@ -196,8 +196,11 @@ endpoint = (method : String, path : String, about : rpc.#About, status : Int, bo
 			|> ((#True(), _, _)) { #None() }
 			 & ((_, "", #True())) { #None() }
 			 // A document refers to the input by its name if the body is all of it.
-			 & ((_, "", _)) { #Some(#Body(member = "", shape = @if(arrays.is_empty(placed), about.input, schemas.#Object(rest)))) }
-			 & ((_, member, _)) { #Some(#Body(member = member, shape = shape_of(member))) },
+			 & ((_, "", _)) {
+				all_of_it = @if(arrays.is_empty(placed), about.input, schemas.#Object(rest))
+				#Some(#Body(member = #None(), shape = all_of_it))
+			 }
+			 & ((_, member, _)) { #Some(#Body(member = #Some(member), shape = shape_of(member))) },
 		status = status,
 		about  = about,
 	)
@@ -430,7 +433,7 @@ from_query = (shape : schemas.Shape, texts : Array[String]) -> Option[Json] {
 	|> (#None()) { arrays.get(texts, 0) |> options.map((text) { schemas.from_text(shape, text) }) }
 	 & (#Some(element)) {
 		@if(
-			arrays.is_empty(texts) && schemas.omissible(shape),
+			arrays.is_empty(texts) && schemas.is_omissible(shape),
 			#None(),
 			#Some(arrays.map_indexed(texts, (index, text) { schemas.from_text(element(index), text) })),
 		)
@@ -438,10 +441,10 @@ from_query = (shape : schemas.Shape, texts : Array[String]) -> Option[Json] {
 }
 
 read_body = (body : #Body, request : #Request) -> Json {
-	place = @if(body.member == "", "$", "$." <> body.member)
+	place = options.map(body.member, (member) { "$." <> member }) |> options.default_value("$")
 	text = http.body_text(request)
 	// A body that is not there has no members, and the schema says which ones have to be.
-	missing = text == "" && body.member == "" && is_record(body.shape)
+	missing = text == "" && body.member == #None() && is_record(body.shape)
 	@if(missing || is_json(request), (), raise(#NotJson()))
 	value = @if(
 		missing,
@@ -452,7 +455,7 @@ read_body = (body : #Body, request : #Request) -> Json {
 			raise(schemas.#Invalid(issues = arrays.of(schemas.#Issue(path = place, message = "Expected JSON: " <> message))))
 		 },
 	)
-	@if(body.member == "", value, json.object((body.member, value)))
+	body.member |> (#Some(member)) { json.object((member, value)) } & (#None()) { value }
 }
 
 // #NotJson says that a request has a body of another type than JSON, or of none.
@@ -460,7 +463,7 @@ read_body = (body : #Body, request : #Request) -> Json {
 
 // is_json reports whether a request says that its body is JSON. A page of another site can send any other type without
 // the consent of the server, along with the cookies of the server.
-is_json = (request : #Request) -> Bool { http.media_type(request) == "application/json" }
+is_json = (request : #Request) -> Bool { http.media_type(request) == #Some("application/json") }
 
 // ---- Client ----
 
@@ -535,7 +538,7 @@ take_events = (endpoint : #Endpoint, response : #Response, action : (Json) -> ()
 // raise_refusal raises what an answer says that is not the one of the endpoint.
 raise_refusal = (status : Int, response : #Response, text : String) -> Never {
 	http.media_type(response)
-	|> ("application/problem+json") {
+	|> (#Some("application/problem+json")) {
 		catch(() { schemas.parse(problem_schema, text) })
 		|> (#Ok(parsed)) { raise(schemas.#Invalid(issues = parsed.issues)) }
 		 & (#Error(_ : json.#InvalidJson | schemas.#Invalid)) { raise(rpc.#Unexpected(status = status, message = text)) }
@@ -567,11 +570,11 @@ write_input = (endpoint : #Endpoint, base : String, input : Json) -> #Request {
 			arrays.map(arrays.filter(endpoint.path, is_name), name_of),
 			arrays.map(endpoint.query, ((name, _)) { name }),
 		)
-		content = @if(
-			body.member != "",
-			maps.get(object, body.member) |> options.default_value(json.#Null()),
-			input |> (object : #Map[String, Json]) -> Json { arrays.fold(elsewhere, object, maps.remove) } & (other) -> Json { other },
-		)
+		content = body.member
+			|> (#Some(member)) { maps.get(object, member) |> options.default_value(json.#Null()) }
+			 & (#None()) {
+				input |> (object : #Map[String, Json]) -> Json { arrays.fold(elsewhere, object, maps.remove) } & (other) -> Json { other }
+			 }
 		http.request(
 			endpoint.method,
 			url,
@@ -685,7 +688,7 @@ operation = (endpoint : #Endpoint, json_schemas : Array[Json]) -> Json {
 			("name", parameter.name),
 			("in", @if(parameter.is_in_path, "path", "query")),
 			// No element of a sequence in a query is the empty one, so a request does not have to give it.
-			("required", parameter.is_in_path || not(schemas.omissible(parameter.shape) || is_sequence(parameter.shape))),
+			("required", parameter.is_in_path || not(schemas.is_omissible(parameter.shape) || is_sequence(parameter.shape))),
 			("schema", arrays.at(json_schemas, after_errors + index)),
 		)
 	})

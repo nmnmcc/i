@@ -36,16 +36,17 @@
 	std/collections/maps,
 	(if) = std/core,
 	(Bytes) = std/data/bytes,
-	(#Definitions) = std/data/protobuf/definitions,
+	(#Registry) = std/data/protobuf/definitions,
 	std/data/protobuf/derived,
 	(#InvalidDefinitions) = std/data/protobuf/documents,
 	(#InvalidEncoding) = std/data/protobuf/formats,
 	std/data/schemas,
+	(#Some) = std/options,
 )
 
 (
 	#Message(..),
-	#Definitions(..),
+	#Registry(..),
 	#InvalidDefinitions(..),
 	#InvalidEncoding(..),
 	message,
@@ -56,17 +57,17 @@
 )
 
 // A #Message is data of the type 'A' as a message. 'name' is the whole name of the message, with its package.
-#Message = [A](name = String, schema = schemas.#Schema[A], definitions = #Definitions, format = formats.#Format)
+#Message = [A](name = String, schema = schemas.#Schema[A], definitions = #Registry, format = formats.#Format)
 
 // message returns the message for data that a schema describes. 'name' is its whole name, such as "library.v1.Book",
 // and without one it is that of the data. Without definitions, they follow from the schema. It stops the program where
 // the schema and the definitions do not fit.
-message = [A](schema : schemas.#Schema[A], name : String = "", known : #Definitions = definitions.nothing) -> #Message[A] {
+message = [A](schema : schemas.#Schema[A], name : String = "", known : #Registry = definitions.nothing) -> #Message[A] {
 	data_name = schemas.shape_name(schema.shape)
-	full_name = @if(name == "", @if(data_name == "", "Message", data_name), name)
+	full_name = @if(name == "", options.default_value(data_name, "Message"), name)
 	local_name = definitions.local_name(full_name)
 	// The name that is asked for is that of the message, whatever the data is called.
-	shape = @if(data_name == local_name, schema.shape, unnamed(schema.shape))
+	shape = @if(data_name == #Some(local_name), schema.shape, unnamed(schema.shape))
 	(its_definitions, its_name) = @if(
 		maps.is_empty(known.messages),
 		derived.making(definitions.owner_of(full_name), (making : derived.#Making) -> String {
@@ -84,7 +85,7 @@ message = [A](schema : schemas.#Schema[A], name : String = "", known : #Definiti
 
 // The shape without its name, for a message that has another name than the data.
 unnamed : (schemas.Shape) -> schemas.Shape =
-	  (schemas.#Named(_, _, inner)) { inner }
+	  (schemas.#Named(shape = inner, ..)) { inner }
 	& (schemas.#Noted(inner, note)) { schemas.#Noted(unnamed(inner), note) }
 	& (shape) { shape }
 
@@ -94,11 +95,11 @@ encode = [A](message : #Message[A], value : A) -> Bytes { message.format.write(s
 
 // decode returns the value that bytes hold. It raises '#InvalidEncoding' for bytes that are no such message, and
 // 'schemas.#Invalid' for what the schema does not accept.
-decode = [A](message : #Message[A], bytes : Bytes) -> A { schemas.decode(message.schema, message.format.read(bytes)) }
+decode = [A](message : #Message[A], data : Bytes) -> A { schemas.decode(message.schema, message.format.read(data)) }
 
 // parse returns the definitions of '.proto' files that use each other. The files of 'google/protobuf' that describe
 // data are known. It raises '#InvalidDefinitions' for a text that is no such file.
-parse = (..sources : String) -> #Definitions { documents.parse(arrays.of(..sources)) }
+parse = (..sources : String) -> #Registry { documents.parse(arrays.of(..sources)) }
 
 // document returns the text of the '.proto' file with the definitions of a package, or of all that have none.
-document = (known : #Definitions, package : String = "") -> String { definitions.document(known, package) }
+document = (known : #Registry, package : String = "") -> String { definitions.document(known, package) }

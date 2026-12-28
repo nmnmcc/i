@@ -324,7 +324,7 @@ limited_queue = [A](name : String, capacity : Int, surplus : Surplus) -> #Queue[
 	@if(capacity > 0, queue[A](capacity, surplus), panic("queues." <> name <> ": 'capacity' must be greater than 0."))
 }
 
-// select runs the first of the options whose turn at a queue comes, and returns its result:
+// select runs the first of the choices whose turn at a queue comes, and returns its result:
 //
 //     queues.select(arrays.of(
 //         () { inbox.take() |> (#Some(job)) { work(job) } & (#None()) { () } },
@@ -332,14 +332,14 @@ limited_queue = [A](name : String, capacity : Int, surplus : Surplus) -> #Queue[
 //         () { clock.sleep(1000) },
 //     ))
 //
-// The options run at the same time until one of them has offered or taken a value, or has ended without. The others are
-// cancelled then, and have offered and taken nothing. This holds for what an option does itself, and not for tasks that
-// it starts. If the turn of several has come, any of them may be the one. Without an option, it stops the program.
-select = [A, N](options : Array[() <- (..N) -> A]) -> A {
-	@if(arrays.is_empty(options), panic("queues.select: there is no option."), ())
-	choice = selection(arrays.length(options))
-	tasks.contest(arrays.length(options), (index : Int, others : () -> ()) -> A {
-		run_option(choice, others, arrays.at(options, place(choice, index)))
+// The choices run at the same time until one of them has offered or taken a value, or has ended without. The others are
+// cancelled then, and have offered and taken nothing. This holds for what a choice does itself, and not for tasks that
+// it starts. If the turn of several has come, any of them may be the one. Without a choice, it stops the program.
+select = [A, N](choices : Array[() <- (..N) -> A]) -> A {
+	@if(arrays.is_empty(choices), panic("queues.select: there is no choice."), ())
+	deciding = selection(arrays.length(choices))
+	tasks.contest(arrays.length(choices), (index : Int, others : () -> ()) -> A {
+		run_option(deciding, others, arrays.at(choices, place(deciding, index)))
 	})
 }
 

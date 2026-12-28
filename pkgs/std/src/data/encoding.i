@@ -116,7 +116,7 @@ public static Bytes Gzip(Bytes data)
     return Bytes.Own(target[..count]);
 }
 
-public static Option<Bytes> Gunzip(Bytes data, long limit)
+public static Option<Bytes> Gunzip(Bytes data, long size)
 {
     using var decoder = new GZipDecoder();
     var source = data.Memory.Span;
@@ -124,12 +124,12 @@ public static Option<Bytes> Gunzip(Bytes data, long limit)
     while (true)
     {
         var room = target.GetSpan();
-        var left = limit - target.WrittenCount;
+        var left = size - target.WrittenCount;
         var status = decoder.Decompress(source, left < room.Length ? room[..(int)left] : room, out var read, out var written);
         source = source[read..];
         target.Advance(written);
         if (status is OperationStatus.InvalidData or OperationStatus.NeedMoreData) return new None();
-        if (target.WrittenCount >= limit || (status == OperationStatus.Done && source.IsEmpty))
+        if (target.WrittenCount >= size || (status == OperationStatus.Done && source.IsEmpty))
             return new Some<Bytes>(Bytes.Own(target.WrittenSpan.ToArray()));
         // The data can have several parts, each with its own beginning.
         if (status == OperationStatus.Done) decoder.Reset();
@@ -177,9 +177,9 @@ to_gzip =
 	& (value : Bytes) -> Bytes { gzip(value) }
 
 // from_gzip returns the bytes that were compressed with gzip, or '#None' where the data is not gzip or not all of it.
-// The result has at most 'limit' bytes and leaves out the rest, because a few bytes can stand for more than the memory
+// The result has at most 'size' bytes and leaves out the rest, because a few bytes can stand for more than the memory
 // holds.
-from_gzip = (data : Bytes, limit : Int = math.max_int) -> Option[Bytes] { gunzip(data, limit) }
+from_gzip = (data : Bytes, size : Int = math.max_int) -> Option[Bytes] { gunzip(data, size) }
 
 to_url_safe = (encoded : String) -> String {
 	strings.replace(strings.replace(strings.replace(encoded, "+", "-"), "/", "_"), "=", "")

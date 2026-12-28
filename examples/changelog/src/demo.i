@@ -26,7 +26,7 @@ repository = (directory : String) <- (files : #Files, _ : #Commands) -> #Reposit
 	run_git = (..arguments : String) {
 		_ = commands.output(commands.#Command(
 			..commands.command("git", ..arguments),
-			directory = directory,
+			directory = #Some(directory),
 			variables = arrays.of(
 				("GIT_CONFIG_NOSYSTEM", "1"),
 				("GIT_CONFIG_GLOBAL", "/dev/null"),

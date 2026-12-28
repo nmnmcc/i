@@ -39,7 +39,7 @@
 	constructed,
 	block,
 	definitions,
-	combined,
+	combine,
 	expression,
 	error,
 	replace,
@@ -79,20 +79,20 @@ labeled = (items : Array[(String, #Syntax)]) -> #Syntax {
 	from_elements(arrays.map(items, ((label, value)) -> #Syntax { node("Field", text(label), value) }))
 }
 
-// get returns the member of a set, 'of.label'.
-get = (of : #Syntax, label : String) -> #Syntax { node("Get", of, #Syntax("KLab", label, arrays.of())) }
+// get returns the member of a set, 'set.label'.
+get = (set : #Syntax, label : String) -> #Syntax { node("Get", set, #Syntax("KLab", label, arrays.of())) }
 
-// at returns the member of a set at a position, 'of.0'.
-at = (of : #Syntax, position : Int) -> #Syntax { node("Get", of, #Syntax("KPos", "", arrays.of(number(position)))) }
+// at returns the member of a set at a position, such as 'set.0'.
+at = (set : #Syntax, index : Int) -> #Syntax { node("Get", set, #Syntax("KPos", "", arrays.of(number(index)))) }
 
-// call returns a call with arguments by position, 'f(a, b)'.
-call = (f : #Syntax, arguments : Array[#Syntax]) -> #Syntax { node("Call", f, set(arguments)) }
+// call returns a call with arguments by position, 'function(a, b)'.
+call = (function : #Syntax, arguments : Array[#Syntax]) -> #Syntax { node("Call", function, set(arguments)) }
 
-// apply returns a call with arguments by position and by name, 'f(a, b = c)'.
-apply = (f : #Syntax, positions : Array[#Syntax], labels : Array[(String, #Syntax)]) -> #Syntax {
+// apply returns a call with arguments by position and by name, 'function(a, b = c)'.
+apply = (function : #Syntax, positions : Array[#Syntax], labels : Array[(String, #Syntax)]) -> #Syntax {
 	numbered = arrays.map(positions, (item) -> #Syntax { node("Elem", item) })
 	named = arrays.map(labels, ((label, value)) -> #Syntax { node("Field", text(label), value) })
-	node("Call", f, from_elements(arrays.append(numbered, named)))
+	node("Call", function, from_elements(arrays.append(numbered, named)))
 }
 
 // function returns a function with a branch for each pair of patterns and a body, '(a) { x } & (b) { y }'. The patterns
@@ -136,8 +136,8 @@ definitions = (bindings : Array[(#Syntax, #Syntax)]) -> #Syntax {
 	node("List", ..arrays.map(bindings, ((pattern, value)) -> #Syntax { node("Let", pattern, value) }))
 }
 
-// combined returns several lists of definitions, and errors among them, as one list.
-combined = (parts : Array[#Syntax]) -> #Syntax {
+// combine returns several lists of definitions, and errors among them, as one list.
+combine = (parts : Array[#Syntax]) -> #Syntax {
 	node("List", ..arrays.flat_map(parts, (part) -> Array[#Syntax] {
 		part |> (#Syntax("List", _, items)) { items } & (_) { arrays.of(part) }
 	}))

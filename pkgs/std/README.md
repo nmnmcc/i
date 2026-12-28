@@ -177,7 +177,7 @@ the schema of each key instead:
 | `#Meter(s)` | `#Meter` | what `s` writes |
 | `#Circle(radius = s), #Square(side = t)` | `#Circle \| #Square` | an object with `"$type": "Circle"` |
 
-If the members have other names in JSON, `schemas.renamed` says which: `|> schemas.renamed(schemas.camel_case)`
+If the members have other names in JSON, `schemas.renamed` says which: `|> schemas.renamed(schemas.to_camel_case)`
 reads and writes `created_at` as `createdAt`. A schema that the macro cannot write, such as one with another
 representation in JSON or one for `String | Int`, is made with `schemas.transform` or as a value of `#Schema`.
 `schemas.keyword` adds a keyword to the JSON Schema that i has no function for. The shape of the data is a value too
@@ -251,7 +251,7 @@ transaction that a caller is in:
 caches.run((id : Int) { load_book(id) }, (books) { books.get(7) }, lifetime = #Some(time.minutes(5)))
 ```
 
-The options of `queues.select` are ordinary functions, and the first that offers or takes a value goes on, while the
+The choices of `queues.select` are ordinary functions, and the first that offers or takes a value goes on, while the
 others are cancelled and have offered and taken nothing:
 
 ```
@@ -265,7 +265,7 @@ queues.select(arrays.of(
 ))
 ```
 
-Each option is a task, so a choice between two queues takes 2 to 5 µs. A program that hands over millions of values each
+Each choice is a task, so choosing between two queues takes 2 to 5 µs. A program that hands over millions of values each
 second gives them all to one queue instead.
 
 A queue hands each value to one task. A topic hands it to all who are subscribed when it is published, each of whom has a
@@ -313,10 +313,10 @@ A server stops when its function has returned, or when the program is to end. It
 what it has received, as Go does: a handler has `grace`, 20 seconds unless `server.listen` says otherwise, to end. A
 stream of events and a WebSocket are cancelled at once, because they never end by themselves.
 
-The server is Kestrel of ASP.NET Core, which comes with the .NET SDK and is included in a native executable. A
-program that does not use `server` does not depend on it. A request that the handler cannot answer, because the
-program stops while it computes the answer, is answered with 500 and reported; the server goes on. With a certificate
-and its key in PEM, the server speaks HTTPS:
+The server is Kestrel of ASP.NET Core, which comes with the .NET SDK and is included in a native executable. A program
+that does not use `server` does not depend on it. A request that the handler cannot answer, because the program stops
+while it computes the answer, is answered with 500 and reported; the server goes on. A server that cannot listen, such
+as on a port that is taken, raises `#ListenFailed`. With a certificate and its key in PEM, the server speaks HTTPS:
 
 ```
 main = () <- (files : #Files) {
@@ -414,7 +414,7 @@ or_panic(() { files.write_chunks("upload.bin", (write) { http.each_chunk(request
 ```
 
 A server reads the body of a request when the handler asks for it. `http.body_text` and `http.body_bytes` take all of
-it, up to `limit` bytes of `server.listen`, 30 MB unless it says otherwise; `http.each_chunk`, `http.each_line`, and
+it, up to `body_size` bytes of `server.listen`, 30 MB unless it says otherwise; `http.each_chunk`, `http.each_line`, and
 `http.each_event` take it as it comes, however long it is. A client sends a body in parts with `http.parts`, and reads
 a response as it arrives with the function `receive` of the service:
 
@@ -927,10 +927,10 @@ orm.from(authors.all)
 `people.aliased("boss")`. `orm.statement` shows the SQL of a query.
 
 `orm.create` creates a table from its definition. For a database that has data, `orm.check` stops a program whose
-definitions differ from the database, and `orm.missing` writes the SQL that adds what the database lacks, columns and the
-constraints that you give it, to become the next step. The step does not fail on the rows that are there: what would, such
-as a column that is never NULL and has no default, is a comment that says what to do. It never guesses that a column has a
-new name.
+definitions differ from the database, and `orm.migration` writes the SQL that adds what the database lacks, columns and
+the constraints that you give it, to become the next step. The step does not fail on the rows that are there: what
+would, such as a column that is never NULL and has no default, is a comment that says what to do. It never guesses that
+a column has a new name.
 
 [`examples/library`](../../examples/library) is a service with a database, and [`examples/club`](../../examples/club) is a
 program for four databases.
@@ -981,7 +981,7 @@ deliver = (mail : (to = String, text = String)) <- (mailer : #Mailer, attempt : 
 ```
 
 A job that fails is tried again later, by a `retry` schedule that waits longer each time, and after the tenth attempt it
-is kept as failed, where `jobs.failed` lists it and `jobs.retry_failed` puts it back. `again` says which failures are
+is kept as failed, where `jobs.failures` lists it and `jobs.retry_failed` puts it back. `again` says which failures are
 worth another attempt, as in `schedules.retry`. When the workers are cancelled, a job that is being done is due again at
 once, and the attempt does not count.
 

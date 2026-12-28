@@ -50,18 +50,19 @@ cases_of = (about : rpc.#About) -> Array[Case] {
 			})
 		}
 		 & (_) {
-			shape_name = schemas.shape_name(shape)
-			name = @if(shape_name == "", method_name(about) <> "Error", definitions.pascal_case(shape_name))
+			name = schemas.shape_name(shape)
+				|> options.map(definitions.to_pascal_case)
+				|> options.default_value(method_name(about) <> "Error")
 			arrays.of((name = name, status = status, is_case = #False(), shape = shape))
 		 }
 	})
 }
 
-method_name = (about : rpc.#About) -> String { definitions.pascal_case(about.name) }
+method_name = (about : rpc.#About) -> String { definitions.to_pascal_case(about.name) }
 
 // derived_from returns the definitions of a service with these procedures. A message that has no name of its own has
 // that of the method, such as 'FindBookRequest'.
-derived_from = (service : String, abouts : Array[rpc.#About]) -> definitions.#Definitions {
+derived_from = (service : String, abouts : Array[rpc.#About]) -> definitions.#Registry {
 	(derived_definitions, methods) = derived.making(definitions.owner_of(service), (making : derived.#Making) -> Array[definitions.#Method] {
 		arrays.map(abouts, (about : rpc.#About) -> definitions.#Method {
 			name = method_name(about)
@@ -84,12 +85,12 @@ derived_from = (service : String, abouts : Array[rpc.#About]) -> definitions.#De
 		})
 	})
 	services = maps.from_array(arrays.of((service, definitions.#Service(name = service, comment = "", order = 0, methods = methods))))
-	definitions.#Definitions(..derived_definitions, services = services)
+	definitions.#Registry(..derived_definitions, services = services)
 }
 
 // wire_of returns how a procedure is called that is a method of a service. It panics if the definition of the method is
 // not what the procedure needs; 'function' is what the panic names.
-wire_of = (known : definitions.#Definitions, service : String, about : rpc.#About, function : String) -> #Wire {
+wire_of = (known : definitions.#Registry, service : String, about : rpc.#About, function : String) -> #Wire {
 	wrong = (message : String) -> Never { panic(function <> ": " <> message) }
 	declared = options.default_with(maps.get(known.services, service), () {
 		wrong("the definitions have no service '" <> service <> "'.")

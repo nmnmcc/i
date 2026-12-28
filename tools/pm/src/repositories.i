@@ -384,7 +384,7 @@ git_status = (arguments : Array[String], variables : Array[(String, String)]) <-
 	command = commands.#Command(
 		program   = "git",
 		arguments = arguments,
-		directory = "",
+		directory = #None(),
 		variables = arrays.append(variables, arrays.of(("GIT_TERMINAL_PROMPT", "0"))),
 	)
 	catch(() { runner.run(command, "") })

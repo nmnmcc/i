@@ -145,7 +145,7 @@ failed tried/parts_test/writes_and_fails
     It wrote:
         a line
 failed tried/parts_test/panics
-    Index 7 is out of range.
+    arrays.at: the index 7 is out of range.
     at {source}(36,38)
 failed tried/parts_test/does_not_expect_a_failure
     #Broken(name = "gear")

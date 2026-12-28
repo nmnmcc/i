@@ -92,10 +92,10 @@ an_escaped_text_matches_itself = () {
 
 // Go accepts only such patterns, for the same reason: matching another one can take forever.
 a_pattern_from_outside_is_checked = () {
-	testing.equal(regex.checked("^a+$"), "^a+$")
-	testing.contains(testing.raises(() { regex.checked("a(") }).message, "'a('")
+	testing.equal(regex.check("^a+$"), "^a+$")
+	testing.contains(testing.raises(() { regex.check("a(") }).message, "'a('")
 	testing.equal(
-		testing.raises(() { regex.checked("(a)\\1") }),
+		testing.raises(() { regex.check("(a)\\1") }),
 		regex.#InvalidPattern(message = "Matching the pattern '(a)\\1' needs backtracking, which can take forever."),
 	)
 }

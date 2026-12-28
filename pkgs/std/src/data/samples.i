@@ -75,7 +75,7 @@ sample = (shape : schemas.Shape, size : Int, notes : Array[schemas.Note]) <- (_ 
 		members = object(keys, size)
 		@if(maps.is_empty(members), name, maps.insert(members, "$type", name))
 	 }
-	 & (schemas.#Named(_, _, inner)) { sample(inner, size, notes) }
+	 & (schemas.#Named(shape = inner, ..)) { sample(inner, size, notes) }
 	 & (schemas.#Lazy(later)) { sample(later(), size / 2, notes) }
 	 & (schemas.#Noted(inner, schemas.#Accepts(accepts))) { first_accepted(() { sample(inner, size, notes) }, accepts) }
 	 & (schemas.#Noted(inner, schemas.#Default(value))) { @if(random.int(0, 4) == 0, value, sample(inner, size, notes)) }
@@ -150,7 +150,7 @@ ends = (shape : schemas.Shape, steps : Int) -> Bool {
 	 & (schemas.#Object(members)) { arrays.all(members, ((_, inner)) { ends(inner, steps) }) }
 	 & (schemas.#Tuple(items)) { arrays.all(items, (inner) { ends(inner, steps) }) }
 	 & (schemas.#Union(cases)) { arrays.exists(cases, ((_, inner)) { ends(inner, steps) }) }
-	 & (schemas.#Named(_, _, inner)) { ends(inner, steps) }
+	 & (schemas.#Named(shape = inner, ..)) { ends(inner, steps) }
 	 & (schemas.#Noted(inner, _)) { ends(inner, steps) }
 	 & (_ : Finite) { #True() }
 }

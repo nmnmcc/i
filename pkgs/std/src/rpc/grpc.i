@@ -68,7 +68,7 @@
 // ---- The side that answers ----
 
 // A #Service is the methods of a service by their paths, with their definitions.
-#Service = [N](names = Array[String], definitions = definitions.#Definitions, methods = #Map[String, #Method[(..N)]])
+#Service = [N](names = Array[String], definitions = definitions.#Registry, methods = #Map[String, #Method[(..N)]])
 
 // #Method is what answers a call. The first function passes every message of the caller to its argument, and 'send'
 // takes each answer. A method that does not stream has one answer, which is known when 'serve' returns.
@@ -82,7 +82,7 @@
 service = [N](
 	name     : String,
 	handlers : Array[rpc.#Handler[(..N)]],
-	known    : definitions.#Definitions = definitions.nothing,
+	known    : definitions.#Registry = definitions.nothing,
 ) -> #Service[(..N)] {
 	by_name = rpc.by_name(handlers)
 	abouts = arrays.map(handlers, (handler : rpc.#Handler[(..N)]) -> rpc.#About { handler.about })
@@ -135,8 +135,8 @@ only = (each : ((Bytes) -> ()) <- (#Fail[statuses.#Status]) -> ()) <- (_ : #Fail
 // names that clients know it by.
 reflection = [N](..services : #Service[(..N)]) -> #Service[()] {
 	listed = arrays.of(..services)
-	offered = arrays.fold(listed, definitions.nothing, (all : definitions.#Definitions, service : #Service[(..N)]) -> definitions.#Definitions {
-		definitions.joined(all, service.definitions)
+	offered = arrays.fold(listed, definitions.nothing, (all : definitions.#Registry, service : #Service[(..N)]) -> definitions.#Registry {
+		definitions.join(all, service.definitions)
 	})
 	names = arrays.flat_map(listed, (service : #Service[(..N)]) -> Array[String] { service.names })
 	(described, answer) = reflections.about(names, offered)
@@ -160,14 +160,16 @@ answering_method = (answer : (Bytes) <- (#Fail[statuses.#Status]) -> Bytes) -> #
 }
 
 // is_call reports whether a request is a call of gRPC or gRPC-Web, and not one for the rest of a server.
-is_call = (request : #Request) -> Bool { strings.starts_with(http.media_type(request), "application/grpc") }
+is_call = (request : #Request) -> Bool {
+	strings.starts_with(options.default_value(http.media_type(request), ""), "application/grpc")
+}
 
 // A #Call is how a call is written: with the status as trailers, or, for a browser, as the last part of the body, which
 // can also be Base64. 'compresses' says whether the messages of the caller are compressed, and then so are the answers.
 #Call = (request = #Request, form = "whole" | "web" | "text", compresses = Bool, limit = Int)
 
 call_of = (request : #Request, limit : Int) <- (_ : #Fail[#Response]) -> #Call {
-	form = http.media_type(request)
+	form = options.default_value(http.media_type(request), "")
 		|> (_ : "application/grpc" | "application/grpc+proto") { "whole" }
 		 & (_ : "application/grpc-web" | "application/grpc-web+proto") { "web" }
 		 & (_ : "application/grpc-web-text" | "application/grpc-web-text+proto") { "text" }
@@ -248,8 +250,10 @@ ended = [N](call : #Call, method : #Method[(..N)], time_limit : Option[time.#Dur
 }
 
 headers_of = (call : #Call) -> Array[(String, String)] {
+	// 'call_of' has made sure that the request says what kind of call it is.
+	media_type = options.default_value(http.media_type(call.request), "application/grpc")
 	arrays.append(
-		arrays.of(("Content-Type", http.media_type(call.request)), ("grpc-accept-encoding", "gzip")),
+		arrays.of(("Content-Type", media_type), ("grpc-accept-encoding", "gzip")),
 		@if(call.compresses, arrays.of(("grpc-encoding", "gzip")), arrays.of()),
 	)
 }
@@ -287,7 +291,7 @@ document = [N](service : #Service[(..N)]) -> String {
 client = (
 	url        : String,
 	service    : String,
-	known      : definitions.#Definitions = definitions.nothing,
+	known      : definitions.#Registry = definitions.nothing,
 	compresses : Bool = #False(),
 	limit      : Int = 4194304,
 ) <- (client : #Http) -> #Remote {

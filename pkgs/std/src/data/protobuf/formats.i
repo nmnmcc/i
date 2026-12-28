@@ -19,7 +19,7 @@
 	std/data/encoding,
 	(#Null, Json) = std/data/json,
 	std/data/math,
-	(#Definitions, #Dictionary, #Enum, #Field, #Message, #Reference) = std/data/protobuf/definitions,
+	(#Dictionary, #Enum, #Field, #Message, #Reference, #Registry) = std/data/protobuf/definitions,
 	std/data/schemas,
 	std/data/strings,
 	(catch, raise) = std/failures,
@@ -311,7 +311,7 @@ four_byte_kind = 5
 #Slot = (
 	member = String,
 	query  = #Query,
-	choice = String,
+	choice = Option[String],
 	write  = (Option[Json]) <- (#Fail[schemas.#Invalid]) -> Bytes,
 	read   = (#Occurrence, Int) <- (#Fail[#InvalidEncoding]) -> Option[Json],
 )
@@ -350,14 +350,14 @@ value_of = (unit : #Unit, occurrence : #Occurrence, level : Int) -> Option[Json]
 
 // The units of messages by the name of the message and the origin of the data. One that is still being made is '#None'.
 #UnitCache = (
-	definitions = #Definitions,
+	definitions = #Registry,
 	units       = () -> #Map[String, Option[#Unit]],
 	remember    = (String, Option[#Unit]) -> (),
 )
 
 // format_of returns the format of data of this shape in the message with this name. It stops the program where the
 // definitions and the shape do not fit.
-format_of = (known : #Definitions, shape : schemas.Shape, name : String) -> #Format {
+format_of = (known : #Registry, shape : schemas.Shape, name : String) -> #Format {
 	@if(maps.contains_key(known.messages, name), (), panic("protobuf.message: there is no message '" <> name <> "'."))
 	states.cell(maps.empty[String, Option[#Unit]](), (read, write, _) -> #Format {
 		cache = #UnitCache(definitions = known, units = read, remember = (key, unit) { write(maps.insert(read(), key, unit)) })
@@ -397,7 +397,7 @@ refuse_type = (place : String, shape : schemas.Shape, type : definitions.Type, i
 
 unit_of = (cache : #UnitCache, shape : schemas.Shape, type : definitions.Type, place : String) -> #Unit {
 	shape
-	|> (schemas.#Named(name, owner, inner)) {
+	|> (schemas.#Named(name, identity = owner, shape = inner)) {
 		type
 		|> (#Reference(message)) {
 			key = message <> "\n" <> owner <> "\n" <> name
@@ -804,12 +804,12 @@ slot_of = (cache : #UnitCache, message : #Message, (member : String, shape : sch
 // What reads the members of the data that a message has.
 reader = (slots : Array[#Slot]) -> (Bytes, Int) <- (#Fail[#InvalidEncoding]) -> Array[(String, Json)] {
 	find = finder(arrays.map(slots, (slot) { slot.query }))
-	has_choices = arrays.exists(slots, (slot) { slot.choice != "" })
+	has_choices = arrays.exists(slots, (slot) { options.is_some(slot.choice) })
 	(content : Bytes, level : Int) -> Array[(String, Json)] {
 		all = arrays.zip(slots, find(content))
 		// Of several fields of a choice, the last one counts.
 		loses = (slot : #Slot, occurrence : #Occurrence) -> Bool {
-			has_choices && slot.choice != ""
+			has_choices && options.is_some(slot.choice)
 				&& arrays.exists(all, ((other, later)) { other.choice == slot.choice && later.place > occurrence.place })
 		}
 		arrays.choose(all, ((slot, occurrence)) {
@@ -824,7 +824,7 @@ reader = (slots : Array[#Slot]) -> (Bytes, Int) <- (#Fail[#InvalidEncoding]) -> 
 
 slot_for = (cache : #UnitCache, message : String, member : String, shape : schemas.Shape, field : #Field) -> #Slot {
 	place = message <> "." <> field.name
-	can_be_absent = schemas.omissible(shape)
+	can_be_absent = schemas.is_omissible(shape)
 	inner = required(shape)
 	slot = (
 		query : #Query,

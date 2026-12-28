@@ -91,9 +91,9 @@ source = (package : String) -> String {
 
 // about returns the definitions of the service, and what answers a question about the services with these names, whose
 // definitions are 'offered'.
-about = (services : Array[String], offered : definitions.#Definitions) -> (definitions.#Definitions, (Bytes) <- (#Fail[statuses.#Status]) -> Bytes) {
+about = (services : Array[String], offered : definitions.#Registry) -> (definitions.#Registry, (Bytes) <- (#Fail[statuses.#Status]) -> Bytes) {
 	reflection = or_panic(() { protobuf.parse(..arrays.map(names, (name : String) -> String { source(definitions.owner_of(name)) })) })
-	all = definitions.joined(offered, reflection)
+	all = definitions.join(offered, reflection)
 	questions = protobuf.message(question, "grpc.reflection.v1.ServerReflectionRequest", reflection)
 	answers = protobuf.message(answer, "grpc.reflection.v1.ServerReflectionResponse", reflection)
 	file_format = descriptors.file_format(descriptors.file, "FileDescriptorProto")

@@ -318,7 +318,7 @@ Listing = (structure = "either" | "by-name" | "by-position", listed = Array[(Str
 listing = (about : rpc.#About) -> Listing {
 	schemas.plain(about.input)
 	|> (schemas.#Object(members)) {
-		is_omissible = ((_ : String, shape : schemas.Shape)) -> Bool { schemas.omissible(shape) }
+		is_omissible = ((_ : String, shape : schemas.Shape)) -> Bool { schemas.is_omissible(shape) }
 		names = (listed : Array[(String, schemas.Shape)]) -> Array[String] { arrays.map(listed, ((name, _)) { name }) }
 		// Those that are required come first in a document, so the positions are those of the list only if they do
 		// here.
@@ -355,7 +355,7 @@ method_of = (about : rpc.#About, json_schemas : Array[Json]) -> Json {
 	whole = arrays.slice(json_schemas, count, arrays.length(parameters.whole))
 	error_schemas = arrays.skip(json_schemas, count + arrays.length(parameters.whole))
 	listed = arrays.map(arrays.zip(parameters.listed, arrays.skip(json_schemas, 1)), (((name, shape), schema)) {
-		json.object(name = name, required = not(schemas.omissible(shape)), schema = schema)
+		json.object(name = name, required = not(schemas.is_omissible(shape)), schema = schema)
 	})
 	errors = arrays.map(arrays.zip(about.errors, error_schemas), (((status, _), schema)) {
 		json.object(code = status, message = "An error of '" <> about.name <> "'.", data = schema)

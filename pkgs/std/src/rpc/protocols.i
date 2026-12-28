@@ -44,10 +44,10 @@ calling = [N](provide : Provide, handlers : Handlers, body : () <- (..N, #Remote
 	provide((handlers, bound((remote : #Remote) { body() <- (remote) })))
 }
 
-// verify checks, with steps of a test, that a protocol carries every call. 'with' calls its second argument with an
+// verify checks, with steps of a test, that a protocol carries every call. 'serve' calls its second argument with an
 // '#Remote' whose calls the handlers answer.
-verify = [N](with : (Handlers, (#Remote) -> ()) <- (..N) -> ()) -> () {
-	provide = bound(((handlers : Handlers, body : (#Remote) -> ())) { with(handlers, body) })
+verify = [N](serve : (Handlers, (#Remote) -> ()) <- (..N) -> ()) -> () {
+	provide = bound(((handlers : Handlers, body : (#Remote) -> ())) { serve(handlers, body) })
 	testing.step("every kind of value comes through", () { every_kind_of_value_comes_through(provide) })
 	testing.step("an input is any value", () { an_input_is_any_value(provide) })
 	testing.step("an error arrives as it was raised", () { an_error_arrives_as_it_was_raised(provide) })
@@ -298,10 +298,12 @@ a_subscriber_can_leave = (provide : Provide) -> () {
 
 #Unknown = ()
 
-// verify_callers checks, with steps of a test, what a protocol carries about who calls. 'with' also gets the token that
-// the calls of the '#Remote' send.
-verify_callers = [N](with : (Array[rpc.#Handler[(rpc.#Caller)]], String, (#Remote) -> ()) <- (..N) -> ()) -> () {
-	provide = bound(((handlers : Array[rpc.#Handler[(rpc.#Caller)]], token : String, body : (#Remote) -> ())) { with(handlers, token, body) })
+// verify_callers checks, with steps of a test, what a protocol carries about who calls. 'serve' also gets the token
+// that the calls of the '#Remote' send.
+verify_callers = [N](serve : (Array[rpc.#Handler[(rpc.#Caller)]], String, (#Remote) -> ()) <- (..N) -> ()) -> () {
+	provide = bound(((handlers : Array[rpc.#Handler[(rpc.#Caller)]], token : String, body : (#Remote) -> ())) {
+		serve(handlers, token, body)
+	})
 	unknown = rpc.errors(@schemas.of[#Unknown](), status = 401)
 	authenticate = () -> String {
 		rpc.token()

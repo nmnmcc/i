@@ -12,6 +12,7 @@
 	std/collections/arrays,
 	(#Cons, #Nil, List) = std/collections/lists,
 	std/concurrency/states,
+	(if) = std/core,
 	std/data/strings,
 	(csharp) = std/languages,
 	(#None, #Some, Option) = std/options,
@@ -147,7 +148,8 @@ print_error = (text : String) <- (console : #Console) -> () { console.write_erro
 Input = (line = Option[String], rest = String)
 
 // capture runs 'body' with a console that reads 'input' and keeps what is written to standard output and to standard
-// error, and returns it with the result of 'body'.
+// error, and returns it with the result of 'body'. As 'live' does, 'read_line' returns a line without its "\n" or
+// "\r\n".
 capture = [A, N](input : String, body : () <- (..N, #Console) -> A) -> (value = A, output = String, errors = String) {
 	start : Input = (line = #None(), rest = input)
 	nothing : List[String] = #Nil()
@@ -191,8 +193,14 @@ next_line : (String) -> Input =
 	  ("") { (line = #None(), rest = "") }
 	& (text) {
 		strings.index_of(text, "\n")
-		|> (#None()) { (line = #Some(text), rest = "") }
+		|> (#None()) { (line = #Some(without_return(text)), rest = "") }
 		 & (#Some(end)) {
-			(line = #Some(strings.slice(text, 0, end)), rest = strings.slice(text, end + 1, strings.length(text)))
+			line = without_return(strings.slice(text, 0, end))
+			(line = #Some(line), rest = strings.slice(text, end + 1, strings.length(text)))
 		 }
 	}
+
+// A line without the '\r' of a line break "\r\n".
+without_return = (line : String) -> String {
+	@if(strings.ends_with(line, "\r"), strings.slice(line, 0, strings.length(line) - 1), line)
+}

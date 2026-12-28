@@ -37,10 +37,11 @@ store = (table : String = "sessions") <- (db : #Sql, clock : #Clock, _ : #Fail[S
 			<> @if(dialect.declares_indexes, ", index " <> index <> " (ends)", "") <> ")" <> dialect.options,
 	)
 	@if(dialect.declares_indexes, (), db.script("create index if not exists " <> index <> " on " <> table <> " (ends)"))
-	replaced = dialect.instead(
+	// With changes, a dialect always has a statement.
+	replaced = options.or_panic(dialect.instead(
 		arrays.of("id"),
 		arrays.of("data = " <> dialect.proposed("data"), "ends = " <> dialect.proposed("ends")),
-	)
+	))
 	#SessionStore(
 		load = (key : String) -> Option[(String, time.#Instant)] {
 			sql.or_panic(() {

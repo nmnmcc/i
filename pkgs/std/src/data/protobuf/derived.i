@@ -16,11 +16,11 @@
 	std/concurrency/states,
 	(if, not, show) = std/core,
 	(Json) = std/data/json,
-	(#Definitions, #Dictionary, #Enum, #Field, #Message, #Reference) = std/data/protobuf/definitions,
+	(#Dictionary, #Enum, #Field, #Message, #Reference, #Registry) = std/data/protobuf/definitions,
 	std/data/regex,
 	std/data/schemas,
 	std/data/strings,
-	(#None, #Some) = std/options,
+	(#None, #Some, Option) = std/options,
 )
 
 (
@@ -30,23 +30,24 @@
 )
 
 // The definitions that are known so far. 'owners' says whose each name is, so that two origins cannot share one.
-Registry = (definitions = #Definitions, owners = #Map[String, String], count = Int)
+Collected = (definitions = #Registry, owners = #Map[String, String], count = Int)
 
 // A #Making is the definitions of one package while they are made.
-#Making = (package = String, read = () -> Registry, change = ((Registry) -> Registry) -> ())
+#Making = (package = String, read = () -> Collected, change = ((Collected) -> Collected) -> ())
 
 // What data without a name is called, and what tells it apart from other data.
 Place = (name = String, owner = String)
 
 // making returns the definitions that 'body' asks for, all in one package, and what 'body' returns.
-making = [A, N](package : String, body : (#Making) <- (..N) -> A) -> (#Definitions, A) {
-	start : Registry = (
-		definitions = #Definitions(..definitions.nothing, packages = sets.from_array(arrays.of("google.protobuf", package))),
+making = [A, N](package : String, body : (#Making) <- (..N) -> A) -> (#Registry, A) {
+	start : Collected = (
+		definitions = #Registry(..definitions.nothing, packages = sets.from_array(arrays.of("google.protobuf", package))),
 		owners      = maps.empty(),
 		count       = 0,
 	)
-	states.cell(start, (read : () -> Registry, write : (Registry) -> (), _ : ((Registry) -> Registry) -> Registry) {
-		result = body(#Making(package = package, read = read, change = (step : (Registry) -> Registry) { write(step(read())) }))
+	states.cell(start, (read : () -> Collected, write : (Collected) -> (), _ : ((Collected) -> Collected) -> Collected) {
+		change = (step : (Collected) -> Collected) { write(step(read())) }
+		result = body(#Making(package = package, read = read, change = change))
 		(read().definitions, result)
 	})
 }
@@ -83,18 +84,20 @@ is_enum = (cases : Array[(String, schemas.Shape)]) -> Bool {
 define = [A](
 	making   : #Making,
 	place    : Place,
-	section  : (#Definitions) -> #Map[String, A],
+	section  : (#Registry) -> #Map[String, A],
 	make     : (Int) -> A,
-	add      : (#Definitions, A) -> #Definitions,
+	add      : (#Registry, A) -> #Registry,
 	is_equal : (A, A) -> Bool,
 ) -> definitions.Type {
 	state = making.read()
 	insert = () -> () {
-		making.change((now : Registry) {
+		making.change((now : Collected) {
 			(definitions = now.definitions, owners = maps.insert(now.owners, place.name, place.owner), count = now.count + 1)
 		})
 		made = make(state.count)
-		making.change((now : Registry) { (definitions = add(now.definitions, made), owners = now.owners, count = now.count) })
+		making.change((now : Collected) {
+			(definitions = add(now.definitions, made), owners = now.owners, count = now.count)
+		})
 	}
 	maps.get(state.owners, place.name)
 	|> (#None()) { insert() }
@@ -116,7 +119,7 @@ define_message = (making : #Making, place : Place, comment : String, fields : ()
 	define(
 		making,
 		place,
-		(known : #Definitions) { known.messages },
+		(known : #Registry) { known.messages },
 		(order : Int) -> #Message {
 			made = fields()
 			names = arrays.map(made, (field) { field.name })
@@ -127,17 +130,17 @@ define_message = (making : #Making, place : Place, comment : String, fields : ()
 			)
 			#Message(name = place.name, comment = comment, order = order, fields = made)
 		},
-		(known : #Definitions, made : #Message) {
-			#Definitions(..known, messages = maps.insert(known.messages, place.name, made))
+		(known : #Registry, made : #Message) {
+			#Registry(..known, messages = maps.insert(known.messages, place.name, made))
 		},
 		(first : #Message, second : #Message) { first.fields == second.fields },
 	)
 }
 
 define_enum = (making : #Making, place : Place, comment : String, names : Array[String]) -> definitions.Type {
-	prefix = strings.to_upper(definitions.snake_case(definitions.local_name(place.name))) <> "_"
+	prefix = strings.to_upper(definitions.to_snake_case(definitions.local_name(place.name))) <> "_"
 	values = arrays.map(arrays.append(arrays.of("unspecified"), names), (name) {
-		prefix <> strings.to_upper(definitions.snake_case(name))
+		prefix <> strings.to_upper(definitions.to_snake_case(name))
 	})
 	@if(
 		arrays.length(arrays.distinct(values)) == arrays.length(values),
@@ -147,12 +150,12 @@ define_enum = (making : #Making, place : Place, comment : String, names : Array[
 	define(
 		making,
 		place,
-		(known : #Definitions) { known.enums },
+		(known : #Registry) { known.enums },
 		(order : Int) -> #Enum {
 			numbered = arrays.map_indexed(values, (index, name) { (name, index) })
 			#Enum(name = place.name, comment = comment, order = order, values = numbered)
 		},
-		(known : #Definitions, made : #Enum) { #Definitions(..known, enums = maps.insert(known.enums, place.name, made)) },
+		(known : #Registry, made : #Enum) { #Registry(..known, enums = maps.insert(known.enums, place.name, made)) },
 		(first : #Enum, second : #Enum) { first.values == second.values },
 	)
 }
@@ -165,24 +168,24 @@ comment_of : (schemas.Shape) -> String =
 	& (_) { "" }
 
 // A field for data of this shape, which is a member of the message at 'owner'. 'choice' is the group of fields of which
-// one at most is there, or empty.
+// one at most is there, if it is in one.
 field_of = (
 	making : #Making,
 	owner  : Place,
 	member : String,
 	number : Int,
 	shape  : schemas.Shape,
-	choice : String = "",
+	choice : Option[String] = #None(),
 ) -> #Field {
-	place = (name = owner.name <> "." <> definitions.pascal_case(member), owner = owner.owner <> "." <> member)
+	place = (name = owner.name <> "." <> definitions.to_pascal_case(member), owner = owner.owner <> "." <> member)
 	(label, type) = value_of(making, shape, place)
 	(own_label, own_type) = @if(
-		choice != "" || has_presence(shape),
+		options.is_some(choice) || has_presence(shape),
 		with_presence(making, label, type, shape, place),
 		(label, type),
 	)
 	#Field(
-		name      = definitions.snake_case(member),
+		name      = definitions.to_snake_case(member),
 		number    = number,
 		type      = own_type,
 		label     = own_label,
@@ -198,7 +201,7 @@ is_number : (definitions.Type) -> Bool =
 
 // Whether the data differs when a member is left out from when it has the value that Protocol Buffers takes then.
 has_presence = (shape : schemas.Shape) -> Bool {
-	schemas.omissible(shape) && not(arrays.exists(defaults_of(shape), (value) { value == arrays.of[Json]() }))
+	schemas.is_omissible(shape) && not(arrays.exists(defaults_of(shape), (value) { value == arrays.of[Json]() }))
 }
 
 defaults_of : (schemas.Shape) -> Array[Json] =
@@ -206,7 +209,7 @@ defaults_of : (schemas.Shape) -> Array[Json] =
 		own = note |> (schemas.#Default(value)) { arrays.of(value) } & (_) { arrays.of() }
 		arrays.append(own, defaults_of(inner))
 	  }
-	& (schemas.#Named(_, _, inner)) { defaults_of(inner) }
+	& (schemas.#Named(shape = inner, ..)) { defaults_of(inner) }
 	& (_) { arrays.of() }
 
 // A field of the type that can say that it is not there. Several values cannot, so a message holds them.
@@ -251,8 +254,8 @@ value_of = (
 	comment : String = "",
 ) -> (definitions.Label, definitions.Type) {
 	shape
-	|> (schemas.#Named(name, owner, inner)) {
-		named = (name = definitions.within(making.package, definitions.pascal_case(name)), owner = owner)
+	|> (schemas.#Named(name, identity = owner, shape = inner)) {
+		named = (name = definitions.within(making.package, definitions.to_pascal_case(name)), owner = owner)
 		value_of(making, inner, named, comment = comment_of(inner))
 	}
 	 & (schemas.#Noted(schemas.#Text(), schemas.#Format("byte"))) { ("plain", "bytes") }
@@ -282,13 +285,13 @@ value_of = (
 	 & (schemas.#Union(cases)) {
 		names = arrays.map(cases, ((name, _)) { name })
 		// The name of the choice is one that no field has.
-		choice = free_name("kind", arrays.map(names, definitions.snake_case))
+		choice = free_name("kind", arrays.map(names, definitions.to_snake_case))
 		type = @if(
 			is_enum(cases),
 			define_enum(making, place, comment, names),
 			define_message(making, place, comment, () -> Array[#Field] {
 				arrays.map_indexed(cases, (index, (case, shape)) {
-					field_of(making, place, case, index + 1, shape, choice = choice)
+					field_of(making, place, case, index + 1, shape, choice = #Some(choice))
 				})
 			}),
 		)
@@ -298,7 +301,7 @@ value_of = (
 		texts = arrays.choose(values, (value) { value |> (text : String) { #Some(text) } & (_) { #None() } })
 		are_names = arrays.length(texts) == arrays.length(values)
 			&& arrays.all(texts, (text) { regex.is_match(text, "^[A-Za-z][0-9A-Za-z_-]*$") })
-			&& arrays.length(arrays.distinct(arrays.map(texts, definitions.snake_case))) == arrays.length(texts)
+			&& arrays.length(arrays.distinct(arrays.map(texts, definitions.to_snake_case))) == arrays.length(texts)
 		is_whole = arrays.all(values, (value) { value |> (_ : Int) { #True() } & (_) { #False() } })
 		("plain", @if(are_names, define_enum(making, place, comment, texts), @if(is_whole, "int64", "string")))
 	 }
@@ -316,7 +319,15 @@ free_name = (name : String, taken : Array[String]) -> String {
 // The message of Protocol Buffers for a moment.
 timestamp = (making : #Making) -> definitions.Type {
 	field = (name : String, number : Int, type : definitions.Scalar) -> #Field {
-		#Field(name = name, number = number, type = type, label = "plain", is_packed = #False(), choice = "", comment = "")
+		#Field(
+			name      = name,
+			number    = number,
+			type      = type,
+			label     = "plain",
+			is_packed = #False(),
+			choice    = #None(),
+			comment   = "",
+		)
 	}
 	place = (name = "google.protobuf.Timestamp", owner = "google.protobuf")
 	define_message(making, place, comment = "", () -> Array[#Field] {

@@ -190,7 +190,7 @@ constraints_are_checked = () {
 	testing.equal(through(schemas.string |> schemas.max_length(1), "'😀'"), "'😀'")
 	testing.equal(through(schemas.string |> schemas.max_length(1), "'ab'"), "$: Expected at most 1 character.")
 	testing.equal(through(schemas.array(schemas.int) |> schemas.min_items(2), "[1]"), "$: Expected at least 2 elements.")
-	even = schemas.check(schemas.int, (n) { n % 2 == 0 }, "Expected an even number.")
+	even = schemas.check(schemas.int, "Expected an even number.", (n) { n % 2 == 0 })
 	testing.equal((through(even, "4"), through(even, "5")), ("4", "$: Expected an even number."))
 }
 
@@ -490,7 +490,7 @@ text_becomes_a_tuple = () {
 members_have_other_names_in_json = () {
 	size = @schemas.of((width_in_pixels = schemas.int))
 	event = @schemas.of((created_at = schemas.int, id = schemas.default(schemas.int, 0), sizes = schemas.array(size)))
-		|> schemas.renamed(schemas.camel_case)
+		|> schemas.renamed(schemas.to_camel_case)
 	text = "{'createdAt':1,'id':2,'sizes':[{'width_in_pixels':3}]}"
 	testing.equal(through(event, text), text)
 	testing.equal(schemas.parse(event, strings.replace(text, "'", "\"")).created_at, 1)

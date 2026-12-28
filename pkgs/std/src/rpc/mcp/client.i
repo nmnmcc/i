@@ -414,15 +414,17 @@ complete = (
 	 & (_) { arrays.of() }
 }
 
-// listen calls 'changed' with the address of each of these resources whose content changes, and with an empty text when
+// listen calls 'changed' with the address of each of these resources whose content changes, and with '#None' when
 // there are other resources than before. It returns when the server ends.
-listen = [N](connection : #Connection, uris : Array[String], changed : (String) <- (..N) -> ()) -> () {
+listen = [N](connection : #Connection, uris : Array[String], changed : (Option[String]) <- (..N) -> ()) -> () {
 	tell = bound(changed)
 	notifications = json.object(("resourcesListChanged", #True()), ("resourceSubscriptions", uris))
 	_ = request(connection, "subscriptions/listen", json.object(notifications = notifications), watch = #Some((note : peers.#Call) {
 		note.method
-		|> ("notifications/resources/updated") { tell(text_in(options.default_value(note.params, json.#Null()), "uri")) }
-		 & ("notifications/resources/list_changed") { tell("") }
+		|> ("notifications/resources/updated") {
+			tell(#Some(text_in(options.default_value(note.params, json.#Null()), "uri")))
+		}
+		 & ("notifications/resources/list_changed") { tell(#None()) }
 		 & (_) { () }
 	}))
 	()

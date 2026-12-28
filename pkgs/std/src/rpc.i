@@ -203,7 +203,7 @@ by_status = [E](errors : #Errors[E]) -> Array[(Int, schemas.Shape)] {
 	 & (#Some(described)) {
 		schemas.plain(described.shape)
 		|> (schemas.#Union(cases)) {
-			status = (entry : (String, schemas.Shape)) -> Int { status_of(errors, entry.0) }
+			status = (entry : (String, schemas.Shape)) -> Int { status_of(errors, #Some(entry.0)) }
 			codes = arrays.distinct(arrays.sort(arrays.map(cases, status)))
 			// Errors that share a status keep what else their schema says of them, such as their name.
 			@if(
@@ -218,19 +218,19 @@ by_status = [E](errors : #Errors[E]) -> Array[(Int, schemas.Shape)] {
 	 }
 }
 
-// status_of returns the status of the case with the name.
-status_of = [E](errors : #Errors[E], name : String) -> Int {
-	arrays.find(errors.statuses, ((error_case, _)) { error_case == name })
+// status_of returns the status of the case with the name. Without one, it is that of the errors.
+status_of = [E](errors : #Errors[E], name : Option[String]) -> Int {
+	arrays.find(errors.statuses, ((error_case, _)) { #Some(error_case) == name })
 	|> (#Some((_, status))) { status }
 	 & (#None()) { errors.status }
 }
 
 // case_name returns the name of the case that was written: its '$type' member, its name, or the name of the data.
-case_name = (written : Json, shape : schemas.Shape) -> String {
+case_name = (written : Json, shape : schemas.Shape) -> Option[String] {
 	written
-	|> (name : String) { name }
+	|> (name : String) { #Some(name) }
 	 & (fields : #Map[String, Json]) {
-		maps.get(fields, "$type") |> (#Some(name : String)) { name } & (_) { schemas.shape_name(shape) }
+		maps.get(fields, "$type") |> (#Some(name : String)) { #Some(name) } & (_) { schemas.shape_name(shape) }
 	 }
 	 & (_) { schemas.shape_name(shape) }
 }

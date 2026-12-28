@@ -12,7 +12,7 @@
 	std/concurrency/coroutines,
 	std/concurrency/states,
 	(if, not) = std/core,
-	(#Definitions, #Dictionary, #Enum, #Field, #Message, #Method, #Reference, #Service) = std/data/protobuf/definitions,
+	(#Dictionary, #Enum, #Field, #Message, #Method, #Reference, #Registry, #Service) = std/data/protobuf/definitions,
 	(#Match) = std/data/regex,
 	std/data/strings,
 	(raise) = std/failures,
@@ -525,12 +525,12 @@ read_method = (reader : #Reader, scope : String) -> #RawMethod {
 // parse returns the definitions of '.proto' files that use each other. What a file imports has to be one of them,
 // except for the types that come with Protocol Buffers. It raises '#InvalidDefinitions' for a text that is no such
 // file.
-parse = (sources : Array[String]) -> #Definitions {
+parse = (sources : Array[String]) -> #Registry {
 	imports_known = arrays.exists(sources, (source) { strings.contains(source, "google/protobuf/") })
 	read_all(@if(imports_known, arrays.append(arrays.of(well_known_types), sources), sources))
 }
 
-read_all = (sources : Array[String]) <- (_ : #Fail[#InvalidDefinitions]) -> #Definitions {
+read_all = (sources : Array[String]) <- (_ : #Fail[#InvalidDefinitions]) -> #Registry {
 	files = arrays.map(sources, (source : String) -> (#Outline, (String, Int) <- (#Fail[#InvalidDefinitions]) -> Never) {
 		refuse = (message : String, at : Int) -> Never {
 			lines = strings.split(strings.take(source, at), "\n")
@@ -552,7 +552,7 @@ read_all = (sources : Array[String]) <- (_ : #Fail[#InvalidDefinitions]) -> #Def
 	has = (name : String) -> Bool { maps.contains_key(types, name) || sets.contains(packages, name) }
 	arrays.fold(files, definitions.nothing, (all, (outline, refuse)) {
 		order = maps.size(all.messages) + maps.size(all.enums) + maps.size(all.services)
-		definitions.joined(all, resolve(outline, types, order, has, refuse))
+		definitions.join(all, resolve(outline, types, order, has, refuse))
 	})
 }
 
@@ -599,7 +599,7 @@ resolve = (
 	order   : Int,
 	has     : (String) -> Bool,
 	refuse  : (String, Int) <- (#Fail[#InvalidDefinitions]) -> Never,
-) -> #Definitions {
+) -> #Registry {
 	whole_name = (#NamedType(name, scope, at)) -> String {
 		definitions.seek(has, scope, name)
 		|> (#Some(whole) ? maps.contains_key(types, whole)) { whole }
@@ -641,7 +641,7 @@ resolve = (
 				type      = type,
 				label     = field.label,
 				is_packed = field.label == "repeated" && can_pack && field.is_packed,
-				choice    = field.choice,
+				choice    = @if(field.choice == "", #None(), #Some(field.choice)),
 				comment   = "",
 			)
 		}))
@@ -652,7 +652,7 @@ resolve = (
 		})
 		#Service(name = service.name, comment = "", order = order + service.order, methods = methods)
 	})
-	#Definitions(
+	#Registry(
 		packages = sets.from_array(outline.packages),
 		messages = by_name(messages, (message) { message.name }),
 		enums    = by_name(outline.enums, (enum) { enum.name }),

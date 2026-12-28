@@ -48,7 +48,7 @@ schema_of = (shape : schemas.Shape) -> Json {
 
 // unnamed returns the shape without the name of all of it, because the schema of a tool cannot begin with a reference.
 unnamed : (schemas.Shape) -> schemas.Shape =
-	  (schemas.#Named(_, _, inner)) { unnamed(inner) }
+	  (schemas.#Named(shape = inner, ..)) { unnamed(inner) }
 	& (schemas.#Noted(inner, note)) { schemas.#Noted(unnamed(inner), note) }
 	& (shape) { shape }
 
@@ -112,9 +112,9 @@ Kind = "nothing" | "text" | "bytes" | "contents" | "messages" | "data"
 // kind_of returns the kind of an output, and whether it is an array of them.
 kind_of = (shape : schemas.Shape) -> (Kind, Bool) {
 	shape
-	|> (schemas.#Named("Content", "std/rpc/mcp.Content", _)) { ("contents", #False()) }
-	 & (schemas.#Named("Message", "std/rpc/mcp.Message", _)) { ("messages", #False()) }
-	 & (schemas.#Named(_, _, inner)) { kind_of(inner) }
+	|> (schemas.#Named(name = "Content", identity = "std/rpc/mcp.Content", ..)) { ("contents", #False()) }
+	 & (schemas.#Named(name = "Message", identity = "std/rpc/mcp.Message", ..)) { ("messages", #False()) }
+	 & (schemas.#Named(shape = inner, ..)) { kind_of(inner) }
 	 & (schemas.#Noted(_, schemas.#Format("byte"))) { ("bytes", #False()) }
 	 & (schemas.#Noted(inner, _)) { kind_of(inner) }
 	 & (schemas.#Text()) { ("text", #False()) }

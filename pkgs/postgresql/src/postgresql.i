@@ -538,13 +538,13 @@ problem = (state : String, message : String) -> SqlError {
 	 }
 }
 
-type_of = (kind : sql.Kind, longest : Int) -> String {
+type_of = (kind : sql.Kind, longest : Option[Int]) -> String {
 	kind
 	|> ("integer") { "bigint" }
 	 & ("boolean") { "boolean" }
 	 & ("float") { "double precision" }
 	 & ("decimal") { "numeric" }
-	 & ("text") { @if(longest == 0, "text", "varchar(" <> show(longest) <> ")") }
+	 & ("text") { longest |> (#Some(length)) { "varchar(" <> show(length) <> ")" } & (#None()) { "text" } }
 	 & ("bytes") { "bytea" }
 	 & ("json") { "jsonb" }
 	 & ("time") { "timestamp with time zone" }
@@ -581,8 +581,8 @@ dialect = sql.#Dialect(
 	// After a statement that failed, 'commit' alone would undo the transaction and succeed.
 	commit = "select 1; commit",
 	// The number stands for the migrations of i.
-	lock             = "select pg_advisory_xact_lock(7596549421863)",
-	unlock           = "",
+	lock             = #Some("select pg_advisory_xact_lock(7596549421863)"),
+	unlock           = #None(),
 	locks_rows       = #True(),
 	returning        = #True(),
 	no_values        = "default values",

@@ -50,7 +50,7 @@ from = [A, N](schema : schemas.#Schema[A], variable : (String) <- (..N) -> Optio
 			members = read(schema.shape, prefix, variable)
 				|> (#Some(value)) { maps.insert(maps.empty(), "", value) }
 				 & (#None()) { maps.empty() }
-			schemas.member(members, (_) { "$." }, "", schema)
+			schemas.member(members, "", schema, (_) { "$." })
 		 }
 	found
 	|> (#Ok(value)) { value }
@@ -84,7 +84,7 @@ read = [N](
 	is_required : Bool = #True(),
 ) -> Option[Json] {
 	shape
-	|> (schemas.#Named(_, _, inner)) { read(inner, name, variable, is_required = is_required) }
+	|> (schemas.#Named(shape = inner, ..)) { read(inner, name, variable, is_required = is_required) }
 	 & (schemas.#Noted(inner, schemas.#Default(_))) { read(inner, name, variable, is_required = #False()) }
 	 & (schemas.#Noted(inner, _)) { read(inner, name, variable, is_required = is_required) }
 	 & (schemas.#Nullable(inner)) { read(inner, name, variable, is_required = #False()) }

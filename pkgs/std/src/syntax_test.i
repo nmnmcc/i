@@ -98,7 +98,7 @@ an_expression_uses_a_name = () {
 // A constant in each line: a name, and an expression.
 constants = (_ : String, text : String) <- (_ : #Compiler) -> #Syntax {
 	lines = arrays.indexed(strings.lines(text))
-	syntax.combined(arrays.map(lines, (line : (Int, String)) -> #Syntax {
+	syntax.combine(arrays.map(lines, (line : (Int, String)) -> #Syntax {
 		words = strings.split(line.1, ": ")
 		name = arrays.at(words, 0)
 		value = syntax.expression(arrays.at(words, 1), line.0 + 1, strings.length(name) + 3)

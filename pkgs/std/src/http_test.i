@@ -6,6 +6,7 @@
 (
 	std/collections/arrays,
 	std/concurrency/coroutines,
+	std/concurrency/queues,
 	(if, not) = std/core,
 	std/data/bytes,
 	std/data/encoding,
@@ -24,6 +25,7 @@
 	an_address_has_parts,
 	parameters_are_added_to_an_address,
 	headers_are_found_in_any_capitals,
+	the_media_type_is_the_type_of_the_body,
 	a_request_prefers_a_type,
 	a_body_is_a_text_or_bytes,
 	a_content_type_says_what_is_text,
@@ -39,6 +41,8 @@
 	a_trailer_that_no_header_can_be_is_a_mistake,
 	a_broken_body_whose_loss_returns_is_a_mistake,
 	a_body_comes_in_parts,
+	a_body_in_parts_is_read_in_parts_once_without_a_network_too,
+	a_body_is_gone_once_its_exchange_is_over_without_a_network_too,
 	lines_are_read_from_parts,
 	events_are_read_as_browsers_do,
 	events_are_written,
@@ -106,6 +110,12 @@ headers_are_found_in_any_capitals = () {
 	request = http.request("GET", "/", headers = arrays.of(("A", "1"), ("a", "2")))
 	testing.equal(http.header(request, "a"), #Some("1"))
 	testing.equal(http.with_header(request, "a", "3").headers, arrays.of(("a", "3")))
+}
+
+the_media_type_is_the_type_of_the_body = () {
+	typed = http.request("POST", "/", headers = arrays.of(("content-type", "Text/HTML ; charset=utf-8")))
+	testing.equal(http.media_type(typed), #Some("text/html"))
+	testing.equal(http.media_type(http.request("GET", "/")), #None())
 }
 
 a_request_prefers_a_type = () {
@@ -179,7 +189,7 @@ a_response_is_a_success_or_a_failure = () {
 	testing.equal(statuses, arrays.of(200, 204, 299))
 	testing.equal(http.body_text(http.expect_success(http.text("a"))), "a")
 	raised = testing.raises(() { http.expect_success(http.text("gone", status = 410)) })
-	testing.equal(raised, http.#Status(status = 410, body = "gone"))
+	testing.equal(raised, http.#UnexpectedStatus(status = 410, body = "gone"))
 }
 
 json_is_fetched = () {
@@ -191,7 +201,8 @@ json_is_fetched = () {
 	http.fixed(handler, () {
 		numbers = schemas.array(schemas.int)
 		testing.equal(http.fetch("http://h/numbers", numbers), arrays.of(1, 2))
-		testing.equal(testing.raises(() { http.fetch("http://h/", numbers) }), http.#Status(status = 404, body = "no"))
+		missing = http.#UnexpectedStatus(status = 404, body = "no")
+		testing.equal(testing.raises(() { http.fetch("http://h/", numbers) }), missing)
 	})
 }
 
@@ -313,6 +324,50 @@ a_body_comes_in_parts = () {
 	testing.equal(chunks_of(http.request("POST", "/", body = parts)), arrays.of("a", "b"))
 	raised = testing.raises(() { http.each_chunk(http.text("a"), (_) { raise("stop") }) })
 	testing.equal(raised, "stop")
+}
+
+a_body_in_parts_is_read_in_parts_once_without_a_network_too = () {
+	twice = (request : http.#Request) -> http.#Response {
+		http.each_chunk(request, (_) { () })
+		http.each_chunk(request, (_) { () })
+		http.empty()
+	}
+	taken_and_whole = (request : http.#Request) -> http.#Response {
+		http.each_chunk(request, (_) { () })
+		http.text(http.body_text(request))
+	}
+	// A body that has been read whole stays, and can be read in parts as often as whole.
+	whole_first = (request : http.#Request) -> http.#Response {
+		text = http.body_text(request)
+		parts = coroutines.collect((yield : (String) -> ()) {
+			http.each_chunk(request, (part) { yield(encoding.from_utf8_lossy(part)) })
+		})
+		http.text(text <> "," <> strings.join(parts, "+") <> "," <> http.body_text(request))
+	}
+	message = "http.each_chunk: the body has been read in parts already."
+	testing.each(arrays.of(twice, taken_and_whole), (handler) {
+		testing.equal(testing.panics(() { http.fixed(handler, () { http.post("/", "a") }) }), message)
+	})
+	http.fixed(whole_first, () { testing.equal(http.body_text(http.post("/", "a")), "a,a,a") })
+}
+
+a_body_is_gone_once_its_exchange_is_over_without_a_network_too = () {
+	gone = "http.arriving: the body is gone, because its connection has been closed."
+	received = queues.unbounded[http.#Request]()
+	handler = (request : http.#Request) -> http.#Response {
+		received.offer(request)
+		http.text("a")
+	}
+	http.fixed(handler, () <- (client : http.#Http) {
+		kept = client.receive(http.request("POST", "/", body = "b"), (response) { response })
+		testing.equal(testing.panics(() { http.body_text(kept) }), gone)
+		testing.equal(testing.panics(() { http.body_text(options.or_panic(received.take())) }), gone)
+		taken = client.receive(http.request("GET", "/"), (response) {
+			_ = http.body_text(response)
+			response
+		})
+		testing.equal(http.body_text(taken), "a")
+	})
 }
 
 // in_parts returns a response whose body arrives in these parts.

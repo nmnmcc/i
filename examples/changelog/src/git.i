@@ -19,7 +19,7 @@
 // run runs a command of Git in the repository, and returns what it writes.
 run = (repository : #Repository, ..arguments : String) <- (_ : #Commands) -> String {
 	command = commands.command("git", ..arguments)
-	commands.output(commands.#Command(..command, directory = repository.directory))
+	commands.output(commands.#Command(..command, directory = #Some(repository.directory)))
 }
 
 // last_tag returns the tag of the last release, if there is one.

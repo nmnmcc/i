@@ -26,7 +26,7 @@
 	std/data/strings,
 	(catch, raise) = std/failures,
 	(csharp) = std/languages,
-	(Option) = std/options,
+	(#None, #Some, Option) = std/options,
 	(#Error, #Ok, Result) = std/results,
 )
 
@@ -52,8 +52,8 @@
 #Command = (
 	program   = String,
 	arguments = Array[String],
-	// The directory in which it runs. "" is the one of this program.
-	directory = String,
+	// The directory in which it runs. Without one, it runs in that of this program.
+	directory = Option[String],
 	// Variables of the environment that it has besides those of this program, or instead of them, as pairs of a name
 	// and a value.
 	variables = Array[(String, String)],
@@ -106,9 +106,9 @@ CommandError = #NotStarted | #Exited | #Closed
 // command returns the command of a program with its arguments. Change what differs by spreading it:
 //
 //     log = commands.command("git", "log", "--oneline")
-//     commands.output(commands.#Command(..log, directory = "repository"))
+//     commands.output(commands.#Command(..log, directory = #Some("repository")))
 command = (program : String, ..arguments : String) -> #Command {
-	#Command(program = program, arguments = arrays.of(..arguments), directory = "", variables = arrays.of())
+	#Command(program = program, arguments = arrays.of(..arguments), directory = #None(), variables = arrays.of())
 }
 
 // run runs a program to its end with 'input' as its standard input, and returns its status and what it wrote.
@@ -573,17 +573,18 @@ private sealed class Talking
 live = () <- (foreign : #Foreign) -> #Commands {
 	#Commands(
 		run = (command, input) {
-			ran = run_to_end(command.program, command.arguments, command.directory, command.variables, input) <- (foreign)
+			ran = run_to_end(command.program, command.arguments, directory_of(command), command.variables, input) <- (foreign)
 			results.or_raise(ran)
 		},
 		status = (command) {
-			ran = run_with_console(command.program, command.arguments, command.directory, command.variables) <- (foreign)
+			ran = run_with_console(command.program, command.arguments, directory_of(command), command.variables) <- (foreign)
 			results.or_raise(ran)
 		},
 		start = (command) <- (_ : #Scope) {
 			handle = scopes.acquire(
 				() {
-					started = start_running(command.program, command.arguments, command.directory, command.variables) <- (foreign)
+					directory = directory_of(command)
+					started = start_running(command.program, command.arguments, directory, command.variables) <- (foreign)
 					results.or_raise(started)
 				},
 				(held) { end(held) <- (foreign) },
@@ -592,6 +593,9 @@ live = () <- (foreign : #Foreign) -> #Commands {
 		},
 	)
 }
+
+// The directory of a command as the region takes it, where an empty one is that of this program.
+directory_of = (command : #Command) -> String { options.default_value(command.directory, "") }
 
 // The program that 'handle' stands for.
 running = (handle : Any) <- (foreign : #Foreign) -> #Running {

@@ -42,8 +42,8 @@
 // #Audio is a recording of sound.
 #Audio = (data = Bytes, media_type = String)
 
-// A #Link is a resource that the reader can fetch if it wants to. What is not known is an empty text.
-#Link = (uri = String, name = String, description = String, media_type = String)
+// A #Link is a resource that the reader can fetch if it wants to, with what is known of it.
+#Link = (uri = String, name = String, description = Option[String], media_type = Option[String])
 
 // A #File is a resource itself that is a text.
 #File = (uri = String, text = String, media_type = String)
@@ -60,7 +60,12 @@ content = schemas.named(
 		#Text(text = schemas.string),
 		#Image(data = schemas.bytes, media_type = schemas.string),
 		#Audio(data = schemas.bytes, media_type = schemas.string),
-		#Link(uri = schemas.string, name = schemas.string, description = schemas.string, media_type = schemas.string),
+		#Link(
+			uri         = schemas.string,
+			name        = schemas.string,
+			description = schemas.optional(schemas.string),
+			media_type  = schemas.optional(schemas.string),
+		),
 		#File(uri = schemas.string, text = schemas.string, media_type = schemas.string),
 		#Blob(uri = schemas.string, data = schemas.bytes, media_type = schemas.string),
 	),
@@ -89,8 +94,8 @@ write : (Content) -> Json =
 	}
 	& (#Link(uri, name, description, media_type)) {
 		json.object(type = "resource_link", uri = uri, name = name)
-		|> with_text("description", description)
-		|> with_text("mimeType", media_type)
+		|> with_known("description", description)
+		|> with_known("mimeType", media_type)
 	}
 	& (resource : #File | #Blob) { json.object(type = "resource", resource = written_resource(resource)) }
 
@@ -106,17 +111,26 @@ with_text = (members : #Map[String, Json], name : String, text : String) -> #Map
 	@if(text == "", members, maps.insert(members, name, text))
 }
 
+// with_known returns the members with one more, if there is a text for it.
+with_known = (members : #Map[String, Json], name : String, text : Option[String]) -> #Map[String, Json] {
+	text |> (#Some(known)) { maps.insert(members, name, known) } & (#None()) { members }
+}
+
 // read returns the block that the protocol wrote, and '#None' for a kind that is not known here. A resource by itself,
 // as in an answer to 'resources/read', is a '#File' or a '#Blob'.
 read = (value : Json) -> Option[Content] {
-	text = (name : String) -> String { json.get(value, name) |> (#Some(member : String)) { member } & (_) { "" } }
+	known = (name : String) -> Option[String] {
+		json.get(value, name) |> (#Some(member : String)) { #Some(member) } & (_) { #None() }
+	}
+	text = (name : String) -> String { known(name) |> options.default_value("") }
 	bytes_in = (name : String) -> Bytes { encoding.from_base64(text(name)) |> options.default_value(bytes.empty()) }
 	text("type")
 	|> ("text") { #Some(#Text(text = text("text"))) }
 	 & ("image") { #Some(#Image(data = bytes_in("data"), media_type = text("mimeType"))) }
 	 & ("audio") { #Some(#Audio(data = bytes_in("data"), media_type = text("mimeType"))) }
 	 & ("resource_link") {
-		#Some(#Link(uri = text("uri"), name = text("name"), description = text("description"), media_type = text("mimeType")))
+		description = known("description")
+		#Some(#Link(uri = text("uri"), name = text("name"), description = description, media_type = known("mimeType")))
 	 }
 	 & ("resource") { options.flat_map(json.get(value, "resource"), read) }
 	 & ("") {

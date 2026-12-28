@@ -98,7 +98,9 @@ a_name_is_not_looked_for_in_the_current_directory = () {
 		directory = files.temporary_directory()
 		files.write(directory <> "/i-test-hello", "#!/bin/sh\necho hello\n")
 		_ = commands.run(commands.command("chmod", "+x", directory <> "/i-test-hello"))
-		there = (command : commands.#Command) -> commands.#Command { commands.#Command(..command, directory = directory) }
+		there = (command : commands.#Command) -> commands.#Command {
+			commands.#Command(..command, directory = #Some(directory))
+		}
 		testing.equal(commands.output(there(commands.command("./i-test-hello"))), "hello\n")
 		testing.equal(
 			testing.raises(() { commands.run(there(commands.command("i-test-hello"))) }),
@@ -112,7 +114,7 @@ a_program_has_a_directory_and_variables = () {
 		directory = files.temporary_directory()
 		command = commands.#Command(
 			..shell("echo \"$I_TEST\"; ls"),
-			directory = directory,
+			directory = #Some(directory),
 			variables = arrays.of(("I_TEST", "a value")),
 		)
 		files.write(directory <> "/only", "")
@@ -124,7 +126,7 @@ a_cancelled_program_is_asked_to_end = () {
 	on_unix(() <- (files : #Files, clock : #Clock, _ : #Scope) {
 		directory = files.temporary_directory()
 		script = "trap 'echo asked > asked; exit' TERM; echo ready > ready; sleep 30 & wait"
-		command = commands.#Command(..shell(script), directory = directory)
+		command = commands.#Command(..shell(script), directory = #Some(directory))
 		started = clock.ticks()
 		ran = tasks.start(() { commands.run(command) })
 		wait_for_file(directory <> "/ready")

@@ -67,7 +67,7 @@
 	// load returns the data of the session with the key and the instant at which it ends, until that instant.
 	load = (String) -> Option[(String, time.#Instant)],
 	// save keeps the data of the session with the key until the instant at which it ends.
-	save = (String, String, time.#Instant) -> (),
+	save = (key : String, data : String, ends : time.#Instant) -> (),
 	// delete removes the session with the key, if there is one.
 	delete = (String) -> (),
 )

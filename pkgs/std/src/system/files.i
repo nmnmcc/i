@@ -509,7 +509,7 @@ Contents = String | Bytes
 	// Passes each line of a text file to a function, without its line break, as the lines are read.
 	read_lines = [N](String, (String) <- (..N) -> ()) <- (..N, #Fail[FileError]) -> (),
 	// Replaces what a file holds.
-	write = (String, String) <- (#Fail[FileError]) -> (),
+	write = (path : String, text : String) <- (#Fail[FileError]) -> (),
 	// Replaces what a file holds with bytes.
 	write_bytes = (String, Bytes) <- (#Fail[FileError]) -> (),
 	// Replaces what a file holds with the parts that a function passes to its argument. The file is replaced when the
@@ -518,7 +518,7 @@ Contents = String | Bytes
 	//     files.write_chunks("upload.bin", (write) { http.each_chunk(request, write) })
 	write_chunks = [N](String, ((Bytes) -> ()) <- (..N) -> ()) <- (..N, #Fail[FileError]) -> (),
 	// Adds a text to the end of a file.
-	append = (String, String) <- (#Fail[FileError]) -> (),
+	append = (path : String, text : String) <- (#Fail[FileError]) -> (),
 	// Removes a file. It is not a failure if there is none.
 	delete = (String) <- (#Fail[FileError]) -> (),
 	// Whether there is a file at the path.
@@ -527,10 +527,10 @@ Contents = String | Bytes
 	list = (String) <- (#Fail[FileError]) -> Array[String],
 	// Creates a directory and those above it. It is not a failure if it exists.
 	create_directory = (String) <- (#Fail[FileError]) -> (),
-	// Copies a file to a path, whose file it replaces at once.
-	copy = (String, String) <- (#Fail[FileError]) -> (),
-	// Moves a file or a directory to another path. A file there is replaced, and a directory is not.
-	rename = (String, String) <- (#Fail[FileError]) -> (),
+	// Copies the file at 'source' to 'target', whose file it replaces at once.
+	copy = (source : String, target : String) <- (#Fail[FileError]) -> (),
+	// Moves the file or directory at 'source' to 'target'. A file there is replaced, and a directory is not.
+	rename = (source : String, target : String) <- (#Fail[FileError]) -> (),
 	// What is at a path. A symbolic link stands for what it points to.
 	stat = (String) <- (#Fail[FileError]) -> #Stat,
 	// Removes a file, or a directory with all that it contains. It is not a failure if there is nothing there. A root,
@@ -563,8 +563,8 @@ live = () <- (foreign : #Foreign) -> #Files {
 		list             = (path) { results.or_raise(read_directory(path)) <- (foreign) },
 		create_directory = (path) { results.or_raise(make_directory(path)) <- (foreign) },
 		read_lines       = [N](path : String, action : (String) <- (..N) -> ()) { results.or_raise(read_lines(path, action)) <- (foreign) },
-		copy             = (from, to) { results.or_raise(copy_file(from, to)) <- (foreign) },
-		rename           = (from, to) { results.or_raise(move(from, to)) <- (foreign) },
+		copy             = (source, target) { results.or_raise(copy_file(source, target)) <- (foreign) },
+		rename           = (source, target) { results.or_raise(move(source, target)) <- (foreign) },
 		stat = (path) {
 			(is_directory, size, modified) = results.or_raise(status(path)) <- (foreign)
 			#Stat(is_directory = is_directory, size = size, modified = time.#Instant(milliseconds = modified))
@@ -647,7 +647,7 @@ memory = [A, N](initial : Array[(String, Contents)], body : () <- (..N, #Files) 
 		value = body() <- (#Files(
 			read        = (path) { to_text(read_contents(path)) },
 			read_bytes  = (path) { to_bytes(read_contents(path)) },
-			write       = put,
+			write       = (path, text) { put(path, text) },
 			write_bytes = put,
 			read_chunks = [N](path : String, action : (Bytes) <- (..N) -> ()) {
 				data = to_bytes(read_contents(path))
@@ -681,25 +681,25 @@ memory = [A, N](initial : Array[(String, Contents)], body : () <- (..N, #Files) 
 			read_lines = [N](path : String, action : (String) <- (..N) -> ()) {
 				arrays.each(split_lines(to_text(read_contents(path))), action)
 			},
-			copy = (from, to) { put(to, read_contents(from)) },
-			rename = (from, to) {
-				(old, new) = (paths.normalize(from), paths.normalize(to))
-				lookup(from)
-				|> (#Nothing()) { raise(#NotFound(path = from)) }
+			copy = (source, target) { put(target, read_contents(source)) },
+			rename = (source, target) {
+				(old, new) = (paths.normalize(source), paths.normalize(target))
+				lookup(source)
+				|> (#Nothing()) { raise(#NotFound(path = source)) }
 				 & (contents : Contents) {
 					@if(old == new, (), {
-						put(to, contents)
+						put(target, contents)
 						edit((tree) { maps.remove(tree, old) })
-						report(from, #Removed)
+						report(source, #Removed)
 					})
 				 }
 				 & (#Directory()) {
-					@if(is_nothing(to), (), raise(#IoFailed(path = to, message = "'" <> to <> "' exists.")))
-					@if(is_within(new, old), raise(#IoFailed(path = from, message = "A directory cannot move into itself.")), ())
-					@if(lookup(paths.directory(new)) == #Directory(), (), raise(#NotFound(path = to)))
+					@if(is_nothing(target), (), raise(#IoFailed(path = target, message = "'" <> target <> "' exists.")))
+					@if(is_within(new, old), raise(#IoFailed(path = source, message = "A directory cannot move into itself.")), ())
+					@if(lookup(paths.directory(new)) == #Directory(), (), raise(#NotFound(path = target)))
 					edit((tree) { moved(tree, old, new) })
-					report(from, #Removed)
-					report(to, #Created)
+					report(source, #Removed)
+					report(target, #Created)
 				 }
 			},
 			stat = (path) {

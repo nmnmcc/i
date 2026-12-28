@@ -55,7 +55,7 @@ everything = @schemas.of((
 	lasts    = time.duration_schema,
 	short    = schemas.string |> schemas.min_length(2) |> schemas.max_length(4),
 	few      = schemas.array(schemas.int) |> schemas.min_items(1) |> schemas.max_items(2),
-	even     = schemas.int |> schemas.check((n) { n % 2 == 0 }, "Expected an even number."),
+	even     = schemas.int |> schemas.check("Expected an even number.", (n) { n % 2 == 0 }),
 	children = schemas.optional(tree()),
 ))
 
@@ -173,7 +173,7 @@ a_pattern_without_texts_stops_the_program = () {
 
 a_check_that_accepts_nothing_stops_the_program = () {
 	testing.equal(
-		testing.panics(() { samples.of(schemas.int |> schemas.check((_) { #False() }, "Never.")) }),
+		testing.panics(() { samples.of(schemas.int |> schemas.check("Never.", (_) { #False() })) }),
 		"samples.of: a check of the schema refused 1,000 values in a row. Bounds or a pattern would guide the choice.",
 	)
 }

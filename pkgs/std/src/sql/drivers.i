@@ -155,7 +155,7 @@ every_kind_of_value_comes_back = () {
 	clean(() <- (db : sql.#Sql) {
 		orm.create(kinds.all)
 		orm.check(kinds.all)
-		testing.equal(orm.missing(kinds.all), "")
+		testing.equal(orm.migration(kinds.all), "")
 		// The database fills in what the statement leaves out.
 		_ = sql.execute("insert into driver_kind (size, mixed, list) values (?, ?, ?)", 3, "2.5", "[]")
 		usual = (
@@ -834,14 +834,14 @@ a_table_is_compared_with_the_database = () {
 		before = @orm.table("driver_person", (name = schemas.int, born = schemas.optional(schemas.int)), key = "id")
 		orm.create(before.all)
 		testing.equal(kind(testing.raises(() { orm.check(people.all) })), "rejected")
-		step = strings.split(orm.missing(people.all), "\n")
+		step = strings.split(orm.migration(people.all), "\n")
 		testing.equal(arrays.length(step), 3)
 		testing.check(arrays.exists(step, (line) { strings.starts_with(line, "-- 'driver_person.name' holds ") }), show(step))
 		testing.check(arrays.contains(step, "-- 'driver_person.born' is only in the database."), show(step))
 		db.script(strings.join(step, "\n"))
 		named = @orm.table("driver_person", (name = schemas.int, boss = schemas.optional(schemas.int)), key = "id")
 		orm.check(named.all)
-		testing.equal(orm.missing(authors.all), orm.definition(authors.all))
+		testing.equal(orm.migration(authors.all), orm.definition(authors.all))
 	})
 }
 
@@ -857,16 +857,16 @@ a_table_gets_what_it_lacks = () {
 			(owner = name, iban = schemas.optional(name), boss = schemas.optional(schemas.int)),
 			key = "id",
 		)
-		missing = () {
-			orm.missing(
+		migration = () {
+			orm.migration(
 				accounts.all,
 				orm.unique(accounts.iban),
 				orm.index(accounts.owner),
 				orm.references(orm.some(accounts.boss), accounts.id),
 			)
 		}
-		db.script(missing())
-		testing.equal(missing(), "")
+		db.script(migration())
+		testing.equal(migration(), "")
 		orm.check(accounts.all)
 	})
 }
@@ -966,11 +966,11 @@ jobs_are_done_once = () <- (db : sql.#Sql) {
 		done = tasks.replicate(4, () { jobs.drain(numbers, seen.offer) })
 		seen.close()
 		testing.equal(arrays.sum(done), 40)
-		testing.equal(jobs.waiting(numbers), 0)
+		testing.equal(jobs.backlog(numbers), 0)
 		testing.equal(arrays.sort(queues.drain(seen)), arrays.range(0, 40))
 		_ = jobs.add(numbers, 99)
 		testing.equal(jobs.drain(numbers, (_ : Int) { raise("no") }, retry = schedules.recurs(1)), 2)
-		found = arrays.map(jobs.failed(numbers), (job) { (job.value, job.error) })
+		found = arrays.map(jobs.failures(numbers), (job) { (job.value, job.error) })
 		testing.equal(found, arrays.of((#Some(99), "\"no\"")))
 
 		// Two programs that follow a schedule add one job for each of its times.

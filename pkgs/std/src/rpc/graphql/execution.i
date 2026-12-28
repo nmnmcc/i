@@ -552,8 +552,8 @@ failure = [N](plan : #Plan[(..N)], about : rpc.#About, field : #Field, failed : 
 				code != "",
 				code,
 				arrays.find(about.errors, ((status : Int, _ : schemas.Shape)) -> Bool { status == failed.status })
-				|> (#Some((_, shape))) { schemas.shape_name(shape) }
-				 & (#None()) { "" },
+				|> options.flat_map(((_, shape)) { schemas.shape_name(shape) })
+				|> options.default_value(""),
 			),
 			status = failed.status,
 			error  = failed.error,

@@ -58,7 +58,7 @@ a_failure_that_is_expected_is_a_value = () {
 
 a_panic_that_is_expected_has_a_message = () {
 	testing.equal(testing.panics(() { panic("stop") }), "stop")
-	testing.equal(testing.panics(() { arrays.at(arrays.of(1), 1) }), "Index 1 is out of range.")
+	testing.equal(testing.panics(() { arrays.at(arrays.of(1), 1) }), "arrays.at: the index 1 is out of range.")
 	testing.equal(testing.raises(() { testing.panics(() { 5 }) }), "Expected a panic.")
 	// A failure is no panic.
 	testing.equal(testing.raises(() { testing.panics(() { raise((code = 7)) }) }), (code = 7))
@@ -136,7 +136,8 @@ a_property_finds_the_simplest_failure = () {
 	kept_panic = console.capture("", () {
 		testing.panics(() { testing.property(schemas.int, (n) { testing.equal(arrays.at(arrays.of(0), n), 0) }) })
 	})
-	testing.equal((kept_panic.value, kept_panic.output), ("Index 1 is out of range.", "With 1\n"))
+	message = "arrays.at: the index 1 is out of range."
+	testing.equal((kept_panic.value, kept_panic.output), (message, "With 1\n"))
 }
 
 a_property_holds_for_every_value = () {

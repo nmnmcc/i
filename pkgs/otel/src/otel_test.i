@@ -31,7 +31,7 @@ sent_spans = @schemas.of((resource_spans = schemas.array(@schemas.of((
 // Runs 'body' in 'otel.live' with 'I_LOG' as 'log_level', and returns what the collector of the test receives: each
 // request with its path.
 collected = (
-	body      : () <- (#Network, #Log, #Telemetry, #Fail[http.HttpError]) -> (),
+	body      : () <- (#Network, #Log, #Telemetry, #Fail[http.HttpError | server.#ListenFailed]) -> (),
 	log_level : Option[String] = #None(),
 ) {
 	testing.real(() <- (process : #Process) {

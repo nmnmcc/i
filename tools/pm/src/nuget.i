@@ -40,11 +40,11 @@ source = schemas.renamed(
 		packages    = schemas.array(package),
 		problems    = schemas.optional(schemas.array(problem)),
 	)),
-	schemas.camel_case,
+	schemas.to_camel_case,
 )
 
 // The output of 'dotnet package search --format json'.
-answer = schemas.renamed(@schemas.of((search_result = schemas.array(source))), schemas.camel_case)
+answer = schemas.renamed(@schemas.of((search_result = schemas.array(source))), schemas.to_camel_case)
 
 search = (dotnet : String, directory : String, id : String) <- (runner : #Commands, _ : #Fail[#Refused]) -> #Listing {
 	// A name that starts with '-' would be read as an option.
@@ -56,7 +56,7 @@ search = (dotnet : String, directory : String, id : String) <- (runner : #Comman
 	command = commands.#Command(
 		program   = dotnet,
 		arguments = arrays.of("package", "search", id, "--exact-match", "--prerelease", "--format", "json"),
-		directory = directory,
+		directory = #Some(directory),
 		variables = arrays.of(("DOTNET_NOLOGO", "1")),
 	)
 	finished = catch(() { runner.run(command, "") })

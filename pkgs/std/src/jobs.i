@@ -51,7 +51,7 @@
 	std/data/math,
 	std/data/schemas,
 	std/data/strings,
-	(catch, raise) = std/failures,
+	raising = (catch, raise) = std/failures,
 	(csharp) = std/languages,
 	(#None, #Some, Option) = std/options,
 	(#Error, #Ok, Result) = std/results,
@@ -73,8 +73,8 @@
 	work,
 	drain,
 	every,
-	waiting,
-	failed,
+	backlog,
+	failures,
 	retry_failed,
 )
 
@@ -212,15 +212,15 @@ add = [A](
 	 & (#Error(failure)) { raise(failure) }
 }
 
-// work does the jobs of the queue with 'process', at most 'workers' at once, until the task is cancelled. A job that
+// work does the jobs of the queue with 'action', at most 'workers' at once, until the task is cancelled. A job that
 // fails is done again later, as 'retry' says, unless 'again' reports that trying would not help. A job that is being
 // done when the task is cancelled is due again at once, and this attempt does not count. A job is with its worker for
 // 'lease' at a time, which the worker renews while it works. A database that cannot be reached is tried again after
-// 'poll', which is also how long an idle worker waits before it looks again. With more than one worker, 'process' and
+// 'poll', which is also how long an idle worker waits before it looks again. With more than one worker, 'action' and
 // 'again' are called from several tasks at once.
 work = [A, E, N, M](
 	queue   : #Queue[A],
-	process : (A) <- (..N, #Attempt, #Steps, #Fail[E]) -> (),
+	action  : (A) <- (..N, #Attempt, #Steps, #Fail[E]) -> (),
 	workers : Int = 1,
 	retry   : schedules.Schedule[(..M)] = usual_retry,
 	again   : (E) <- (..N) -> Bool = (_ : E) { #True() },
@@ -229,7 +229,7 @@ work = [A, E, N, M](
 ) <- (_ : #Sql, _ : #Clock, log : #Log) -> () {
 	_ = tasks.replicate(workers, () {
 		serve = () -> () {
-			take_one(queue, process, retry, again, lease)
+			take_one(queue, action, retry, again, lease)
 			|> (#Ok(has_run)) { @if(has_run, (), time.sleep(poll)) }
 			 & (#Error(failure : SqlError)) {
 				log.warn("jobs cannot be taken", queue = queue.name, error = show(failure))
@@ -245,23 +245,23 @@ work = [A, E, N, M](
 // drain does the jobs that are due, one after the other, and returns how many it has done, such as in a test. A job
 // that fails is put back as by 'work', with the same 'retry' and 'again'.
 drain = [A, E, N, M](
-	queue   : #Queue[A],
-	process : (A) <- (..N, #Attempt, #Steps, #Fail[E]) -> (),
-	retry   : schedules.Schedule[(..M)] = usual_retry,
-	again   : (E) <- (..N) -> Bool = (_ : E) { #True() },
+	queue  : #Queue[A],
+	action : (A) <- (..N, #Attempt, #Steps, #Fail[E]) -> (),
+	retry  : schedules.Schedule[(..M)] = usual_retry,
+	again  : (E) <- (..N) -> Bool = (_ : E) { #True() },
 ) <- (_ : #Sql, _ : #Clock, _ : #Log, _ : #Fail[SqlError]) -> Int {
-	drain_from(queue, process, retry, again, done = 0)
+	drain_from(queue, action, retry, again, done = 0)
 }
 
 drain_from = [A, E, N, M](
-	queue   : #Queue[A],
-	process : (A) <- (..N, #Attempt, #Steps, #Fail[E]) -> (),
-	retry   : schedules.Schedule[(..M)],
-	again   : (E) <- (..N) -> Bool,
-	done    : Int,
+	queue  : #Queue[A],
+	action : (A) <- (..N, #Attempt, #Steps, #Fail[E]) -> (),
+	retry  : schedules.Schedule[(..M)],
+	again  : (E) <- (..N) -> Bool,
+	done   : Int,
 ) <- (_ : #Sql, _ : #Clock, _ : #Log, _ : #Fail[SqlError]) -> Int {
-	take_one(queue, process, retry, again, usual_lease)
-	|> (#Ok(has_run)) { @if(has_run, drain_from(queue, process, retry, again, done + 1), done) }
+	take_one(queue, action, retry, again, usual_lease)
+	|> (#Ok(has_run)) { @if(has_run, drain_from(queue, action, retry, again, done + 1), done) }
 	 & (#Error(failure : SqlError)) { raise(failure) }
 }
 
@@ -289,16 +289,16 @@ every = [A, E, N](
 	every(queue, name, schedule, value, zone = zone)
 }
 
-// waiting returns the number of jobs of the queue that wait or are being done.
-waiting = [A](queue : #Queue[A]) -> Int {
+// backlog returns the number of jobs of the queue that wait or are being done.
+backlog = [A](queue : #Queue[A]) -> Int {
 	orm.from(jobs.all)
 	|> orm.where(orm.all_of(orm.eq(jobs.queue, queue.name), orm.eq(jobs.failed, #False())))
 	|> orm.count
 }
 
-// failed returns the jobs of the queue that have failed for good, in the order in which they were added, with their
+// failures returns the jobs of the queue that have failed for good, in the order in which they were added, with their
 // data, if it can be read, and why they failed.
-failed = [A](queue : #Queue[A]) -> Array[(id = Int, value = Option[A], error = String)] {
+failures = [A](queue : #Queue[A]) -> Array[(id = Int, value = Option[A], error = String)] {
 	rows = orm.from(jobs.all)
 		|> orm.where(orm.all_of(orm.eq(jobs.queue, queue.name), orm.eq(jobs.failed, #True())))
 		|> orm.order_by(orm.asc(jobs.id))
@@ -352,16 +352,16 @@ read = [A](schema : schemas.#Schema[A], text : String) -> Result[A, String] {
 // between the two, so a job that the database has given to it is done or given back. A database that fails to give a
 // job is the result, and not a failure, so that 'work' does not take what a handler or 'again' raises for it.
 take_one = [A, E, N, M](
-	queue   : #Queue[A],
-	process : (A) <- (..N, #Attempt, #Steps, #Fail[E]) -> (),
-	retry   : schedules.Schedule[(..M)],
-	again   : (E) <- (..N) -> Bool,
-	lease   : time.#Duration,
+	queue  : #Queue[A],
+	action : (A) <- (..N, #Attempt, #Steps, #Fail[E]) -> (),
+	retry  : schedules.Schedule[(..M)],
+	again  : (E) <- (..N) -> Bool,
+	lease  : time.#Duration,
 ) <- (_ : #Sql, _ : #Clock, _ : #Log) -> Result[Bool, SqlError] {
 	scopes.uncancellable(() {
 		catch(() { claim(queue, lease) })
 		|> (#Ok(#Some(job))) {
-			handle(queue, job, process, retry, again, lease)
+			handle(queue, job, action, retry, again, lease)
 			#Ok(#True())
 		}
 		 & (#Ok(#None())) { #Ok(#False()) }
@@ -395,12 +395,12 @@ claim = [A](queue : #Queue[A], lease : time.#Duration) <- (db : #Sql) -> Option[
 // because the program panics or ends, leaves the job to the next one when the lease is over, with the attempt counted,
 // so that a job that always stops the program fails in the end.
 handle = [A, E, N, M](
-	queue   : #Queue[A],
-	job     : Job,
-	process : (A) <- (..N, #Attempt, #Steps, #Fail[E]) -> (),
-	retry   : schedules.Schedule[(..M)],
-	again   : (E) <- (..N) -> Bool,
-	lease   : time.#Duration,
+	queue  : #Queue[A],
+	job    : Job,
+	action : (A) <- (..N, #Attempt, #Steps, #Fail[E]) -> (),
+	retry  : schedules.Schedule[(..M)],
+	again  : (E) <- (..N) -> Bool,
+	lease  : time.#Duration,
 ) <- (_ : #Sql, _ : #Clock, log : #Log) -> () {
 	exhausted = job.attempts > 1 && options.is_none(retry(job.attempts - 2))
 	states.cell[Bool, _](#False(), (is_settled, settle, _) {
@@ -415,7 +415,7 @@ handle = [A, E, N, M](
 					log.error("a job cannot be read", queue = queue.name, id = job.id, error = issues)
 					record(job, () { give_up(job.id, job.attempts, issues) })
 				 }
-				 & ((#False(), #Ok(value))) { attempt(queue.name, job, value, process, retry, again, lease) }
+				 & ((#False(), #Ok(value))) { attempt(queue.name, job, value, action, retry, again, lease) }
 				settle(#True())
 			},
 			// A job that its worker is told to stop doing is due again at once, and the attempt does not count.
@@ -434,20 +434,20 @@ handle = [A, E, N, M](
 
 // Runs the handler with the data of a job, and records how this attempt has ended.
 attempt = [A, E, N, M](
-	queue   : String,
-	job     : Job,
-	value   : A,
-	process : (A) <- (..N, #Attempt, #Steps, #Fail[E]) -> (),
-	retry   : schedules.Schedule[(..M)],
-	again   : (E) <- (..N) -> Bool,
-	lease   : time.#Duration,
+	queue  : String,
+	job    : Job,
+	value  : A,
+	action : (A) <- (..N, #Attempt, #Steps, #Fail[E]) -> (),
+	retry  : schedules.Schedule[(..M)],
+	again  : (E) <- (..N) -> Bool,
+	lease  : time.#Duration,
 ) <- (_ : #Sql, _ : #Clock, log : #Log) -> () {
 	outcome = catch(() <- (stop : #Fail[AttemptError]) {
 		catch(() {
 			scopes.cancellable(() {
 				run_to_end(() {
 					tasks.race_first(arrays.of(
-						() { with_steps(job, stop, () { process(value) <- (#Attempt(job = job.id, number = job.attempts)) }) },
+						() { with_steps(job, stop, () { action(value) <- (#Attempt(job = job.id, number = job.attempts)) }) },
 						() { renew(job, lease) },
 					))
 				})

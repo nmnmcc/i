@@ -465,7 +465,7 @@ a_response_has_a_status = () {
 	handler = library()
 	testing.each(rows, ((_, request, status, media_type)) {
 		response = handler(request)
-		testing.equal((response.status, http.media_type(response)), (status, media_type))
+		testing.equal((response.status, http.media_type(response)), (status, #Some(media_type)))
 	})
 }
 
@@ -476,9 +476,10 @@ a_refused_method_says_which_are_allowed = () {
 		(response.status, http.media_type(response), http.header(response, "Allow"))
 	}
 	mutation = get("?query=mutation%20%7B%20burnBook(value%3A%201)%20%7D", arrays.of(new_client))
-	testing.equal(answers(mutation), (405, "application/graphql-response+json", #Some("POST")))
+	refused = #Some("application/graphql-response+json")
+	testing.equal(answers(mutation), (405, refused, #Some("POST")))
 	put = http.request("PUT", address, body = figures_query, headers = arrays.of(json_type))
-	testing.equal(answers(put), (405, "application/graphql-response+json", #Some("GET, POST")))
+	testing.equal(answers(put), (405, refused, #Some("GET, POST")))
 }
 
 a_subscription_is_a_stream_of_events = () {
@@ -500,7 +501,7 @@ a_subscription_is_a_stream_of_events = () {
 		found = coroutines.collect((yield : (String) -> ()) {
 			http.each_event(response, (event) { yield(event.name <> " " <> event.data) })
 		})
-		testing.equal((http.media_type(response), found), ("text/event-stream", expected))
+		testing.equal((http.media_type(response), found), (#Some("text/event-stream"), expected))
 	})
 }
 

@@ -94,14 +94,14 @@ run = [E](
 }
 
 // expand makes 'call' while a program compiles. It can read the files of the computer, and a relative path starts at
-// 'directory'. 'note' is told each path before it is read, because what is there is now a part of the program. A
-// failure that 'call' raises stops the program.
+// 'directory'. 'action' is called with each path before it is read, because what is there is now a part of the program.
+// A failure that 'call' raises stops the program.
 expand = [A, E](
 	directory : String,
-	note      : (String) -> (),
+	action    : (String) -> (),
 	call      : () <- (#Files, #Fail[E]) -> A,
 ) <- (_ : #Foreign) -> A {
-	catch(() <- (fail : #Fail[E]) { call() <- (read_only(files.live(), directory, note), fail) })
+	catch(() <- (fail : #Fail[E]) { call() <- (read_only(files.live(), directory, action), fail) })
 	|> (#Ok(value)) { value }
 	 & (#Error(failure)) { panic(describe(failure)) }
 }
@@ -120,16 +120,16 @@ read_only = (files : #Files, directory : String, note : (String) -> ()) -> #File
 		read_chunks         = [N](path : String, action : (Bytes) <- (..N) -> ()) { files.read_chunks(resolve(path), action) },
 		exists              = (path : String) -> Bool { files.exists(resolve(path)) },
 		list                = (path : String) -> Array[String] { files.list(resolve(path)) },
-		write               = (path : String, _ : String) { refuse(path) },
+		write               = (path : String, _text : String) { refuse(path) },
 		write_bytes         = (path : String, _ : Bytes) { refuse(path) },
 		write_chunks        = [N](path : String, _ : ((Bytes) -> ()) <- (..N) -> ()) { refuse(path) },
-		append              = (path : String, _ : String) { refuse(path) },
+		append              = (path : String, _text : String) { refuse(path) },
 		delete              = refuse,
 		create_directory    = refuse,
 		read_lines          = [N](path : String, action : (String) <- (..N) -> ()) { files.read_lines(resolve(path), action) },
 		stat                = (path : String) -> files.#Stat { files.stat(resolve(path)) },
-		copy                = (from : String, _ : String) { refuse(from) },
-		rename              = (from : String, _ : String) { refuse(from) },
+		copy                = (source : String, _target : String) { refuse(source) },
+		rename              = (source : String, _target : String) { refuse(source) },
 		delete_all          = refuse,
 		temporary_directory = (prefix : String = "") { refuse(prefix) },
 		watch               = refuse,

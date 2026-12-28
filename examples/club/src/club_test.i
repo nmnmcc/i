@@ -49,7 +49,7 @@ a_name_that_is_taken_sends_no_mail = () {
 	opened(0, (_) {
 		club.sign_up("Ada", "ada@example.org")
 		testing.equal(testing.raises(() { club.sign_up("Ada", "ada@example.com") }), club.#Taken(name = "Ada"))
-		testing.equal(jobs.waiting(mail.welcomes), 1)
+		testing.equal(jobs.backlog(mail.welcomes), 1)
 	})
 }
 
@@ -58,7 +58,7 @@ a_mail_that_cannot_be_sent_now_is_sent_later = () <- (clock : #Clock) {
 		opened(1, (sent) {
 			club.sign_up("Ada", "ada@example.org")
 			testing.equal(send_all(), 1)
-			testing.equal(jobs.waiting(mail.welcomes), 1)
+			testing.equal(jobs.backlog(mail.welcomes), 1)
 			clock.sleep(1000)
 			testing.equal(send_all(), 1)
 			testing.equal(sent(), arrays.of("ada@example.org"))
@@ -71,8 +71,8 @@ a_mail_to_no_address_is_not_sent_again = () {
 		opened(0, (_) {
 			club.sign_up("Edsger", "edsger")
 			testing.equal(send_all(), 1)
-			testing.equal(jobs.waiting(mail.welcomes), 0)
-			failed = arrays.map(jobs.failed(mail.welcomes), (job) { job.value })
+			testing.equal(jobs.backlog(mail.welcomes), 0)
+			failed = arrays.map(jobs.failures(mail.welcomes), (job) { job.value })
 			testing.equal(failed, arrays.of(#Some((name = "Edsger", address = "edsger"))))
 		})
 	})

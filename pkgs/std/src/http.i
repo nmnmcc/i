@@ -94,7 +94,7 @@
 	#Unreachable(..),
 	#InvalidUrl(..),
 	#InvalidRequest(..),
-	#Status(..),
+	#UnexpectedStatus(..),
 	HttpError,
 	Handler,
 	#Http(..),
@@ -148,7 +148,7 @@
 	websocket,
 	connect,
 	each_message,
-	linked,
+	from_websocket,
 	live,
 	fixed,
 )
@@ -219,8 +219,8 @@ Message = String | Bytes
 // #InvalidRequest says that the method, or a header, is not one that a request can have, so nothing has been sent.
 #InvalidRequest = (message = String)
 
-// #Status says that the status of an answer is not a success.
-#Status = (status = Int, body = String)
+// #UnexpectedStatus says that the status of an answer is not a success.
+#UnexpectedStatus = (status = Int, body = String)
 
 // HttpError is what sending a request can raise.
 HttpError = #Unreachable | #InvalidUrl | #InvalidRequest
@@ -528,14 +528,16 @@ public static async ValueTask<Result<(long, ImmutableArray<(string, string)>, Bo
 }
 
 // Sends a request and calls 'action' when the answer starts to arrive, while the connection is open. It receives the
-// status, the headers, the body, and what tells the trailers.
+// status, the headers, and the two ways to read the body, as 'BodyReaders' gives them. 'lost' says that the body cannot
+// be read further. Once 'action' has returned, the body is gone.
 public static async ValueTask<Result<R, HttpError>> Open<R>(
     string authority,
     string method,
     string url,
     ImmutableArray<(string, string)> headers,
     Payload payload,
-    Func<long, ImmutableArray<(string, string)>, Stream, Func<ImmutableArray<(string, string)>>, ValueTask<R>> action,
+    Func<string, ValueTask> lost,
+    Func<long, ImmutableArray<(string, string)>, Func<Func<Bytes, ValueTask>, ValueTask<ImmutableArray<(string, string)>>>, Func<ValueTask<Bytes>>, ValueTask<R>> action,
     [Need] Network network)
 {
     var cancellation = global::I.Runtime.Fiber.Cancellation;
@@ -557,28 +559,41 @@ public static async ValueTask<Result<R, HttpError>> Open<R>(
     using (response)
     using (source)
     {
-        // The trailers are known when the body has been read to its end.
-        return new Ok<R>(await action(
-            (long)response.StatusCode,
-            Flat(response.Headers.Concat(response.Content.Headers)),
-            source,
-            () => Flat(response.TrailingHeaders)));
+        // The whole body is as long as the server makes it.
+        var body = new Arriving(source, long.MaxValue, lost, () => ValueTask.CompletedTask);
+        try
+        {
+            return new Ok<R>(await action(
+                (long)response.StatusCode,
+                Flat(response.Headers.Concat(response.Content.Headers)),
+                async emit =>
+                {
+                    await body.Each(emit);
+                    // The trailers are known when the body has been read to its end.
+                    return Flat(response.TrailingHeaders);
+                },
+                body.Whole));
+        }
+        finally
+        {
+            body.Close();
+        }
     }
 }
 
 // ---- What arrives ----
 
 // The two ways to read a body that has not arrived yet: in parts, which returns the trailers, and whole. 'lost' says
-// that it cannot be read further, and 'oversized' that it is longer than 'limit' and was asked for whole. Neither
+// that it cannot be read further, and 'oversized' that it is longer than 'bodySize' and was asked for whole. Neither
 // returns.
 public static (Func<Func<Bytes, ValueTask>, ValueTask<ImmutableArray<(string, string)>>>, Func<ValueTask<Bytes>>) BodyReaders(
     Stream source,
-    long limit,
+    long bodySize,
     Func<string, ValueTask> lost,
     Func<ValueTask> oversized,
     Func<ImmutableArray<(string, string)>> trailers)
 {
-    var body = new Arriving(source, limit, lost, oversized);
+    var body = new Arriving(source, bodySize, lost, oversized);
     return (
         async emit =>
         {
@@ -588,13 +603,17 @@ public static (Func<Func<Bytes, ValueTask>, ValueTask<ImmutableArray<(string, st
         body.Whole);
 }
 
-// It is read in parts once, or whole any number of times.
-private sealed class Arriving(Stream source, long limit, Func<string, ValueTask> lost, Func<ValueTask> oversized)
+// It is read in parts once, or whole any number of times. Once its connection has been closed, only what was read whole
+// is left.
+private sealed class Arriving(Stream source, long bodySize, Func<string, ValueTask> lost, Func<ValueTask> oversized)
 {
     // Tasks of a handler share the body.
     private readonly global::I.Runtime.Permits free = new(1);
     private Bytes kept;
     private bool taken;
+    private volatile bool closed;
+
+    public void Close() => closed = true;
 
     public async ValueTask Each(Func<Bytes, ValueTask> action)
     {
@@ -630,7 +649,7 @@ private sealed class Arriving(Stream source, long limit, Func<string, ValueTask>
             var buffer = new byte[64 * 1024];
             for (var count = await Read(buffer); count > 0; count = await Read(buffer))
             {
-                if (all.Length + count > limit) await oversized();
+                if (all.Length + count > bodySize) await oversized();
                 all.Write(buffer, 0, count);
             }
             return kept = Bytes.Own(all.ToArray());
@@ -649,6 +668,7 @@ private sealed class Arriving(Stream source, long limit, Func<string, ValueTask>
 
     private async ValueTask<int> Read(byte[] buffer)
     {
+        if (closed) throw Gone();
         string broken;
         try
         {
@@ -656,15 +676,20 @@ private sealed class Arriving(Stream source, long limit, Func<string, ValueTask>
         }
         catch (ObjectDisposedException)
         {
-            throw new ProgramStoppedException("http.arriving: the body is gone, because its connection has been closed.");
+            throw Gone();
         }
+        // Closing the connection breaks a read that another task still waits for.
         catch (Exception e) when (e is IOException or HttpRequestException)
         {
+            if (closed) throw Gone();
             broken = e.Message;
         }
         await lost(broken);
         throw new ProgramStoppedException("http.arriving: " + broken);
     }
+
+    private static ProgramStoppedException Gone() =>
+        new("http.arriving: the body is gone, because its connection has been closed.");
 }
 
 // ---- WebSockets ----
@@ -676,9 +701,9 @@ public static (
     Func<ValueTask<Option<Message>>>,
     Func<bool>,
     Func<long, string, ValueTask>,
-    Func<Option<(long, string)>>) Wrap(WebSocket socket, long limit)
+    Func<Option<(long, string)>>) Wrap(WebSocket socket, long messageSize)
 {
-    var link = new Link(socket, limit);
+    var link = new Link(socket, messageSize);
     return (
         link.Send,
         link.Receive,
@@ -707,15 +732,15 @@ public static string Truncated(string reason)
 private sealed class Link
 {
     private readonly WebSocket socket;
-    private readonly long limit;
+    private readonly long messageSize;
     private readonly global::I.Runtime.Permits sending = new(1);
     private readonly Channel<(WebSocketMessageType Kind, byte[] Content)> arrived =
         Channel.CreateBounded<(WebSocketMessageType, byte[])>(1);
 
-    public Link(WebSocket socket, long limit)
+    public Link(WebSocket socket, long messageSize)
     {
         this.socket = socket;
-        this.limit = limit;
+        this.messageSize = messageSize;
         _ = Task.Run(Read);
     }
 
@@ -811,7 +836,7 @@ private sealed class Link
                     await SendClose(WebSocketCloseStatus.NormalClosure, "", CancellationToken.None).ConfigureAwait(false);
                     break;
                 }
-                if (content.Length + part.Count > limit)
+                if (content.Length + part.Count > messageSize)
                 {
                     await SendClose(WebSocketCloseStatus.MessageTooBig, "", CancellationToken.None).ConfigureAwait(false);
                     break;
@@ -1023,8 +1048,8 @@ delete = (url : String, headers : Array[(String, String)] = arrays.of()) <- (cli
 	client.send(request("DELETE", url, headers = headers))
 }
 
-// fetch sends a GET request to 'url' and returns its JSON as 'schema' reads it. It raises '#Status' for a status that
-// is not a success, so that the body of an error is not read as data.
+// fetch sends a GET request to 'url' and returns its JSON as 'schema' reads it. It raises '#UnexpectedStatus' for a
+// status that is not a success, so that the body of an error is not read as data.
 fetch = [A](url : String, schema : schemas.#Schema[A], headers : Array[(String, String)] = arrays.of()) -> A {
 	response = expect_success(get(url, headers = headers))
 	schemas.parse(schema, text_of(response.body))
@@ -1118,16 +1143,16 @@ from_chunks = (chunks : ((Bytes) -> ()) -> Array[(String, String)]) -> #Stream {
 }
 
 // arriving returns the body that a stream of .NET holds, which is read when it is asked for. 'lost' says that it cannot
-// be read further, and 'oversized' that it was asked for whole and is longer than 'limit' bytes. Neither returns.
+// be read further, and 'oversized' that it was asked for whole and is longer than 'body_size' bytes. Neither returns.
 // 'trailers' gives the headers that came after the body, once it has been read.
 arriving = (
 	source    : System.IO.Stream,
-	limit     : Int,
+	body_size : Int,
 	lost      : (String) -> (),
 	oversized : () -> (),
 	trailers  : () -> Array[(String, String)],
 ) -> #Stream {
-	(chunks, whole) = body_readers(source, limit, lost, oversized, trailers)
+	(chunks, whole) = body_readers(source, body_size, lost, oversized, trailers)
 	#Stream(chunks = chunks, whole = whole)
 }
 
@@ -1163,11 +1188,11 @@ header_values = (message : #Request | #Response, name : String) -> Array[String]
 	|> arrays.map(strings.trim)
 }
 
-// media_type returns the type of the body, in lower case and without parameters, such as "application/json". It is
-// empty if the message does not say it.
-media_type = (message : #Request | #Response) -> String {
-	content_type = header(message, "Content-Type") |> options.default_value("")
-	arrays.at(strings.split(content_type, ";"), 0) |> strings.trim |> strings.to_lower
+// media_type returns the type of the body, in lower case and without parameters, such as "application/json", or
+// '#None' if the message has no header 'Content-Type'.
+media_type = (message : #Request | #Response) -> Option[String] {
+	header(message, "Content-Type")
+	|> options.map((content_type) { arrays.at(strings.split(content_type, ";"), 0) |> strings.trim |> strings.to_lower })
 }
 
 // preferred returns the one of 'media_types', such as "application/json", that the request would rather have as its
@@ -1421,7 +1446,8 @@ form_value = (request : #Request, name : String) -> Option[String] { arrays.get(
 // form_values returns every value of the field 'name' of such a form, in order. A request whose body is of another type
 // has none.
 form_values = (request : #Request, name : String) -> Array[String] {
-	@if(media_type(request) == "application/x-www-form-urlencoded", field_values(body_text(request), name), arrays.of())
+	is_form = media_type(request) == #Some("application/x-www-form-urlencoded")
+	@if(is_form, field_values(body_text(request), name), arrays.of())
 }
 
 // field_values returns the values of the field 'name' in 'encoded', such as "a=1&b=2".
@@ -1446,9 +1472,10 @@ decoded_form = (part : String) -> String { decoded(strings.replace(part, "+", " 
 // is_success reports whether the status of a response is from 200 to 299.
 is_success = (response : #Response) -> Bool { response.status >= 200 && response.status < 300 }
 
-// expect_success returns the response if its status is a success, and otherwise raises '#Status' with its body.
-expect_success = (response : #Response) <- (_ : #Fail[#Status]) -> #Response {
-	@if(is_success(response), response, raise(#Status(status = response.status, body = text_of(response.body))))
+// expect_success returns the response if its status is a success, and otherwise raises '#UnexpectedStatus' with its
+// body.
+expect_success = (response : #Response) <- (_ : #Fail[#UnexpectedStatus]) -> #Response {
+	@if(is_success(response), response, raise(#UnexpectedStatus(status = response.status, body = text_of(response.body))))
 }
 
 // typed_response returns a response with a body of 'media_type'.
@@ -1586,9 +1613,10 @@ each_message = [N](socket : #Socket, action : (Message) <- (..N) -> ()) -> () {
 	 & (#None()) { () }
 }
 
-// linked returns the WebSocket of .NET as one of i. A message of more than 'limit' bytes closes the connection.
-linked = (socket : System.Net.WebSockets.WebSocket, limit : Int) -> #Socket {
-	(send, receive, is_open, close, closed) = wrap(socket, limit)
+// from_websocket returns the WebSocket of .NET as one of i. A message of more than 'message_size' bytes closes the
+// connection.
+from_websocket = (socket : System.Net.WebSockets.WebSocket, message_size : Int) -> #Socket {
+	(send, receive, is_open, close, closed) = wrap(socket, message_size)
 	#Socket(
 		send    = send,
 		receive = receive,
@@ -1701,13 +1729,13 @@ live = [A, N](body : () <- (..N, #Http) -> A, authority : String = "") <- (netwo
 		receive = [A, N](request : #Request, action : (#Response) <- (..N) -> A) <- (fail : #Fail[HttpError]) -> A {
 			sent = sendable(request)
 			lost = (message : String) { fail.raise(#Unreachable(url = sent.url, message = message)) }
-			result = open(authority, sent.method, sent.url, sent.headers, payload_of(sent.body), (
-				status   : Int,
-				headers  : Array[(String, String)],
-				source   : System.IO.Stream,
-				trailers : () -> Array[(String, String)],
+			result = open(authority, sent.method, sent.url, sent.headers, payload_of(sent.body), lost, (
+				status  : Int,
+				headers : Array[(String, String)],
+				chunks  : ((Bytes) -> ()) -> Array[(String, String)],
+				whole   : () -> Bytes,
 			) -> A {
-				content = arriving(source, math.max_int, lost, () { () }, trailers)
+				content = #Stream(chunks = chunks, whole = whole)
 				action(#Response(status = status, headers = headers, body = content))
 			}) <- (network)
 			results.or_raise(result)
@@ -1715,7 +1743,7 @@ live = [A, N](body : () <- (..N, #Http) -> A, authority : String = "") <- (netwo
 		connect = [A, N](request : #Request, talk : (#Socket) <- (..N) -> A) -> A {
 			sent = sendable(request)
 			result = dial(authority, sent.url, sent.headers, (raw : System.Net.WebSockets.WebSocket) -> A {
-				socket = linked(raw, math.max_int)
+				socket = from_websocket(raw, math.max_int)
 				ensure(() { talk(socket) }, socket.close)
 			}) <- (network)
 			results.or_raise(result)
@@ -1728,35 +1756,95 @@ payload_of = (stream : #Stream) { stream.chunks } & (whole : String | Bytes) { w
 
 // fixed runs 'body' with a client whose requests 'handler' answers, without a network. What each side receives is what
 // it would over a network: the handler gets a body in parts, 'send' gives a text or bytes, and the answer to a request
-// with the method HEAD has no body.
+// with the method HEAD has no body. A body in parts can be read in parts once, and 'receive' gives a response whose
+// body is gone when its function has returned.
 fixed = [A, N, M](handler : Handler[(..N)], body : () <- (..M, #Http) -> A) -> A {
 	// The requests come from 'body', and the services of the handler from here.
-	answer = bound((sent : #Request) -> #Response {
-		arrived = received(with_body(sent, to_parts(sent.body)))
+	answer = bound((arrived : #Request) -> #Response {
 		response = catch(() { handler(arrived) })
 			|> (#Ok(answered)) { verified(answered) }
 			 & (#Error(raised)) { verified(raised) }
-		is_bodiless = sent.method == "HEAD" || response.status == 204 || response.status == 304
+		is_bodiless = arrived.method == "HEAD" || response.status == 204 || response.status == 304
 		received(@if(is_bodiless, with_body(response, ""), response))
 	})
 	// 'sendable' runs in the operations, so that a request that cannot be sent fails where it is sent, as with 'live',
 	// and not where 'fixed' was called.
 	body() <- (#Http(
-		send = (request : #Request) -> #Response { collected(answer(sendable(request))) },
+		send = (request : #Request) -> #Response { while_answering(answer, sendable(request), collected) },
 		receive = [A, N](request : #Request, action : (#Response) <- (..N) -> A) -> A {
-			response = answer(sendable(request))
-			response.body
-			|> (_ : #Upgrade) { action(upgrade_required()) }
-			 & (content : Body) { action(with_body(response, to_parts(content))) }
+			while_answering(answer, sendable(request), (response) {
+				response.body
+				|> (_ : #Upgrade) { action(upgrade_required()) }
+				 & (content : Body) { lend(to_parts(content), (parts) { action(with_body(response, parts)) }) }
+			})
 		},
 		connect = [A, N](request : #Request, talk : (#Socket) <- (..N) -> A) <- (_ : #Fail[HttpError]) -> A {
-			answer(sendable(request)).body
-			|> (upgrade : #Upgrade) { meet(upgrade.serve, talk) }
-			 & (_ : Body) {
-				raise(#Unreachable(url = request.url, message = "The server does not answer with a WebSocket."))
-			 }
+			while_answering(answer, sendable(request), (response) {
+				response.body
+				|> (upgrade : #Upgrade) { meet(upgrade.serve, talk) }
+				 & (_ : Body) {
+					raise(#Unreachable(url = request.url, message = "The server does not answer with a WebSocket."))
+				 }
+			})
 		},
 	))
+}
+
+// while_answering returns what 'use' makes of the response that 'answer' gives to 'sent', whose body is there for as
+// long, as a server holds a request while it answers it.
+while_answering = [A, N](answer : (#Request) -> #Response, sent : #Request, use : (#Response) <- (..N) -> A) -> A {
+	arrived = received(with_body(sent, to_parts(sent.body)))
+	lend(arrived.body, (parts) { use(answer(with_body(arrived, parts))) })
+}
+
+// What has become of a body that 'lend' passes on: what is kept of it once it has been read whole, with its trailers,
+// whether it has been read in parts, and whether it is gone.
+Arrival = (kept = Option[(data = Bytes, trailers = Array[(String, String)])], is_taken = Bool, is_gone = Bool)
+
+// lend returns what 'use' makes of a body as it arrives over a network, which 'fixed' stands in for: a body in parts
+// can be read in parts once, or whole any number of times, and once 'use' has returned it is gone, unless it was read
+// whole.
+lend = [A, N](body : Body, use : (Body) <- (..N) -> A) -> A {
+	body
+	|> (whole : String | Bytes) { use(whole) }
+	 & (stream : #Stream) {
+		unread : Arrival = (kept = #None(), is_taken = #False(), is_gone = #False())
+		states.cell(unread, (_, _, update) {
+			// Takes the body off the connection, which fails once it has been taken or is gone.
+			take = (arrival : Arrival) -> Arrival {
+				@if(arrival.is_taken, panic("http.each_chunk: the body has been read in parts already."), ())
+				@if(arrival.is_gone, panic("http.arriving: the body is gone, because its connection has been closed."), ())
+				(..arrival, is_taken = #True())
+			}
+			chunks = (emit : (Bytes) -> ()) -> Array[(String, String)] {
+				arrival = update((before) { @if(options.is_some(before.kept), before, take(before)) })
+				arrival.kept
+				|> (#Some((data, trailers))) {
+					@if(binary.is_empty(data), (), emit(data))
+					trailers
+				}
+				 & (#None()) { stream.chunks(emit) }
+			}
+			whole = () -> Bytes {
+				// The body is held while it is read, so that the tasks that share it wait for it, as with a server.
+				arrival = update((before) {
+					@if(options.is_some(before.kept), before, {
+						taken = take(before)
+						parts = queues.unbounded[Bytes]()
+						trailers = stream.chunks(parts.offer)
+						parts.close()
+						(..taken, kept = #Some((data = binary.concat(queues.drain(parts)), trailers = trailers)))
+					})
+				})
+				// The update has kept the body, so there is one.
+				options.or_panic(arrival.kept).data
+			}
+			ensure(() { use(#Stream(chunks = chunks, whole = whole)) }, () {
+				_ = update((arrival) { (..arrival, is_gone = #True()) })
+				()
+			})
+		})
+	 }
 }
 
 // upgrade_required returns what a server says to a request for a WebSocket that does not ask for one.

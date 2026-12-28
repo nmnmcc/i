@@ -8,7 +8,7 @@
 	std/collections/arrays,
 	std/collections/maps,
 	(if, not) = std/core,
-	(#Contents, #Definitions, #Dictionary, #Enum, #Field, #Message, #Reference, #Service) = std/data/protobuf/definitions,
+	(#Dictionary, #Enum, #Field, #Message, #Reference, #Registry, #Service) = std/data/protobuf/definitions,
 	std/data/protobuf/documents,
 	std/data/protobuf/formats,
 	std/data/schemas,
@@ -188,16 +188,16 @@ file_format = [A](described : schemas.#Schema[A], message : String) -> formats.#
 }
 
 // paths returns the paths of all files of the definitions.
-paths = (known : #Definitions) -> Array[String] {
+paths = (known : #Registry) -> Array[String] {
 	arrays.distinct(arrays.map(names(known), (name) { definitions.file_of(known, name) }))
 }
 
-names = (known : #Definitions) -> Array[String] {
+names = (known : #Registry) -> Array[String] {
 	arrays.concat(arrays.of(maps.keys(known.messages), maps.keys(known.enums), maps.keys(known.services)))
 }
 
 // descriptor returns the file of the definitions with this path.
-descriptor = (known : #Definitions, path : String) -> #File {
+descriptor = (known : #Registry, path : String) -> #File {
 	is_own = (name : String) { definitions.file_of(known, name) == path }
 	package = options.map(arrays.find(names(known), is_own), (name) { definitions.package_of(known, name) })
 	contents = definitions.contents_of(known, options.default_value(package, ""), is_own)
@@ -212,14 +212,14 @@ descriptor = (known : #Definitions, path : String) -> #File {
 	)
 }
 
-types_in = (known : #Definitions, contents : #Contents, owner : String) -> Array[#Type] {
+types_in = (known : #Registry, contents : definitions.#File, owner : String) -> Array[#Type] {
 	arrays.choose(
 		contents.inner(owner),
 		(message : #Message) { #Some(type_of(known, contents, message)) } & (_ : #Enum) { #None() },
 	)
 }
 
-enums_in = (contents : #Contents, owner : String) -> Array[#Choices] {
+enums_in = (contents : definitions.#File, owner : String) -> Array[#Choices] {
 	arrays.choose(
 		contents.inner(owner),
 		(enum : #Enum) {
@@ -243,13 +243,10 @@ service_of = (service : #Service) -> #ServiceDescriptor {
 	}))
 }
 
-type_of = (known : #Definitions, contents : #Contents, message : #Message) -> #Type {
-	choice_names = arrays.filter(
-		arrays.distinct(arrays.map(message.fields, (field) { field.choice })),
-		(choice) { choice != "" },
-	)
+type_of = (known : #Registry, contents : definitions.#File, message : #Message) -> #Type {
+	choice_names = arrays.distinct(arrays.choose(message.fields, (field) { field.choice }))
 	// In the present form of the language, a field that can be absent is the only one of a choice.
-	is_alone = (field : #Field) { not(contents.is_old) && field.label == "optional" && field.choice == "" }
+	is_alone = (field : #Field) { not(contents.is_old) && field.label == "optional" && field.choice == #None() }
 	alone = arrays.map(arrays.filter(message.fields, is_alone), (field) { "_" <> field.name })
 	all_choices = arrays.append(choice_names, alone)
 	place_of = (choice : String) { arrays.find_index(all_choices, (other) { other == choice }) }
@@ -272,7 +269,7 @@ type_of = (known : #Definitions, contents : #Contents, message : #Message) -> #T
 					 & (_ : "plain" | "optional") { 1 },
 				type            = number,
 				type_name       = type,
-				oneof_index     = place_of(@if(is_alone(field), "_" <> field.name, field.choice)),
+				oneof_index     = @if(is_alone(field), #Some("_" <> field.name), field.choice) |> options.flat_map(place_of),
 				json_name       = json_name(field.name),
 				options         = @if(packs, #Some((packed = #Some(field.is_packed))), #None()),
 				proto3_optional = @if(is_alone(field), #Some(#True()), #None()),
@@ -287,7 +284,7 @@ type_of = (known : #Definitions, contents : #Contents, message : #Message) -> #T
 
 // A map is written as a message for each of its entries.
 entry_of = (
-	known : #Definitions,
+	known : #Registry,
 	name  : String,
 	key   : definitions.Scalar,
 	value : definitions.Scalar | #Reference,
@@ -316,7 +313,7 @@ entry_of = (
 	)
 }
 
-entry_name = (name : String) -> String { definitions.pascal_case(name) <> "Entry" }
+entry_name = (name : String) -> String { definitions.to_pascal_case(name) <> "Entry" }
 
 // "display_name" is "displayName".
 json_name = (name : String) -> String {
@@ -326,7 +323,7 @@ json_name = (name : String) -> String {
 	strings.join(words, "")
 }
 
-number_of = (known : #Definitions, type : definitions.Scalar | #Reference) -> (Int, Option[String]) {
+number_of = (known : #Registry, type : definitions.Scalar | #Reference) -> (Int, Option[String]) {
 	number = type
 		|> ("double") { 1 }
 		 & ("float") { 2 }

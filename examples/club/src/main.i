@@ -53,12 +53,12 @@ run = () {
 		})
 		arrays.each(sent(), print)
 	})
-	arrays.each(jobs.failed(mail.welcomes), (job) { print("not delivered: " <> job.error) })
+	arrays.each(jobs.failures(mail.welcomes), (job) { print("not delivered: " <> job.error) })
 }
 
 // Waits until no mail is to be sent, by this program or another.
 wait_until_sent = () {
-	@if(jobs.waiting(mail.welcomes) == 0, (), {
+	@if(jobs.backlog(mail.welcomes) == 0, (), {
 		time.sleep(time.seconds(1))
 		wait_until_sent()
 	})

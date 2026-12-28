@@ -206,13 +206,15 @@ private sealed class Scope(Fiber owner)
 	defer = (() -> ()) -> (),
 	// Takes a task that is about to start, with how to cancel it and how to wait for its end. The result is called when
 	// the task has ended, with whether it ended by a failure that nothing else hears of, which ends the scope.
-	adopt = (() -> (), () -> ()) -> (Bool) -> (),
+	adopt = (cancel : () -> (), wait : () -> ()) -> (Bool) -> (),
 )
 
 // run runs 'body' with a scope of its own. When 'body' has ended, however it does, what was deferred runs and the tasks
 // that still run are cancelled, the last first. The result is that of 'body'.
 run = [A, N](body : () <- (..N, #Scope) -> A) -> A {
-	open_scope((defer, adopt) -> A { body() <- (#Scope(defer = defer, adopt = adopt)) })
+	open_scope((defer, adopt) -> A {
+		body() <- (#Scope(defer = defer, adopt = (cancel, wait) { adopt(cancel, wait) }))
+	})
 }
 
 // defer runs 'cleanup' when the scope ends. 'cleanup' answers its own failures, because nobody waits for them any more.

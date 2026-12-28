@@ -245,7 +245,7 @@ unwrap : (schemas.Shape) -> #Unwrapped =
 		 & (_) { unwrapped }
 	  }
 	& (schemas.#Nullable(inner)) { #Unwrapped(..unwrap(inner), optional = #True()) }
-	& (schemas.#Named(_, _, inner)) { unwrap(inner) }
+	& (schemas.#Named(shape = inner, ..)) { unwrap(inner) }
 	& (shape) {
 		#Unwrapped(
 			shape       = shape,

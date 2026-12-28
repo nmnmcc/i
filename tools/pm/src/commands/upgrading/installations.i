@@ -51,8 +51,8 @@ download = (url : String) <- (_ : #Http, _ : #Fail[#Refused]) -> String {
 }
 
 // Why a download failed, as the end of a sentence.
-reason : (http.HttpError | http.#Status) -> String =
-	  (http.#Status(status, ..)) { "the server answered with the status " <> show(status) <> "." }
+reason : (http.HttpError | http.#UnexpectedStatus) -> String =
+	  (http.#UnexpectedStatus(status, ..)) { "the server answered with the status " <> show(status) <> "." }
 	& (http.#Unreachable(message = message, ..)) { message }
 	& (http.#InvalidUrl(..)) { "it is not an address." }
 	& (http.#InvalidRequest(message = message)) { message }

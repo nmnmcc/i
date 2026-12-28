@@ -16,7 +16,7 @@
 )
 
 (
-	#Definitions(..),
+	#Registry(..),
 	#Message(..),
 	#Field(..),
 	Label,
@@ -27,9 +27,9 @@
 	#Enum(..),
 	#Service(..),
 	#Method(..),
-	#Contents(..),
+	#File(..),
 	nothing,
-	joined,
+	join,
 	local_name,
 	owner_of,
 	package_of,
@@ -37,8 +37,8 @@
 	within,
 	seek,
 	contents_of,
-	snake_case,
-	pascal_case,
+	to_snake_case,
+	to_pascal_case,
 	is_same,
 	document,
 	prefixes,
@@ -46,9 +46,9 @@
 	has_alias,
 )
 
-// A #Definitions is what files define. Everything has its whole name, such as "library.v1.Book", also within another
+// A #Registry is what files define. Everything has its whole name, such as "library.v1.Book", also within another
 // message: "library.v1.Book.Size".
-#Definitions = (
+#Registry = (
 	packages = #Set[String],
 	messages = #Map[String, #Message],
 	enums    = #Map[String, #Enum],
@@ -58,15 +58,15 @@
 // A #Message is a message, with its fields. 'order' is its place among the definitions of the text.
 #Message = (name = String, comment = String, order = Int, fields = Array[#Field])
 
-// A #Field is a field of a message. 'choice' is the name of the group of fields of which one at most is there, or
-// empty.
+// A #Field is a field of a message. 'choice' is the name of the group of fields of which one at most is there, if it is
+// in one.
 #Field = (
 	name      = String,
 	number    = Int,
 	type      = Type,
 	label     = Label,
 	is_packed = Bool,
-	choice    = String,
+	choice    = Option[String],
 	comment   = String,
 )
 
@@ -105,12 +105,12 @@ Scalar =
 	is_query        = Bool,
 )
 
-// nothing is a #Definitions that defines nothing.
-nothing = #Definitions(packages = sets.empty(), messages = maps.empty(), enums = maps.empty(), services = maps.empty())
+// nothing is a #Registry that defines nothing.
+nothing = #Registry(packages = sets.empty(), messages = maps.empty(), enums = maps.empty(), services = maps.empty())
 
-// joined returns the definitions of both. For a name that both define, the definition of 'second' counts.
-joined = (first : #Definitions, second : #Definitions) -> #Definitions {
-	#Definitions(
+// join returns the definitions of both. For a name that both define, the definition of 'second' counts.
+join = (first : #Registry, second : #Registry) -> #Registry {
+	#Registry(
 		packages = sets.union(first.packages, second.packages),
 		messages = maps.union(first.messages, second.messages),
 		enums    = maps.union(first.enums, second.enums),
@@ -130,14 +130,14 @@ owner_of = (name : String) -> String {
 }
 
 // package_of returns the package in which something with this name is: the longest one that it begins with.
-package_of = (definitions : #Definitions, name : String) -> String {
+package_of = (definitions : #Registry, name : String) -> String {
 	owner = owner_of(name)
 	@if(owner == "" || sets.contains(definitions.packages, owner), owner, package_of(definitions, owner))
 }
 
 // file_of returns the path of the file that defines something. A package is one file, but the types that come with
 // Protocol Buffers are in the files that every implementation has.
-file_of = (definitions : #Definitions, name : String) -> String {
+file_of = (definitions : #Registry, name : String) -> String {
 	package_of(definitions, name)
 	|> ("google.protobuf") {
 		top = arrays.at(strings.split(name, "."), 2)
@@ -172,11 +172,11 @@ seek = [N](has : (String) <- (..N) -> Bool, scope : String, name : String) -> Op
 	 & (_) { seek(has, owner_of(scope), name) }
 }
 
-// A #Contents is what one file defines. 'inner' has the messages and the enumerations that are in a message or a
+// A #File is what one file defines. 'inner' has the messages and the enumerations that are in a message or a
 // package, in order, and 'imports' has the paths of the other files that these need. 'is_old' says whether the file
 // needs the older form of the language, which can say that a field has to be written, and in which the first value of
 // an enumeration can be another one than 0.
-#Contents = (
+#File = (
 	package  = String,
 	services = Array[#Service],
 	inner    = (String) -> Array[#Message | #Enum],
@@ -185,7 +185,7 @@ seek = [N](has : (String) <- (..N) -> Bool, scope : String, name : String) -> Op
 )
 
 // contents_of returns what the file of a package defines: what 'is_own' accepts by its name.
-contents_of = [N](definitions : #Definitions, package : String, is_own : (String) <- (..N) -> Bool) -> #Contents {
+contents_of = [N](definitions : #Registry, package : String, is_own : (String) <- (..N) -> Bool) -> #File {
 	messages = arrays.filter(maps.values(definitions.messages), (message) { is_own(message.name) })
 	enums = arrays.filter(maps.values(definitions.enums), (enum) { is_own(enum.name) })
 	services = arrays.filter(maps.values(definitions.services), (service) { is_own(service.name) })
@@ -203,7 +203,7 @@ contents_of = [N](definitions : #Definitions, package : String, is_own : (String
 		arrays.flat_map(service.methods, (method) { arrays.of(method.input, method.output) })
 	})
 	others = arrays.filter(arrays.distinct(arrays.append(used, called)), (name) { not(is_own(name)) })
-	#Contents(
+	#File(
 		package  = package,
 		services = arrays.sort_by(services, (service) { service.order }),
 		inner    = (owner : String) -> Array[#Message | #Enum] { maps.get_or(by_owner, owner, arrays.of()) },
@@ -213,16 +213,16 @@ contents_of = [N](definitions : #Definitions, package : String, is_own : (String
 	)
 }
 
-// snake_case returns a name in snake case: "NoSuchBook" is "no_such_book", and what Protocol Buffers cannot write in a
-// name is an underscore.
-snake_case = (name : String) -> String {
+// to_snake_case returns a name in snake case: "NoSuchBook" is "no_such_book", and what Protocol Buffers cannot write in
+// a name is an underscore.
+to_snake_case = (name : String) -> String {
 	parted = regex.replace(regex.replace(name, "([A-Z]+)([A-Z][a-z])", "$1_$2"), "([a-z0-9])([A-Z])", "$1_$2")
 	plain = strings.to_lower(regex.replace(parted, "[^0-9A-Za-z_]", "_"))
 	@if(regex.is_match(plain, "^[0-9]"), "_" <> plain, plain)
 }
 
-// pascal_case returns a name in Pascal case: "find_book" is "FindBook".
-pascal_case = (name : String) -> String {
+// to_pascal_case returns a name in Pascal case: "find_book" is "FindBook".
+to_pascal_case = (name : String) -> String {
 	words = arrays.filter(regex.split(name, "[^0-9A-Za-z]+"), (word) { word != "" })
 	strings.join(arrays.map(words, (word) { strings.to_upper(strings.take(word, 1)) <> strings.skip(word, 1) }), "")
 }
@@ -237,10 +237,10 @@ letters = (name : String) -> String { strings.to_lower(regex.replace(name, "[^0-
 
 // What the text of a definition needs to know: whether a type or a package has a name, and whether several values of a
 // type can be one field.
-#Style = (contents = #Contents, has = (String) -> Bool, can_pack = (Type) -> Bool)
+#Style = (contents = #File, has = (String) -> Bool, can_pack = (Type) -> Bool)
 
 // document returns the text of the '.proto' file with the definitions of a package.
-document = (definitions : #Definitions, package : String) -> String {
+document = (definitions : #Registry, package : String) -> String {
 	contents = contents_of(definitions, package, (name) { package_of(definitions, name) == package })
 	style = #Style(contents = contents, has = name_check(definitions), can_pack = (type) { can_pack(definitions, type) })
 	imports = arrays.map(contents.imports, (path) { "import \"" <> path <> "\";" })
@@ -263,7 +263,7 @@ prefixes = (packages : #Set[String]) -> #Set[String] {
 }
 
 // Whether a type has this name, or a package that has it or one within it.
-name_check = (definitions : #Definitions) -> (String) -> Bool {
+name_check = (definitions : #Registry) -> (String) -> Bool {
 	packages = prefixes(definitions.packages)
 	(name : String) -> Bool {
 		maps.contains_key(definitions.messages, name) || maps.contains_key(definitions.enums, name)
@@ -272,7 +272,7 @@ name_check = (definitions : #Definitions) -> (String) -> Bool {
 }
 
 // can_pack reports whether several values of a type can be one field: those that are written as numbers.
-can_pack = (definitions : #Definitions, type : Type) -> Bool {
+can_pack = (definitions : #Registry, type : Type) -> Bool {
 	type
 	|> (_ : "string" | "bytes" | #Dictionary) { #False() }
 	 & (#Reference(name)) { maps.contains_key(definitions.enums, name) }
@@ -337,12 +337,9 @@ message_text = (style : #Style, message : #Message, margin : String) -> String {
 		strings.join(arrays.map(fields, (field) { field_text(style, field, margin, message.name) }), "")
 	}
 	fields = arrays.map(runs(message.fields), (group) {
-		choice = arrays.at(group, 0).choice
-		@if(
-			choice == "",
-			lines(group, deeper),
-			deeper <> "oneof " <> choice <> " {\n" <> lines(group, deeper <> "  ") <> deeper <> "}\n",
-		)
+		arrays.at(group, 0).choice
+		|> (#None()) { lines(group, deeper) }
+		 & (#Some(choice)) { deeper <> "oneof " <> choice <> " {\n" <> lines(group, deeper <> "  ") <> deeper <> "}\n" }
 	})
 	content = strings.join(arrays.append(arrays.map(inner, (text) { text <> "\n" }), fields), "\n")
 	head = comment_text(message.comment, margin) <> margin <> "message " <> local_name(message.name)
@@ -355,7 +352,7 @@ field_text = (style : #Style, field : #Field, margin : String, owner : String) -
 		|> ((_, _ : #Dictionary)) { "" }
 		 & (("repeated", _)) { "repeated " }
 		 & (("required", _)) { "required " }
-		 & ((label, _) ? field.choice == "" && { style.contents.is_old || label == "optional" }) { "optional " }
+		 & ((label, _) ? field.choice == #None() && { style.contents.is_old || label == "optional" }) { "optional " }
 		 & (_) { "" }
 	named = (name : String) { short_name(style, name, owner) }
 	type = field.type

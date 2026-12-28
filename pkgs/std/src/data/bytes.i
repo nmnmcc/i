@@ -53,37 +53,37 @@ public static Bytes FromArray(ImmutableArray<long> values)
 }
 
 // to_array returns the values of the bytes, each from 0 to 255.
-public static long[] ToArray(Bytes value)
+public static long[] ToArray(Bytes data)
 {
-    var span = value.Memory.Span;
+    var span = data.Memory.Span;
     var result = new long[span.Length];
     for (var i = 0; i < span.Length; i++) result[i] = span[i];
     return result;
 }
 
 // length returns the number of bytes.
-public static long Length(Bytes value) => value.Length;
+public static long Length(Bytes data) => data.Length;
 
 // at returns the byte at 'index'. It stops the program if there is none.
-public static long At(Bytes value, long index) =>
-    index >= 0 && index < value.Length
-        ? value.Memory.Span[(int)index]
+public static long At(Bytes data, long index) =>
+    index >= 0 && index < data.Length
+        ? data.Memory.Span[(int)index]
         : throw new ProgramStoppedException($"bytes.at: the index {index} is out of range.");
 
 // slice returns up to 'count' bytes from the index 'start'. Parts outside the sequence are left out, as for arrays.
-public static Bytes Slice(Bytes value, long start, long count)
+public static Bytes Slice(Bytes data, long start, long count)
 {
-    var from = (int)Math.Clamp(start, 0, value.Length);
+    var from = (int)Math.Clamp(start, 0, data.Length);
     // What is before the first byte counts.
     var inside = Math.Max(count, 0) + Math.Min(start, 0);
-    return value.Slice(from, (int)Math.Clamp(inside, 0, value.Length - from));
+    return data.Slice(from, (int)Math.Clamp(inside, 0, data.Length - from));
 }
 
 // skip returns what follows the first 'count' bytes.
-public static Bytes Skip(Bytes value, long count)
+public static Bytes Skip(Bytes data, long count)
 {
-    var from = (int)Math.Clamp(count, 0, value.Length);
-    return value.Slice(from, value.Length - from);
+    var from = (int)Math.Clamp(count, 0, data.Length);
+    return data.Slice(from, data.Length - from);
 }
 
 // concat returns the bytes of the parts, one after the other. It stops the program if they are more than a sequence can
@@ -104,27 +104,27 @@ public static Bytes Concat(ImmutableArray<Bytes> parts)
 }
 
 // index_of returns where 'part' first starts at or after the index 'from', or '#None' if it does not.
-public static Option<long> IndexOf(Bytes value, Bytes part, long from)
+public static Option<long> IndexOf(Bytes data, Bytes part, long from)
 {
-    var start = (int)Math.Clamp(from, 0, value.Length);
-    var found = value.Memory.Span[start..].IndexOf(part.Memory.Span);
+    var start = (int)Math.Clamp(from, 0, data.Length);
+    var found = data.Memory.Span[start..].IndexOf(part.Memory.Span);
     return found < 0 ? new None() : new Some<long>(start + found);
 }
 
 // starts_with reports whether the bytes begin with 'prefix'.
-public static bool StartsWith(Bytes value, Bytes prefix) => value.Memory.Span.StartsWith(prefix.Memory.Span);
+public static bool StartsWith(Bytes data, Bytes prefix) => data.Memory.Span.StartsWith(prefix.Memory.Span);
 
 --- i
 // Bytes is an immutable sequence of bytes. '==' compares the bytes, and 'compare' orders them as arrays are ordered.
 Bytes = I.Runtime.Bytes
 
 // is_empty reports whether there are no bytes.
-is_empty = (value : Bytes) -> Bool { length(value) == 0 }
+is_empty = (data : Bytes) -> Bool { length(data) == 0 }
 
 // get returns the byte at 'index', or '#None' if there is none.
-get = (value : Bytes, index : Int) -> Option[Int] {
-	@if(index >= 0 && index < length(value), #Some(at(value, index)), #None())
+get = (data : Bytes, index : Int) -> Option[Int] {
+	@if(index >= 0 && index < length(data), #Some(at(data, index)), #None())
 }
 
 // take returns the first 'count' bytes, or all of them if there are fewer.
-take = (value : Bytes, count : Int) -> Bytes { slice(value, 0, count) }
+take = (data : Bytes, count : Int) -> Bytes { slice(data, 0, count) }

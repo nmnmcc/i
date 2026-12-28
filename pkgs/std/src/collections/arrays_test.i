@@ -65,8 +65,8 @@ elements_are_read_by_index = () {
 	testing.each(arrays.of(-1, 3, math.max_int, math.min_int), (index : Int) {
 		testing.equal(arrays.get(xs, index), #None())
 	})
-	testing.equal(testing.panics(() { arrays.at(xs, 3) }), "Index 3 is out of range.")
-	testing.equal(testing.panics(() { arrays.at(xs, -1) }), "Index -1 is out of range.")
+	testing.equal(testing.panics(() { arrays.at(xs, 3) }), "arrays.at: the index 3 is out of range.")
+	testing.equal(testing.panics(() { arrays.at(xs, -1) }), "arrays.at: the index -1 is out of range.")
 	testing.equal(arrays.first(xs), #Some(5))
 	testing.equal(arrays.last(xs), #Some(7))
 	empty : Array[Int] = arrays.of()
@@ -153,7 +153,7 @@ an_array_does_not_change = () {
 	testing.equal(arrays.reverse(xs), arrays.of(2, 1, 3))
 	testing.equal(arrays.sort(xs), arrays.of(1, 2, 3))
 	testing.equal(xs, arrays.of(3, 1, 2))
-	testing.equal(testing.panics(() { arrays.set(xs, 3, 0) }), "Index 3 is out of range.")
+	testing.equal(testing.panics(() { arrays.set(xs, 3, 0) }), "arrays.set: the index 3 is out of range.")
 }
 
 elements_are_sorted = () {

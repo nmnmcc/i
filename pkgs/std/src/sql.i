@@ -191,9 +191,10 @@ Isolation = #Usual | #Snapshot | #Serializable
 	// begin gives the statements that begin a transaction, and commit those that keep its changes.
 	begin  = (Isolation) -> String,
 	commit = String,
-	// lock and unlock are the statements before and after what only one program can do at a time, in a transaction.
-	lock   = String,
-	unlock = String,
+	// lock and unlock are the statements before and after what only one program can do at a time, in a transaction, if
+	// the database needs any.
+	lock   = Option[String],
+	unlock = Option[String],
 	// locks_rows says whether a query locks rows with 'for update'. A database whose transactions take turns has no use
 	// for that.
 	locks_rows = Bool,
@@ -201,9 +202,9 @@ Isolation = #Usual | #Snapshot | #Serializable
 	returning = Bool,
 	// no_values follows 'insert into table' for a row that is only its key.
 	no_values = String,
-	// kind gives the type of a column of a kind, whose texts have at most so many characters if the number is not 0,
-	// and key that of a key that the database numbers.
-	kind = (Kind, Int) -> String,
+	// kind gives the type of a column of a kind, whose texts have at most so many characters if a number is given, and
+	// key that of a key that the database numbers.
+	kind = (Kind, Option[Int]) -> String,
 	key  = String,
 	// declares_indexes says whether a table declares its indexes itself, as 'index name (columns)'. The others have a
 	// statement for each.
@@ -232,9 +233,9 @@ Isolation = #Usual | #Snapshot | #Serializable
 	// alters_keys says whether 'alter table' can add a foreign key to a column that is there.
 	alters_keys = Bool,
 	// instead follows an 'insert' to change the row that is there instead, given the columns whose values are taken and
-	// the changes, or to leave it as it is if there are none. For the latter it can be empty, and then the violation
+	// the changes, or to leave it as it is if there are none. For the latter it can be '#None', and then the violation
 	// tells that there is such a row. proposed gives the value that a column would have received.
-	instead  = (Array[String], Array[String]) -> String,
+	instead  = (keys : Array[String], changes : Array[String]) -> Option[String],
 	proposed = (String) -> String,
 )
 
@@ -247,9 +248,9 @@ quoted = (text : String) -> String { "'" <> strings.replace(text, "'", "''") <> 
 
 // on_conflict is the 'instead' of the databases that write it as "on conflict", where 'proposed' is a column of the row
 // "excluded". The row is there already if it has the values of the columns 'keys'.
-on_conflict = (keys : Array[String], changes : Array[String]) -> String {
-	" on conflict (" <> strings.join(keys, ", ") <> ") do "
-		<> @if(arrays.is_empty(changes), "nothing", "update set " <> strings.join(changes, ", "))
+on_conflict = (keys : Array[String], changes : Array[String]) -> Option[String] {
+	clause = @if(arrays.is_empty(changes), "nothing", "update set " <> strings.join(changes, ", "))
+	#Some(" on conflict (" <> strings.join(keys, ", ") <> ") do " <> clause)
 }
 
 // ---- Sessions ----
@@ -481,8 +482,7 @@ or_panic = [A, E, N](body : () <- (..N, #Fail[E | SqlError]) -> A) -> A {
 // exclusively runs 'body' in a transaction, while no other program does so with the same database: for what changes
 // tables, which two programs cannot always do at the same time. MySQL keeps each change to a table at once.
 exclusively = [A, N](body : () <- (..N) -> A) <- (db : #Sql) -> A {
-	// A database that needs no statement for it has an empty one.
-	run_if_any = (statements : String) { @if(statements == "", (), db.script(statements)) }
+	run_if_any = (statements : Option[String]) { options.each(statements, db.script) }
 	db.transaction(() {
 		run_if_any(db.dialect.lock)
 		scopes.ensure(body, () { run_if_any(db.dialect.unlock) })
@@ -564,7 +564,7 @@ kind_of : (shape : schemas.Shape) -> Kind =
 		 & (schemas.#Format("decimal")) { "decimal" }
 		 & (_) { kind_of(inner) }
 	}
-	& (schemas.#Named(_, _, inner)) { kind_of(inner) }
+	& (schemas.#Named(shape = inner, ..)) { kind_of(inner) }
 	& (schemas.#Lazy(make)) { kind_of(make()) }
 	& (schemas.#Nullable(inner)) { kind_of(inner) }
 	& (schemas.#Choice(values)) {
@@ -670,7 +670,7 @@ plain_json : (Int | Float | String | Bytes) -> Json =
 
 // The shape without its names.
 bare : (schemas.Shape) -> schemas.Shape =
-	  (schemas.#Named(_, _, inner)) { bare(inner) }
+	  (schemas.#Named(shape = inner, ..)) { bare(inner) }
 	& (schemas.#Lazy(make)) { bare(make()) }
 	& (shape) { shape }
 

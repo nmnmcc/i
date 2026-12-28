@@ -226,5 +226,5 @@ a_queue_has_room_for_one_at_least = () {
 
 a_choice_of_nothing_is_a_mistake = () {
 	none : Array[() -> Int] = arrays.of()
-	testing.equal(testing.panics(() { queues.select(none) }), "queues.select: there is no option.")
+	testing.equal(testing.panics(() { queues.select(none) }), "queues.select: there is no choice.")
 }

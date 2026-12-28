@@ -84,7 +84,7 @@ link = [A, I, O, N](
 	load    : (Array[A], I) <- (..N) -> Array[O],
 	summary : String = "",
 ) -> #Link[(..N)] {
-	owner = types.pascal_name(schemas.shape_name(parent.shape))
+	owner = types.pascal_name(options.default_value(schemas.shape_name(parent.shape), ""))
 	@if(
 		owner == "",
 		panic("graphql.link: the link '" <> name <> "' belongs to data without a name. Give it one with 'schemas.named'."),
@@ -257,7 +257,7 @@ asked_in = (request : http.#Request) -> execution.#Request {
 		}
 		 & ("POST") {
 			@if(
-				http.media_type(request) == "application/json",
+				http.media_type(request) == #Some("application/json"),
 				#Some(json_in(http.body_text(request))),
 				raise(refusal("The body has to be of the type application/json.", status = 415)),
 			)
@@ -317,7 +317,7 @@ client = (url : String, operations : Array[#Operation] = arrays.of(), levels : I
 		}
 		api.reached(() {
 			client.receive(request, (response : #Response) {
-				@if(http.media_type(response) == "text/event-stream", {
+				@if(http.media_type(response) == #Some("text/event-stream"), {
 					states.cell(#False(), (ended : () -> Bool, end : (Bool) -> (), _ : ((Bool) -> Bool) -> Bool) {
 						http.each_event(response, (event : http.#Event) {
 							event.name

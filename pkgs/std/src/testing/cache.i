@@ -123,11 +123,11 @@ project_path = (path : String) -> Option[String] {
 // watched runs 'body' with services that note what it asks, and returns what it asked, with digests of the answers.
 // What a file holds after 'body' has written it says nothing about the real world, so it is not noted.
 watched = [A, N](
-	console  : #Console,
-	files    : #Files,
-	process  : #Process,
-	commands : commands.#Commands,
-	body     : (#Console, #Files, #Process, commands.#Commands) <- (..N) -> A,
+	console : #Console,
+	files   : #Files,
+	process : #Process,
+	runner  : commands.#Commands,
+	body    : (#Console, #Files, #Process, commands.#Commands) <- (..N) -> A,
 ) -> (value = A, asked = Array[(Question, String)]) {
 	start : Journal = (asked = maps.empty(), own = sets.empty())
 	states.cell(start, (get, _, update) {
@@ -225,16 +225,16 @@ watched = [A, N](
 					ask_file(#Status, path)
 					files.stat(path)
 				},
-				copy = (from : String, to : String) {
-					ask_file(#Content, from)
-					files.copy(from, to)
-					claim(to)
+				copy = (source : String, target : String) {
+					ask_file(#Content, source)
+					files.copy(source, target)
+					claim(target)
 				},
-				rename = (from : String, to : String) {
-					ask_file(#Content, from)
-					files.rename(from, to)
-					claim(from)
-					claim(to)
+				rename = (source : String, target : String) {
+					ask_file(#Content, source)
+					files.rename(source, target)
+					claim(source)
+					claim(target)
 				},
 				delete_all = (path : String) {
 					files.delete_all(path)
@@ -261,15 +261,15 @@ watched = [A, N](
 			commands.#Commands(
 				run = (command : commands.#Command, input : String) -> commands.#Finished {
 					ask(#Input())
-					commands.run(command, input)
+					runner.run(command, input)
 				},
 				status = (command : commands.#Command) -> Int {
 					ask(#Input())
-					commands.status(command)
+					runner.status(command)
 				},
 				start = (command : commands.#Command) <- (_ : scopes.#Scope) -> commands.#Running {
 					ask(#Input())
-					commands.start(command)
+					runner.start(command)
 				},
 			),
 		)

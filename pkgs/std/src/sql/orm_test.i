@@ -368,13 +368,13 @@ a_table_is_checked_against_the_database = () {
 
 what_the_database_lacks_is_a_step = () {
 	sqlite.memory(() <- (db : sql.#Sql) {
-		step = orm.missing(authors.all, orm.unique(authors.name))
+		step = orm.migration(authors.all, orm.unique(authors.name))
 		testing.equal(step, orm.definition(authors.all, orm.unique(authors.name)))
 		sql.migrate(("authors", step))
-		testing.equal(orm.missing(authors.all), "")
+		testing.equal(orm.migration(authors.all), "")
 		db.script("create table person (id integer primary key, full_name text not null, name blob)")
 		testing.equal(
-			orm.missing(people.all),
+			orm.migration(people.all),
 			strings.join(
 				arrays.of(
 					"-- 'person.name' holds BLOB in the database, and text in the program.",
@@ -407,8 +407,8 @@ a_step_keeps_the_rows_and_adds_the_constraints = () {
 	sqlite.memory(() <- (db : sql.#Sql) {
 		orm.create(first_account.all)
 		orm.insert_all(first_account.all, arrays.of((owner = "Ada"), (owner = "Grace")))
-		missing = () {
-			orm.missing(
+		migration = () {
+			orm.migration(
 				accounts.all,
 				orm.unique(accounts.iban),
 				orm.unique(accounts.note),
@@ -416,7 +416,7 @@ a_step_keeps_the_rows_and_adds_the_constraints = () {
 				orm.references(orm.some(accounts.boss), accounts.id),
 			)
 		}
-		step = missing()
+		step = migration()
 		testing.equal(
 			step,
 			strings.join(
@@ -434,7 +434,7 @@ a_step_keeps_the_rows_and_adds_the_constraints = () {
 		)
 		sql.migrate(("accounts", step))
 		testing.equal(
-			missing(),
+			migration(),
 			strings.join(
 				arrays.of(
 					"-- 'account.balance' has no value for the rows that are there: give its schema a default, as 'schemas.default' does, or add it as optional and fill it in a step of your own.",
@@ -506,8 +506,8 @@ a_mistake_in_a_program_is_a_panic = () {
 			"orm.definition: the constraint on 'book.title' is not of the table 'author'.",
 		)
 		testing.equal(
-			testing.panics(() { orm.missing(authors.all, orm.unique(books.title)) }),
-			"orm.missing: the constraint on 'book.title' is not of the table 'author'.",
+			testing.panics(() { orm.migration(authors.all, orm.unique(books.title)) }),
+			"orm.migration: the constraint on 'book.title' is not of the table 'author'.",
 		)
 		testing.equal(
 			testing.panics(() { orm.define("number", "number", #None(), schemas.int, schemas.int) }),

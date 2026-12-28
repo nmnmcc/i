@@ -140,7 +140,7 @@
 	definition,
 	create,
 	check,
-	missing,
+	migration,
 )
 
 // ---- Tables ----
@@ -322,7 +322,7 @@ derived = [A, R](
 // The members of the shape of a record, which the rows of a table are.
 members_of : (schemas.Shape) -> Array[(String, schemas.Shape)] =
 	  (schemas.#Object(members)) { members }
-	& (schemas.#Named(_, _, inner)) { members_of(inner) }
+	& (schemas.#Named(shape = inner, ..)) { members_of(inner) }
 	& (_) { panic("orm.define: the rows of a table are records.") }
 
 // ---- Expressions ----
@@ -440,7 +440,7 @@ is_null = [A](schema : schemas.#Schema[A], value : A) -> Bool {
 can_be_null : (schemas.Shape) -> Bool =
 	  (_ : schemas.#Nullable | schemas.#Anything) { #True() }
 	& (schemas.#Noted(inner, _)) { can_be_null(inner) }
-	& (schemas.#Named(_, _, inner)) { can_be_null(inner) }
+	& (schemas.#Named(shape = inner, ..)) { can_be_null(inner) }
 	& (schemas.#Lazy(make)) { can_be_null(make()) }
 	& (_) { #False() }
 
@@ -468,7 +468,7 @@ required = [A](schema : schemas.#Schema[Option[A]]) -> schemas.#Schema[A] {
 filled : (schemas.Shape) -> schemas.Shape =
 	  (schemas.#Nullable(inner)) { inner }
 	& (schemas.#Noted(inner, _)) { filled(inner) }
-	& (schemas.#Named(_, _, inner)) { filled(inner) }
+	& (schemas.#Named(shape = inner, ..)) { filled(inner) }
 	& (schemas.#Lazy(make)) { filled(make()) }
 	& (shape) { shape }
 
@@ -968,17 +968,14 @@ values_per_statement = 30000
 // which is 'unique' or 'primary', and reports whether it did.
 insert_new = [R, I](table : #Table[R, I], value : I, by : #Constraint) <- (db : #Sql, _ : #Fail[SqlError]) -> Bool {
 	fragment = insertion(table, arrays.of(value))
-	unless = db.dialect.instead(arrays.map(by.columns, quote), arrays.of())
-	@if(
-		unless == "",
-		{
-			catch(() { run(fragment) })
-			|> (#Ok(_)) { #True() }
-			 & (#Error(sql.#Violation(constraint = "unique", ..))) { #False() }
-			 & (#Error(failure)) { raise(failure) }
-		},
-		run(concat(fragment, plain(unless))).changed > 0,
-	)
+	db.dialect.instead(arrays.map(by.columns, quote), arrays.of())
+	|> (#Some(unless)) { run(concat(fragment, plain(unless))).changed > 0 }
+	 & (#None()) {
+		catch(() { run(fragment) })
+		|> (#Ok(_)) { #True() }
+		 & (#Error(sql.#Violation(constraint = "unique", ..))) { #False() }
+		 & (#Error(failure)) { raise(failure) }
+	 }
 }
 
 // upsert adds a row, or if there is one already that has the same values in the columns of the constraint 'by', which
@@ -995,7 +992,11 @@ upsert = [R, I](table : #Table[R, I], value : I, by : #Constraint, ..changes : #
 	})
 	requested = arrays.of(..changes)
 	assignments = arrays.map(@if(arrays.is_empty(requested), taken, requested), assignment)
-	instead = db.dialect.instead(arrays.map(by.columns, quote), arrays.map(assignments, (fragment) { fragment.text }))
+	// With changes, a dialect always has a statement.
+	instead = options.or_panic(db.dialect.instead(
+		arrays.map(by.columns, quote),
+		arrays.map(assignments, (fragment) { fragment.text }),
+	))
 	values = arrays.flat_map(assignments, (fragment) { fragment.values })
 	_ = run(concat(insertion(table, arrays.of(value)), #Fragment(text = instead, values = values)))
 	()
@@ -1219,14 +1220,14 @@ check = [R, I](table : #Table[R, I]) <- (db : #Sql, _ : #Fail[SqlError]) -> () {
 	})
 }
 
-// missing returns the SQL that adds what the database lacks of the table, its columns and the constraints that are
+// migration returns the SQL that adds what the database lacks of the table, its columns and the constraints that are
 // given, or all of it, to be the next step of 'sql.migrate'. What it cannot do safely is a comment that says what to
 // do: a column that differs, or that only the database has, which can be one with another name, a column that has no
 // value for the rows that are there, and a constraint that the database cannot add to them. It is empty if there is
 // nothing to do. A constraint of another table panics.
-missing = [R, I](table : #Table[R, I], ..constraints : #Constraint) <- (db : #Sql) -> String {
+migration = [R, I](table : #Table[R, I], ..constraints : #Constraint) <- (db : #Sql) -> String {
 	list = arrays.of(..constraints)
-	require_own("missing", table.stored, list)
+	require_own("migration", table.stored, list)
 	described = db.run(db.dialect.columns, arrays.of(table.stored)).rows
 	@if(arrays.is_empty(described), definition(table, ..constraints), strings.join(amendments(table, list, described), "\n"))
 }
@@ -1405,7 +1406,7 @@ begins_with = (columns : Array[String], start : Array[String]) -> Bool { arrays.
 // How the column that the database describes, by its name, type, 'not null', and 'primary key', differs from one of the
 // shape, if it does.
 difference = (shape : schemas.Shape, column : Array[sql.Value], is_key : Bool) <- (db : #Sql) -> Option[String] {
-	wanted = @if(is_key, db.dialect.kind("integer", 0), type_of(shape))
+	wanted = @if(is_key, db.dialect.kind("integer", #None()), type_of(shape))
 	actual = text_of(arrays.at(column, 1))
 	is_required = is_key || not(can_be_null(shape))
 	is_not_null = arrays.at(column, 2) == 1
@@ -1431,26 +1432,29 @@ declaration = (shape : schemas.Shape) -> String {
 default_of : (schemas.Shape) -> Option[Json] =
 	  (schemas.#Noted(_, schemas.#Default(value))) { #Some(value) }
 	& (schemas.#Noted(inner, _)) { default_of(inner) }
-	& (schemas.#Named(_, _, inner)) { default_of(inner) }
+	& (schemas.#Named(shape = inner, ..)) { default_of(inner) }
 	& (schemas.#Lazy(make)) { default_of(make()) }
 	& (_) { #None() }
 
 // The type of a column that holds values of the shape.
 type_of = (shape : schemas.Shape) <- (db : #Sql) -> String { db.dialect.kind(sql.kind_of(shape), max_length_of(shape)) }
 
-// The most characters of a text, or 0 if the schema does not limit them.
-max_length_of : (schemas.Shape) -> Int =
-	  (schemas.#Noted(_, schemas.#MaxLength(length))) { length }
+// The most characters of a text, if the schema limits them. A column cannot have room for no character, so a limit of 0
+// does not count.
+max_length_of : (schemas.Shape) -> Option[Int] =
+	  (schemas.#Noted(_, schemas.#MaxLength(length))) { positive(length) }
 	& (schemas.#Noted(inner, _)) { max_length_of(inner) }
-	& (schemas.#Named(_, _, inner)) { max_length_of(inner) }
+	& (schemas.#Named(shape = inner, ..)) { max_length_of(inner) }
 	& (schemas.#Lazy(make)) { max_length_of(make()) }
 	& (schemas.#Nullable(inner)) { max_length_of(inner) }
 	& (schemas.#Choice(values)) {
-		arrays.fold(values, 0, (most, value) {
+		positive(arrays.fold(values, 0, (most, value) {
 			value |> (text : String) { math.max(most, strings.length(text)) } & (_) { most }
-		})
+		}))
 	}
-	& (_) { 0 }
+	& (_) { #None() }
+
+positive = (length : Int) -> Option[Int] { @if(length > 0, #Some(length), #None()) }
 
 // The default of a column as SQL writes it.
 literal = (value : Json, shape : schemas.Shape) <- (db : #Sql) -> String {

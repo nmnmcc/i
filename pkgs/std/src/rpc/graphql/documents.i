@@ -148,7 +148,7 @@ most_tokens = 15000
 tokens_of = (source : String) -> Array[#Token] {
 	@if(strings.length(source) > most_characters, refuse("The document is too long.", most_characters), ())
 	// What is ignored is one match, so that at most every other match is no token.
-	matches = regex.find_all(source, token_pattern, limit = 2 * most_tokens + 2)
+	matches = regex.find_all(source, token_pattern, matches = 2 * most_tokens + 2)
 	tokens = arrays.choose(matches, (regex.#Match(text, index, groups)) -> Option[#Token] {
 		token = (kind : "name" | "number" | "text" | "mark", text : String) -> Option[#Token] {
 			#Some(#Token(kind = kind, text = text, at = index))

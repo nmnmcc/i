@@ -82,7 +82,7 @@ end_of = (
 ) <- (_ : #Fail[statuses.#Status]) -> statuses.#Status {
 	code = statuses.code_of_gateway(response.status)
 	@if(response.status == 200, (), statuses.failure(code, "The server answers with the status " <> show(response.status) <> " of HTTP."))
-	media_type = http.media_type(response)
+	media_type = options.default_value(http.media_type(response), "")
 	@if(
 		media_type == "application/grpc" || media_type == "application/grpc+proto",
 		(),

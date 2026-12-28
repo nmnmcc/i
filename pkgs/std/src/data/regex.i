@@ -4,7 +4,7 @@
 // Regular expressions of .NET. A pattern that needs no backtracking is matched in time that is proportional to the
 // length of the text, so that a text from outside cannot make matching take forever. Backreferences and lookarounds
 // need backtracking, and have no such limit. A pattern that the program has written is valid or is a mistake, so one
-// that is not stops the program. One that comes from a user, a file, or the network goes through 'checked' first.
+// that is not stops the program. One that comes from a user, a file, or the network goes through 'check' first.
 //
 // '$' matches at the end of the text, as in Go, JavaScript, and JSON Schema. In .NET it also matches before a line
 // break at the end, so that '^[a-z]+$' accepts "name\n". With '(?m)', '^' and '$' match at the start and the end of
@@ -29,7 +29,7 @@
 	replace_with,
 	split,
 	escape,
-	checked,
+	check,
 	find_all,
 )
 
@@ -113,10 +113,10 @@ public static Option<global::Match> Find(string text, string pattern)
     return match.Success ? new Some<global::Match>(ToMatch(match)) : new None();
 }
 
-public static global::Match[] FindUpTo(string text, string pattern, long limit)
+public static global::Match[] FindUpTo(string text, string pattern, long matches)
 {
     var found = new List<global::Match>();
-    for (var match = CachedRegex(pattern).Match(text); match.Success && found.Count < limit; match = match.NextMatch())
+    for (var match = CachedRegex(pattern).Match(text); match.Success && found.Count < matches; match = match.NextMatch())
         found.Add(ToMatch(match));
     return found.ToArray();
 }
@@ -161,19 +161,19 @@ public static string Escape(string text) => Regex.Escape(text);
 // An #InvalidPattern says what is wrong with a pattern.
 #InvalidPattern = (message = String)
 
-// checked returns the pattern after a check that it is one that is matched in time that is proportional to the length
-// of the text, for a pattern that comes from outside the program, such as what a user searches for. It raises
+// check returns the pattern after a check that it is one that is matched in time that is proportional to the length of
+// the text, for a pattern that comes from outside the program, such as what a user searches for. It raises
 // '#InvalidPattern' for a pattern that is not valid or needs backtracking:
 //
-//     pattern = regex.checked(query)
+//     pattern = regex.check(query)
 //     found = arrays.filter(titles, (title) { regex.is_match(title, pattern) })
-checked = (pattern : String) <- (_ : #Fail[#InvalidPattern]) -> String {
+check = (pattern : String) <- (_ : #Fail[#InvalidPattern]) -> String {
 	problem(pattern)
 	|> (#Some(message)) { raise(#InvalidPattern(message = message)) }
 	 & (#None()) { pattern }
 }
 
-// find_all returns the matches of the pattern that do not overlap, from left to right, and at most 'limit' of them.
-find_all = (text : String, pattern : String, limit : Int = math.max_int) -> Array[#Match] {
-	find_up_to(text, pattern, limit)
+// find_all returns the matches of the pattern that do not overlap, from left to right, and at most 'matches' of them.
+find_all = (text : String, pattern : String, matches : Int = math.max_int) -> Array[#Match] {
+	find_up_to(text, pattern, matches)
 }

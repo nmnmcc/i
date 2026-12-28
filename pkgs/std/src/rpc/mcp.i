@@ -102,14 +102,14 @@
 // A #Tool is a procedure that the model can call. The hints say what a program can let it do without asking a person:
 // whether a call changes anything ('reads_only'), whether that can lose something ('destructive'), whether calling
 // twice is as good as calling once ('idempotent'), and whether it reaches beyond what the server has, such as the web
-// ('open_world').
+// ('is_open_world').
 #Tool = (
-	about       = rpc.#About,
-	title       = String,
-	reads_only  = Bool,
-	destructive = Bool,
-	idempotent  = Bool,
-	open_world  = Bool,
+	about         = rpc.#About,
+	title         = String,
+	reads_only    = Bool,
+	destructive   = Bool,
+	idempotent    = Bool,
+	is_open_world = Bool,
 )
 
 // A #Resource is a query whose output is the content at an address. An address with names in braces is one for each
@@ -131,29 +131,29 @@ Feature = #Tool | #Resource | #Prompt
 
 // tool returns the tool that a procedure is, with these hints. Without a title, a program shows its name.
 tool = [I, O, E, K](
-	procedure   : rpc.#Procedure[I, O, E, K],
-	title       : String = "",
-	destructive : Bool = procedure.about.kind == "mutation",
-	idempotent  : Bool = procedure.about.kind == "query",
-	open_world  : Bool = #True(),
+	procedure     : rpc.#Procedure[I, O, E, K],
+	title         : String = "",
+	destructive   : Bool = procedure.about.kind == "mutation",
+	idempotent    : Bool = procedure.about.kind == "query",
+	is_open_world : Bool = #True(),
 ) -> #Tool {
 	#Tool(
 		..usual_tool(procedure.about),
-		title       = title,
-		destructive = destructive,
-		idempotent  = idempotent,
-		open_world  = open_world,
+		title         = title,
+		destructive   = destructive,
+		idempotent    = idempotent,
+		is_open_world = is_open_world,
 	)
 }
 
 usual_tool = (about : rpc.#About) -> #Tool {
 	#Tool(
-		about       = about,
-		title       = "",
-		reads_only  = about.kind != "mutation",
-		destructive = about.kind == "mutation",
-		idempotent  = about.kind == "query",
-		open_world  = #True(),
+		about         = about,
+		title         = "",
+		reads_only    = about.kind != "mutation",
+		destructive   = about.kind == "mutation",
+		idempotent    = about.kind == "query",
+		is_open_world = #True(),
 	)
 }
 
@@ -261,7 +261,13 @@ server = [N](
 
 // Asked is a question as the protocol sends it. 'needs' is the capability of the program that can answer it, with the
 // member that it has to have, or an empty text. 'accepts' reports whether an answer is one to this question.
-Asked = (key = String, method = String, params = Json, needs = (String, String), accepts = (Json) -> Bool)
+Asked = (
+	key     = String,
+	method  = String,
+	params  = Json,
+	needs   = (capability = String, member = String),
+	accepts = (Json) -> Bool,
+)
 
 // A #Question is a question whose answer is an 'A'. The key tells it from the other questions of the same handler.
 #Question = [A](asked = Asked, read = (Json) -> Option[A])
@@ -318,7 +324,8 @@ visit = (key : String, message : String, url : String) -> #Question[Answer[()]] 
 }
 
 elicitation = [A](key : String, params : Json, mode : String, accepted : (Json) -> Option[A]) -> #Question[Answer[A]] {
-	question(key, "elicitation/create", params, ("elicitation", mode), (answer : Json) -> Option[Answer[A]] {
+	needs = (capability = "elicitation", member = mode)
+	question(key, "elicitation/create", params, needs, (answer : Json) -> Option[Answer[A]] {
 		json.get(answer, "action")
 		|> (#Some("accept")) { options.map(accepted(answer), (value : A) -> Answer[A] { #Accepted(value) }) }
 		 & (#Some("decline")) { #Some(#Declined()) }
@@ -327,14 +334,14 @@ elicitation = [A](key : String, params : Json, mode : String, accepted : (Json) 
 	})
 }
 
-// question returns any other question that the protocol has. 'needs' is the capability for it. 'read' is '#None' for
-// what is no answer, after which the question is asked again. The protocol has two more, 'sampling/createMessage' and
-// 'roots/list', and advises against both.
+// question returns any other question that the protocol has. 'needs' is the capability for it, with the member that the
+// capability has to have, or an empty text. 'read' is '#None' for what is no answer, after which the question is asked
+// again. The protocol has two more, 'sampling/createMessage' and 'roots/list', and advises against both.
 question = [A](
 	key    : String,
 	method : String,
 	params : Json,
-	needs  : (String, String),
+	needs  : (capability = String, member = String),
 	read   : (Json) -> Option[A],
 ) -> #Question[A] {
 	#Question(
@@ -376,7 +383,7 @@ read_answer = [A](question : #Question[A], answer : Json, function : String) -> 
 }
 
 // is_able reports whether a program with these capabilities has one. An empty 'elicitation' is one with forms only.
-is_able = (capabilities : #Map[String, Json], needs : (String, String)) -> Bool {
+is_able = (capabilities : #Map[String, Json], needs : (capability = String, member = String)) -> Bool {
 	(capability, member) = needs
 	maps.get(capabilities, capability)
 	|> (#None()) { #False() }
@@ -397,7 +404,7 @@ form_schema = (key : String, shape : schemas.Shape) -> Json {
 	properties = arrays.map(members, ((name : String, member_shape : schemas.Shape)) -> (String, Json) {
 		(name, field_schema("'" <> name <> "' of the form '" <> key <> "'", member_shape))
 	})
-	required = arrays.filter(members, ((_, member_shape)) { not(schemas.omissible(member_shape)) })
+	required = arrays.filter(members, ((_, member_shape)) { not(schemas.is_omissible(member_shape)) })
 	json.object(
 		type       = "object",
 		properties = maps.from_array(properties),
@@ -408,7 +415,7 @@ form_schema = (key : String, shape : schemas.Shape) -> Json {
 field_schema = (place : String, shape : schemas.Shape) -> Json {
 	wrong = () { panic("mcp.form: " <> place <> " has to be a text, a number, a boolean, a choice, or an array of choices.") }
 	shape
-	|> (schemas.#Named(_, _, inner)) { field_schema(place, inner) }
+	|> (schemas.#Named(shape = inner, ..)) { field_schema(place, inner) }
 	 // A member that can be absent is one that is not required.
 	 & (schemas.#Nullable(inner)) { field_schema(place, inner) }
 	 & (schemas.#Noted(inner, note)) {
@@ -455,7 +462,7 @@ tool_entry = (tool : #Tool, input : Json) -> #Map[String, Json] {
 			("readOnlyHint", tool.reads_only),
 			("destructiveHint", tool.destructive),
 			("idempotentHint", tool.idempotent),
-			("openWorldHint", tool.open_world),
+			("openWorldHint", tool.is_open_world),
 		))
 	@if(mapping.is_data(about), maps.insert(entry, "outputSchema", mapping.schema_of(mapping.unnamed(output))), entry)
 }
@@ -478,7 +485,7 @@ prompt_entry = (prompt : #Prompt) -> #Map[String, Json] {
 	members = schemas.members(prompt.about.input) |> options.default_value(arrays.of())
 	entry = base_entry(prompt.about.name, prompt.title, prompt.about)
 	arguments = arrays.map(members, ((name : String, shape : schemas.Shape)) -> Json {
-		argument = json.object(name = name, required = not(schemas.omissible(shape)))
+		argument = json.object(name = name, required = not(schemas.is_omissible(shape)))
 		json.get(mapping.schema_of(shape), "description")
 		|> (#Some(description)) { maps.insert(argument, "description", description) }
 		 & (#None()) { argument }

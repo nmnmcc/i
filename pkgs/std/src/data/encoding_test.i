@@ -84,8 +84,8 @@ gzip_gives_back_what_it_compressed = () {
 	testing.equal(encoding.from_gzip(hi), #Some(encoding.to_utf8("hi")))
 	testing.equal(encoding.from_gzip(bytes.concat(arrays.of(hi, hi))), #Some(encoding.to_utf8("hihi")))
 	testing.step("a limit leaves out the rest", () {
-		testing.equal(encoding.from_gzip(small, limit = 4), #Some(encoding.to_utf8("over")))
-		testing.equal(encoding.from_gzip(small, limit = 9000), #Some(encoding.to_utf8(text)))
+		testing.equal(encoding.from_gzip(small, size = 4), #Some(encoding.to_utf8("over")))
+		testing.equal(encoding.from_gzip(small, size = 9000), #Some(encoding.to_utf8(text)))
 	})
 	testing.step("what is not gzip, or not all of it, is nothing", () {
 		testing.equal(encoding.from_gzip(encoding.to_utf8("over and over and over")), #None())

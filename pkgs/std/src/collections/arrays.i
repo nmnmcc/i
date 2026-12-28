@@ -92,7 +92,7 @@ public static ImmutableArray<A> Of<A>(params ImmutableArray<A> items) => items;
 public static long Length<A>(ImmutableArray<A> items) => items.Length;
 
 // at returns the element at 'index', which counts from 0. An index outside the array stops the program.
-public static A At<A>(ImmutableArray<A> items, long index) => items[Index(items.Length, index)];
+public static A At<A>(ImmutableArray<A> items, long index) => items[Index(items.Length, index, "arrays.at")];
 
 // init returns an array of 'count' elements, each made by 'make' from its index, in order. A 'count' below 0 stops the
 // program.
@@ -226,7 +226,7 @@ public static ImmutableArray<A> Reverse<A>(ImmutableArray<A> items)
 
 // set returns a copy with 'value' at 'index'. An index outside the array stops the program.
 public static ImmutableArray<A> Set<A>(ImmutableArray<A> items, long index, A value) =>
-    items.SetItem(Index(items.Length, index), value);
+    items.SetItem(Index(items.Length, index, "arrays.set"), value);
 
 // The elements in the order of 'compare' of std/core, which sorting needs no call of an i function for.
 public static ImmutableArray<A> Arrange<A>(ImmutableArray<A> items) => ByKeys(items, items, false);
@@ -383,8 +383,10 @@ private static async ValueTask Merge<A>(A[] work, A[] sorted, int from, int to, 
     }
 }
 
-private static int Index(int length, long index) =>
-    index >= 0 && index < length ? (int)index : throw new ProgramStoppedException($"Index {index} is out of range.");
+private static int Index(int length, long index, string function) =>
+    index >= 0 && index < length
+        ? (int)index
+        : throw new ProgramStoppedException($"{function}: the index {index} is out of range.");
 
 private static int Size(decimal count, string function) =>
     count >= 0 && count <= Array.MaxLength

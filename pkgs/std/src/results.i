@@ -92,8 +92,8 @@ or_raise = [A, E](result : Result[A, E]) <- (fail : #Fail[E]) -> A {
 }
 
 // collect returns all the values, if every result succeeded, and otherwise the first error.
-collect = [A, E](results : Array[Result[A, E]]) -> Result[Array[A], E] {
-	arrays.find(results, is_error)
+collect = [A, E](items : Array[Result[A, E]]) -> Result[Array[A], E] {
+	arrays.find(items, is_error)
 	|> (#Some(failed)) { #Error(error_or_panic(failed)) }
-	 & (#None()) { #Ok(arrays.map(results, or_panic)) }
+	 & (#None()) { #Ok(arrays.map(items, or_panic)) }
 }

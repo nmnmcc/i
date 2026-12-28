@@ -22,7 +22,7 @@
 	(#Null) = std/data/json,
 	std/data/strings,
 	(csharp) = std/languages,
-	(#None, #Some) = std/options,
+	(#None, #Some, Option) = std/options,
 	(Result) = std/results,
 	(#Sql, SqlError) = std/sql,
 )
@@ -660,7 +660,7 @@ failure_of = (code : Int, message : String) -> SqlError {
 }
 
 // The type of a column of the kind. SQLite limits the length of no text.
-type_name = (kind : sql.Kind, _length : Int) -> String {
+type_name = (kind : sql.Kind, _length : Option[Int]) -> String {
 	kind
 	|> (_ : "integer" | "boolean") { "integer" }
 	 & ("float") { "real" }
@@ -710,8 +710,8 @@ dialect = sql.#Dialect(
 	// A writer takes its place at once, so that two cannot wait for each other.
 	begin            = (_) { "begin immediate" },
 	commit           = "commit",
-	lock             = "",
-	unlock           = "",
+	lock             = #None(),
+	unlock           = #None(),
 	locks_rows       = #False(),
 	returning        = #True(),
 	no_values        = "default values",

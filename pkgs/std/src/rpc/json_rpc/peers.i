@@ -452,7 +452,7 @@ posted = (request : #Request) -> Json {
 		raise(http.with_header(http.text("Method Not Allowed", status = 405), "Allow", "POST")),
 	)
 	@if(
-		http.media_type(request) == "application/json",
+		http.media_type(request) == #Some("application/json"),
 		(),
 		raise(http.text("The body has to be of the type application/json.", status = 415)),
 	)
@@ -502,7 +502,7 @@ answer_of = (response : #Response, action : (#Call) -> ()) -> Json {
 		}
 		 & (#Error(json.#InvalidJson(..))) { unknown(text) }
 	}
-	@if(http.media_type(response) == "text/event-stream", {
+	@if(http.media_type(response) == #Some("text/event-stream"), {
 		states.cell(#None(), (last : () -> Option[Json], write : (Option[Json]) -> (), _ : ((Option[Json]) -> Option[Json]) -> Option[Json]) {
 			http.each_event(response, (event : http.#Event) {
 				message_of(event.data) |> (note : #Call) { action(note) } & (#Answer(message, ..)) { write(#Some(message)) }

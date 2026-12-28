@@ -30,7 +30,7 @@ machine = (name : String, text : String) <- (compiler : #Compiler) -> #Syntax {
 		event_function(arrays.filter(transitions, (transition) { transition.event.text == event }))
 	})
 	union = compiler.parse(name <> " = " <> members, line = 0, column = 1)
-	syntax.combined(arrays.concat(arrays.of(errors, types, arrays.of(union), functions)))
+	syntax.combine(arrays.concat(arrays.of(errors, types, arrays.of(union), functions)))
 }
 
 // event_function returns the function of one event, such as '(#Closed()) { #Open() }', with a branch for each
