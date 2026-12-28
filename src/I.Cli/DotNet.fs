@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-/// The .NET that runs 'i'. Everything that the toolchain starts runs on it as well, so that it need not be on the path:
-/// the installer can give 'i' a .NET of its own.
+/// The .NET that runs 'i'. Everything that the toolchain starts runs on it as well, so that it need not be on the path.
 module I.Cli.DotNet
 
 open System

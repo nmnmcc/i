@@ -137,8 +137,6 @@ package compiles to, which matters more with packages from elsewhere.
 
 ### Behavior
 
-- `i upgrade` keeps the .NET SDK that the installer put into `~/.i/dotnet`, so a newer patch of .NET arrives only when
-  `~/.i/dotnet` is deleted and the installer runs again.
 - The editor cannot find or rename the uses of a label of a type without a nominal name, such as `(x = Int)`, because no
   definition owns it.
 - The editor cannot rename a parameter alone where a type elsewhere names it as well, such as that of an operation of a

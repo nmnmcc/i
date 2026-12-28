@@ -274,11 +274,11 @@ slow machine is no reason to fail a build, and Ctrl+C ends it.
 **One command installs the toolchain into the home directory**, as that of Claude Code does. A release on GitHub has an
 archive for each platform, compiled ahead of time (ReadyToRun); `install.sh` and `install.ps1` check it against its
 checksum and put it in `~/.i/versions`, and `i upgrade` runs the installer of the latest release, so that files are put
-in place in one way. A program needs the .NET SDK, so the installer links one of the computer or installs one of its own
-into `~/.i/dotnet`, where the command looks first. Decided against: a .NET tool from NuGet, which needs the SDK before
-anything can be installed, an account at NuGet.org to publish, and `dotnet tool` to upgrade; packages of systems, such as
-of Homebrew or apt, each of which would be one more to keep; and a self-contained executable, which would carry a second
-copy of .NET.
+in place in one way. A program needs the .NET SDK, which the user installs: the installer links it to `~/.i/dotnet`,
+where the command looks first, and without one it stops and names the download page of Microsoft. Decided against:
+installing an SDK for `i`, a second copy that nothing keeps up to date; a .NET tool from NuGet, which needs an account
+at NuGet.org to publish and `dotnet tool` to upgrade; packages of systems, such as of Homebrew or apt, each of which
+would be one more to keep; and a self-contained executable, which would carry a second copy of .NET.
 
 **There is one layout.** Like `gofmt`, `i fmt` has no options, and the compiler accepts source with another layout: the
 editor and continuous integration do the rest. Where one layout can be chosen, the formatter chooses it, such as one

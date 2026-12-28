@@ -273,9 +273,11 @@ a tag `v<version>`, with the `<Version>` of [`I.Cli.fsproj`](I.Cli.fsproj), publ
 
 ```
 versions/<version>   each installed version; 'current' is a link to the one that runs
-dotnet               the .NET SDK: a link to one of the computer, or one that the installer put there
+dotnet               a link to the .NET SDK of the computer
 packages             the cache of packages of git repositories
 ```
+
+The installer does not install the SDK: without one, it installs nothing and names where Microsoft offers it.
 
 The command finds .NET at `../../dotnet` first, which the build writes into it (`AppHostRelativeDotNet`), then where
 `DOTNET_ROOT` and the system say. The installer switches `current` only after the new version has built and run a

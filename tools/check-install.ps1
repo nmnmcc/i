@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
 # Installs i from a mirror of 'tools/mirror.sh' as a user does, on Windows, and uses it: runs an example, adds a NuGet
-# package, and upgrades to the made-up next release and back. It installs into the home directory, so run it on a machine
-# that is thrown away.
+# package, and upgrades to the made-up next release and back. It checks first that without the .NET SDK the installer
+# stops. It installs into the home directory, so run it on a machine that is thrown away.
 #
 #     tools\check-install.ps1 -Mirror <mirror> -Repository <repository>
 
@@ -24,6 +24,21 @@ for ($attempt = 1; ; $attempt++) {
     catch { if ($attempt -eq 30) { throw }; Start-Sleep -Seconds 1 }
 }
 $env:I_RELEASE_URL = $Mirror
+
+# Without the .NET SDK, the installer installs nothing, and says where to get it. For this run, the variables that lead
+# to the .NET of this machine lead nowhere.
+$saved = $env:Path, $env:DOTNET_ROOT, $env:ProgramW6432, $env:ProgramFiles, $env:LOCALAPPDATA
+$nowhere = Join-Path ([IO.Path]::GetTempPath()) ([IO.Path]::GetRandomFileName())
+$env:Path = "$env:SystemRoot\System32"
+$env:DOTNET_ROOT = $null
+$env:ProgramW6432 = $env:ProgramFiles = $env:LOCALAPPDATA = $nowhere
+$said = ""
+try { Invoke-RestMethod "$Mirror/latest/download/install.ps1" | Invoke-Expression }
+catch { $said = $_.Exception.Message }
+finally { $env:Path, $env:DOTNET_ROOT, $env:ProgramW6432, $env:ProgramFiles, $env:LOCALAPPDATA = $saved }
+Assert ($said.Contains("https://dotnet.microsoft.com/download/dotnet/11.0")) "without an SDK: $said"
+Assert (-not (Test-Path (Join-Path $env:USERPROFILE ".i"))) "nothing is installed without an SDK"
+
 Invoke-RestMethod "$Mirror/latest/download/install.ps1" | Invoke-Expression
 Assert ((i --version).StartsWith($version)) "i --version"
 

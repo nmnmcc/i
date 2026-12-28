@@ -19,7 +19,7 @@ jobs:
           path: dist
           # The archives are compressed already.
           compression-level: 0
-  # A container has no .NET, so the installer takes the SDK itself.
+  # A container has no .NET: check-install.sh checks that the installer stops there, and installs the SDK.
   linux:
     needs: build
     strategy:
@@ -61,6 +61,10 @@ jobs:
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v7
+      # The installer does not install the SDK: a user does so first.
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 11.0.x
       - uses: actions/download-artifact@v8
         with:
           name: release
@@ -84,6 +88,9 @@ jobs:
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 11.0.x
       - uses: actions/download-artifact@v8
         with:
           name: release

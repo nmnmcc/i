@@ -5,10 +5,11 @@
 #     irm https://github.com/nmnmcc/i/releases/latest/download/install.ps1 | iex
 #     & ([scriptblock]::Create((irm https://github.com/nmnmcc/i/releases/latest/download/install.ps1))) 0.1.0
 #
-# Everything goes into the home directory, and nothing needs administrator rights:
+# i needs the .NET 11 SDK, which the installer does not install: without one, it says where to get it. What it does
+# install goes into the home directory, and nothing needs administrator rights:
 #
 #     %USERPROFILE%\.i\versions\<version>  each installed version; 'current' is a junction to the one that runs
-#     %USERPROFILE%\.i\dotnet              the .NET SDK that i uses: a junction to one of the system, or one of its own
+#     %USERPROFILE%\.i\dotnet              a junction to the .NET SDK that i uses
 #
 # 'versions\current' is added to the PATH of the user. I_HOME takes the place of %USERPROFILE%\.i, and I_RELEASE_URL
 # that of https://github.com/nmnmcc/i/releases, as a mirror with the same layout. 'i upgrade' runs this script, so it keeps
@@ -47,48 +48,22 @@
             [bool]($runtimes -match '^Microsoft\.AspNetCore\.App 11\.\d+\.\d+ ')
     }
 
-    # The directory of a usable .NET of the computer, whose 'dotnet' is on the PATH, or nothing.
+    # The directory of a usable .NET of the computer, or nothing: that of the 'dotnet' on the PATH, or else one where
+    # the installers of Microsoft put it, which the PATH of this session need not name yet.
     function Find-Dotnet {
+        $directories = @()
         $command = Get-Command dotnet -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
-        if (-not $command) { return }
-        try { $found = Get-SdkRoot $command.Source }
-        catch { return }
-        if ($found -and (Test-Dotnet $found)) { $found }
+        if ($command) { try { $directories += Get-SdkRoot $command.Source } catch { } }
+        # The installer for Windows installs into Program Files, and 'dotnet-install.ps1' into AppData.
+        $programs = if ($env:ProgramW6432) { $env:ProgramW6432 } else { $env:ProgramFiles }
+        $directories += $env:DOTNET_ROOT, (Join-Path $programs "dotnet")
+        $directories += Join-Path $env:LOCALAPPDATA "Microsoft\dotnet"
+        $directories | Where-Object { $_ -and (Test-Dotnet $_) } | Select-Object -First 1
     }
 
-    # Removes '<home>\dotnet', which is a junction to a .NET of the computer, or the .NET of this installation. Removing a
-    # junction with its content would remove the .NET of the computer.
+    # Removes the junction '<home>\dotnet', and not the .NET that it points to.
     function Remove-Dotnet([string]$Directory) {
-        $item = Get-Item $Directory -Force -ErrorAction SilentlyContinue
-        if (-not $item) { return }
-        if ($item.LinkType) { [IO.Directory]::Delete($Directory) }
-        else { Remove-Item -Recurse -Force $Directory }
-    }
-
-    # Installs the .NET SDK for i into '<home>\dotnet' with the installer of Microsoft. It installs into the work
-    # directory first, so that an installation that breaks off leaves nothing that looks whole.
-    function Install-Dotnet([string]$Directory, [string]$Work, [string]$Architecture, [Net.WebClient]$Client) {
-        Write-Host "Installing the .NET 11 SDK into $Directory, with the installer of Microsoft..."
-        $script = Join-Path $Work "dotnet-install.ps1"
-        $Client.DownloadFile("https://dot.net/v1/dotnet-install.ps1", $script)
-        $made = Join-Path $Work "dotnet"
-        # As a script block, it runs whatever the execution policy says about files.
-        & ([scriptblock]::Create((Get-Content -Raw $script))) -Channel 11.0 -Architecture $Architecture -InstallDir $made -NoPath
-        if (-not (Test-Dotnet $made)) { throw "The .NET SDK could not be installed." }
-        Remove-Dotnet $Directory
-        [IO.Directory]::Move($made, $Directory)
-    }
-
-    # Provides the .NET SDK that i uses at '<home>\dotnet', where the command 'i' looks for .NET first.
-    function Add-Dotnet([string]$Directory, [string]$Work, [string]$Architecture, [Net.WebClient]$Client) {
-        if (Test-Dotnet $Directory) { return }
-        $found = Find-Dotnet
-        if ($found) {
-            Remove-Dotnet $Directory
-            New-Item -ItemType Junction -Path $Directory -Target $found | Out-Null
-            Write-Host "i uses the .NET SDK in $found."
-        }
-        else { Install-Dotnet $Directory $Work $Architecture $Client }
+        if (Get-Item $Directory -Force -ErrorAction SilentlyContinue) { [IO.Directory]::Delete($Directory) }
     }
 
     # Builds and runs a project with the i that was downloaded, so that a version that cannot work here is not installed.
@@ -145,6 +120,14 @@
     }
     $build = "win-$processor"
 
+    # The installer links the .NET SDK and does not install it: without one, it installs nothing.
+    $dotnet = Join-Path $root "dotnet"
+    $sdk = if (Test-Dotnet $dotnet) { $dotnet } else { Find-Dotnet }
+    if (-not $sdk) {
+        $page = "https://dotnet.microsoft.com/download/dotnet/11.0"
+        throw "i needs the .NET 11 SDK. Install it from $page and run the installer again."
+    }
+
     $versions = Join-Path $root "versions"
     New-Item -ItemType Directory -Force -Path $versions | Out-Null
     $work = Join-Path $root ("install." + [IO.Path]::GetRandomFileName())
@@ -168,14 +151,17 @@
         if ((Get-FileHash -Algorithm SHA256 -Path $downloaded).Hash -ne $expected) { throw "The checksum of $archive does not match." }
         Expand-Archive -Path $downloaded -DestinationPath $work
 
-        $dotnet = Join-Path $root "dotnet"
-        Add-Dotnet $dotnet $work $processor $client
+        # The command 'i' looks for .NET at '<home>\dotnet' first, so it finds the SDK wherever it is.
+        $linked = $sdk -ne $dotnet
+        if ($linked) {
+            Remove-Dotnet $dotnet
+            New-Item -ItemType Junction -Path $dotnet -Target $sdk | Out-Null
+            Write-Host "i uses the .NET SDK in $sdk."
+        }
         if (-not (Test-I $work)) {
-            # The .NET of the computer can lack something that i needs.
-            if (-not (Get-Item $dotnet -Force).LinkType) { throw "i cannot build and run a program here. See the message above." }
-            Write-Host "i cannot run with the .NET of the computer, so the installer installs a .NET for i."
-            Install-Dotnet $dotnet $work $processor $client
-            if (-not (Test-I $work)) { throw "i cannot build and run a program here. See the message above." }
+            # The next run looks for an SDK again.
+            if ($linked) { Remove-Dotnet $dotnet }
+            throw "i cannot build and run a program here with the .NET SDK in $sdk. See the message above."
         }
 
         $target = Join-Path $versions $Version

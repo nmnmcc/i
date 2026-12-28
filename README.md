@@ -42,7 +42,8 @@ This is a redesign of the original i, implemented in F# as the step before self-
 
 ## Getting started
 
-Install `i` on Linux or macOS:
+`i` needs the [.NET 11 SDK](https://dotnet.microsoft.com/download/dotnet/11.0). Install it, and then install `i` on
+Linux or macOS:
 
 ```console
 $ curl -fsSL https://github.com/nmnmcc/i/releases/latest/download/install.sh | bash
@@ -56,12 +57,12 @@ Or on Windows, in PowerShell:
 
 No release is published yet; until one is, run `i` from its source, as below.
 
-The installer puts `i` into your home directory, without root. It uses a .NET 11 SDK of your computer, or installs one
-into `~/.i` with the installer of Microsoft. `i upgrade` installs the latest version, and `i upgrade 0.1.0` a given one.
-On Linux, .NET needs ICU (`libicu`, or `icu-libs` on Alpine). `i publish` needs the
+The installer puts `i` into your home directory, without root, and links it to your .NET SDK; without an SDK, it stops
+and says where to get it. `i upgrade` installs the latest version, and `i upgrade 0.1.0` a given one. On Linux, .NET
+needs ICU (`libicu`, or `icu-libs` on Alpine). `i publish` needs the
 [tools to link a native executable](src/I.Cli/README.md#native-executables), and packages of git repositories need git.
-To remove `i`, delete `~/.i` and `~/.local/bin/i`; on Windows, delete `%USERPROFILE%\.i` and take its directory out of
-your `PATH`.
+To remove `i`, delete `~/.i` and `~/.local/bin/i`; on Windows, run `cmd /c rmdir %USERPROFILE%\.i\dotnet`, which
+removes the link and not the SDK, then delete `%USERPROFILE%\.i` and take its directory out of your `PATH`.
 
 From a clone of the repository, with [devenv](https://devenv.sh):
 

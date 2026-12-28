@@ -6,10 +6,11 @@
 #     curl -fsSL https://github.com/nmnmcc/i/releases/latest/download/install.sh | bash
 #     curl -fsSL https://github.com/nmnmcc/i/releases/latest/download/install.sh | bash -s -- 0.1.0
 #
-# Everything goes into the home directory, and nothing needs root:
+# i needs the .NET 11 SDK, which the installer does not install: without one, it says where to get it. What it does
+# install goes into the home directory, and nothing needs root:
 #
 #     ~/.i/versions/<version>  each installed version; 'current' is a link to the one that runs
-#     ~/.i/dotnet              the .NET SDK that i uses: a link to one of the system, or one of its own
+#     ~/.i/dotnet              a link to the .NET SDK that i uses
 #     ~/.local/bin/i           a link to ~/.i/versions/current/i
 #
 # I_HOME takes the place of ~/.i, and I_RELEASE_URL that of https://github.com/nmnmcc/i/releases, as a mirror with the
@@ -81,59 +82,28 @@ usable() {
         grep -q '^Microsoft\.AspNetCore\.App 11\.[0-9]*\.[0-9]* ' <<<"$runtimes"
 }
 
-# The directory of a usable .NET of the computer, whose 'dotnet' is on the PATH, or nothing.
-system_dotnet() {
+# The directory of a usable .NET of the computer, or nothing: that of the 'dotnet' on the PATH, or else one where the
+# installers of Microsoft put it, which the PATH of this shell need not name yet.
+find_dotnet() {
     local found root
-    found=$(command -v dotnet) || return 0
-    root=$(sdk_root "$found") || return 0
-    # Homebrew keeps each version in a directory of its own, which an upgrade removes; 'opt' links to the current one.
-    local homebrew='^(.*)/Cellar/([^/]+)/[^/]+/(.*)$'
-    if [[ $root =~ $homebrew ]] && [ -d "${BASH_REMATCH[1]}/opt/${BASH_REMATCH[2]}/${BASH_REMATCH[3]}" ]; then
-        root=${BASH_REMATCH[1]}/opt/${BASH_REMATCH[2]}/${BASH_REMATCH[3]}
+    if found=$(command -v dotnet) && root=$(sdk_root "$found"); then
+        # Homebrew keeps each version in a directory of its own, which an upgrade removes; 'opt' links to the current one.
+        local homebrew='^(.*)/Cellar/([^/]+)/[^/]+/(.*)$'
+        if [[ $root =~ $homebrew ]] && [ -d "${BASH_REMATCH[1]}/opt/${BASH_REMATCH[2]}/${BASH_REMATCH[3]}" ]; then
+            root=${BASH_REMATCH[1]}/opt/${BASH_REMATCH[2]}/${BASH_REMATCH[3]}
+        fi
+        if usable "$root"; then
+            say "$root"
+            return
+        fi
     fi
-    if usable "$root"; then
-        say "$root"
-    fi
-}
-
-# Removes '<home>/dotnet', which is a link to a .NET of the computer, or the .NET of this installation.
-remove_dotnet() {
-    if [ -L "$1/dotnet" ]; then
-        rm "$1/dotnet"
-    else
-        rm -rf "$1/dotnet"
-    fi
-}
-
-# Installs the .NET SDK for i into '<home>/dotnet' with the installer of Microsoft. It installs into the work directory
-# first, so that an installation that breaks off leaves nothing that looks whole.
-install_dotnet() {
-    local home=$1 work=$2 architecture=$3
-    say "Installing the .NET 11 SDK into $home/dotnet, with the installer of Microsoft..."
-    download https://dot.net/v1/dotnet-install.sh "$work/dotnet-install.sh"
-    if ! bash "$work/dotnet-install.sh" --channel 11.0 --architecture "$architecture" --install-dir "$work/dotnet" \
-        --no-path >"$work/dotnet-install.log" 2>&1 || ! usable "$work/dotnet"; then
-        cat "$work/dotnet-install.log" >&2
-        fail "The .NET SDK could not be installed."
-    fi
-    remove_dotnet "$home"
-    mv "$work/dotnet" "$home/dotnet"
-}
-
-# Provides the .NET SDK that i uses at '<home>/dotnet', where the command 'i' looks for .NET first.
-provide_dotnet() {
-    local home=$1 work=$2 architecture=$3 found
-    if usable "$home/dotnet"; then
-        return
-    fi
-    found=$(system_dotnet)
-    if [ -n "$found" ]; then
-        remove_dotnet "$home"
-        ln -s "$found" "$home/dotnet"
-        say "i uses the .NET SDK in $found."
-    else
-        install_dotnet "$home" "$work" "$architecture"
-    fi
+    # 'dotnet-install.sh' installs into ~/.dotnet, and the package for macOS into /usr/local/share/dotnet.
+    for root in "${DOTNET_ROOT:-}" "$HOME/.dotnet" /usr/local/share/dotnet; do
+        if usable "$root"; then
+            say "$root"
+            return
+        fi
+    done
 }
 
 # Builds and runs a project with the i that was downloaded, so that a version that cannot work here is not installed. A
@@ -178,6 +148,11 @@ main() {
 
     local build
     build=$(platform)
+    # The installer links the .NET SDK and does not install it: without one, it installs nothing.
+    local dotnet=$home/dotnet
+    usable "$dotnet" || dotnet=$(find_dotnet)
+    local page=https://dotnet.microsoft.com/download/dotnet/11.0
+    [ -n "$dotnet" ] || fail "i needs the .NET 11 SDK. Install it from $page and run the installer again."
     mkdir -p "$home/versions"
     local work
     work=$(mktemp -d "$home/install.XXXXXX")
@@ -200,14 +175,18 @@ main() {
     # The files belong to who runs the installer, also to root.
     tar -xzof "$work/$archive" -C "$work"
 
-    local architecture=${build##*-}
-    provide_dotnet "$home" "$work" "$architecture"
+    # The command 'i' looks for .NET at '<home>/dotnet' first, so it finds the SDK wherever it is.
+    local linked=
+    if [ "$dotnet" != "$home/dotnet" ]; then
+        rm -f "$home/dotnet"
+        ln -s "$dotnet" "$home/dotnet"
+        linked=yes
+        say "i uses the .NET SDK in $dotnet."
+    fi
     if ! check "$work"; then
-        # The .NET of the computer can lack something that i needs.
-        [ -L "$home/dotnet" ] || fail "i cannot build and run a program here. See the message above."
-        say "i cannot run with the .NET of the computer, so the installer installs a .NET for i."
-        install_dotnet "$home" "$work" "$architecture"
-        check "$work" || fail "i cannot build and run a program here. See the message above."
+        # The next run looks for an SDK again.
+        [ -z "$linked" ] || rm "$home/dotnet"
+        fail "i cannot build and run a program here with the .NET SDK in $dotnet. See the message above."
     fi
 
     local target=$home/versions/$version previous
