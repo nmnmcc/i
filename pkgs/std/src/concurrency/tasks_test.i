@@ -6,6 +6,7 @@
 	std/concurrency/scopes,
 	std/concurrency/states,
 	std/concurrency/tasks,
+	(if, not, show) = std/core,
 	(raise) = std/failures,
 	(csharp) = std/languages,
 	(#None, #Some) = std/options,
@@ -18,11 +19,13 @@
 (
 	all_tasks_run_at_the_same_time,
 	a_limit_bounds_the_tasks_that_run,
+	replicate_runs_copies_of_a_task,
 	many_tasks_run,
 	two_tasks_have_results_of_their_own_types,
 	a_failure_cancels_the_others,
 	the_first_success_wins_a_race,
 	the_first_end_wins_a_strict_race,
+	a_race_without_a_task_is_a_mistake,
 	a_task_has_a_limit_of_time,
 	a_task_in_the_background_has_an_end,
 	a_task_decides_that_it_has_won,
@@ -81,7 +84,11 @@ a_limit_bounds_the_tasks_that_run = () <- (clock : #Clock) {
 		elapsed(() { tasks.map(arrays.range(0, 10), (_ : Int) { clock.sleep(100) }, concurrency = concurrency) }).milliseconds
 	}
 	testing.equal((running(1), running(3), running(10), running(99)), (1000, 400, 100, 100))
+}
+
+replicate_runs_copies_of_a_task = () {
 	testing.equal(tasks.replicate(3, () { 1 }), arrays.of(1, 1, 1))
+	testing.equal(tasks.replicate(0, () { 1 }), arrays.of())
 }
 
 many_tasks_run = () {
@@ -126,6 +133,14 @@ the_first_end_wins_a_strict_race = () {
 	testing.equal(won, "fast")
 }
 
+a_race_without_a_task_is_a_mistake = () {
+	none : Array[() -> Int] = arrays.of()
+	testing.equal(testing.panics(() { tasks.race(none) }), "tasks.race: there is no task.")
+	testing.equal(testing.panics(() { tasks.race_first(none) }), "tasks.race_first: there is no task.")
+	testing.equal(testing.panics(() { tasks.contest(0, (index, _) { index }) }), "tasks.contest: there is no task.")
+	testing.equal(testing.panics(() { tasks.contest(-1, (index, _) { index }) }), "tasks.contest: there is no task.")
+}
+
 a_task_has_a_limit_of_time = () <- (clock : #Clock) {
 	(found, ended) = states.run(arrays.of(), () {
 		early = tasks.timeout(time.seconds(1), waiting(999, "early"))
@@ -157,13 +172,15 @@ a_task_in_the_background_has_an_end = () <- (clock : #Clock) {
 
 a_task_decides_that_it_has_won = () <- (clock : #Clock) {
 	(won, ended) = states.run(arrays.of(), () {
-		tasks.contest(2, (index : Int, win : () -> ()) {
-			index == 0 |> (#True()) {
+		tasks.contest(count = 2, (index : Int, win : () -> ()) {
+			index
+			|> (0) {
 				clock.sleep(10)
 				win()
 				clock.sleep(1000)
 				"decided"
-			} & (#False()) { waiting(20, "other")() }
+			}
+			 & (_) { waiting(20, "other")() }
 		})
 	})
 	testing.equal((won, ended), ("decided", arrays.of("other")))
@@ -193,11 +210,11 @@ more_tasks_compute_than_there_are_processors = () {
 				n % 2 |> (0) { endless(0) } & (_) { circling((n : Int) -> Int { n }, 0) }
 			})
 		}, concurrency = 20)
-		testing.equal(arrays.count(ended, (one) { one == #None() }), 60)
+		testing.equal(arrays.count(ended, options.is_none), 60)
 	})
 }
 
-counted = (n : Int) -> Int { n == 0 |> (#True()) { 0 } & (#False()) { counted(n - 1) } }
+counted = (n : Int) -> Int { @if(n == 0, 0, counted(n - 1)) }
 
 a_task_is_cancelled_after_a_cleanup_that_computes = () {
 	testing.real(() {
@@ -215,11 +232,13 @@ a_task_is_cancelled_after_a_cleanup_that_computes = () {
 many_tasks_are_cancelled_in_real_time = () {
 	testing.real(() <- (clock : #Clock) {
 		found = tasks.map(arrays.range(0, 1000), (n : Int) {
-			n % 2 == 0
-			|> (#True()) { tasks.timeout(time.seconds(60), () { clock.sleep(1) }) }
-			 & (#False()) { tasks.timeout(time.milliseconds(1), () { clock.sleep(60000) }) }
+			@if(
+				n % 2 == 0,
+				tasks.timeout(time.seconds(60), () { clock.sleep(1) }),
+				tasks.timeout(time.milliseconds(1), () { clock.sleep(60000) }),
+			)
 		}, concurrency = 1000)
-		testing.equal(arrays.count(found, (one) { one == #None() }), 500)
+		testing.equal(arrays.count(found, options.is_none), 500)
 	})
 }
 
@@ -232,11 +251,12 @@ a_cleanup_is_not_cancelled = () <- (clock : #Clock) {
 			})
 		})
 	})
-	testing.equal((found, whole), (#None(), #True()))
+	testing.equal(found, #None())
+	testing.check(whole, "The cleanup was cancelled before it had ended.")
 }
 
 spin = (count : Int, value : Int) -> Int {
-	count == 0 |> (#True()) { value } & (#False()) { spin(count - 1, { value * 31 + count } % 1000003) }
+	@if(count == 0, value, spin(count - 1, { value * 31 + count } % 1000003))
 }
 
 // Tasks that compute for long need more threads, which run other tasks afterward.
@@ -248,7 +268,8 @@ a_task_does_not_see_what_another_one_set = () {
 			(before, is_marked())
 		}, concurrency = 1)
 	})
-	testing.equal(arrays.distinct(arrays.concat(marks)), arrays.of((#False(), #False())))
+	seen = arrays.count(arrays.concat(marks), ((before, after)) { before || after })
+	testing.check(seen == 0, show(seen) <> " tasks saw what another one had set.")
 }
 
 a_task_sees_what_was_set_when_it_was_made = () {
@@ -259,5 +280,6 @@ a_task_sees_what_was_set_when_it_was_made = () {
 			()
 		})
 	})
-	testing.equal((found.1, is_marked()), (#True(), #False()))
+	testing.check(found.1, "The task did not see the mark.")
+	testing.check(not(is_marked()), "The mark stayed after 'marked' had returned.")
 }

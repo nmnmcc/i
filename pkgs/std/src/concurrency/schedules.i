@@ -12,10 +12,10 @@
 // To bound the whole time that the tries take, put them in 'tasks.timeout'.
 
 (
-	std/collections/arrays,
-	(to_float, to_int) = std/core,
+	std/concurrency/coroutines,
+	(if, to_float, to_int) = std/core,
 	std/data/math,
-	(catch) = std/failures,
+	(catch, raise) = std/failures,
 	(#None, #Some, Option) = std/options,
 	(#Error, #Ok) = std/results,
 	(#Clock) = std/system/clock,
@@ -36,68 +36,69 @@
 	repeat,
 )
 
-// The argument counts the delays so far, from 0. 'N' is what the schedule needs, such as '(#Random)' or '()'.
+// Schedule is a function from the number of delays so far, counted from 0, to the next delay, or '#None' to stop. 'N'
+// is what the schedule needs, such as '(#Random)' or '()'.
 Schedule = [N](Int) <- (..N) -> Option[time.#Duration]
 
-// Tries again 'times' times, without waiting.
+// recurs returns a schedule that tries again 'times' times, without waiting.
 recurs = (times : Int) -> Schedule[()] { limited(spaced(time.milliseconds(0)), times) }
 
-// Waits for the same time before every try, without end.
-spaced = (delay : time.#Duration) -> Schedule[()] { (_ : Int) -> Option[time.#Duration] { #Some(delay) } }
+// spaced returns a schedule that waits 'delay' before every try, without end.
+spaced = (delay : time.#Duration) -> Schedule[()] { (_) { #Some(delay) } }
 
-// Waits for 'base' before the first try, and 'factor' times as long as before for each further one, without end.
+// exponential returns a schedule that waits 'base' before the first try, and 'factor' times as long as before for each
+// further one, without end. No delay is longer than 10^15 milliseconds.
 exponential = (base : time.#Duration, factor : Float = 2.0) -> Schedule[()] {
-	(count : Int) -> Option[time.#Duration] {
+	(count) {
 		length = to_float(base.milliseconds) * math.pow(factor, to_float(count))
-		// Longer than anyone waits, and still a number of milliseconds that an 'Int' holds.
-		#Some(time.milliseconds(to_int(math.min(length, 1.0e15))))
+		#Some(time.milliseconds(to_int(math.min(length, longest_milliseconds))))
 	}
 }
 
-// The schedule with at most 'times' delays.
+// Longer than anyone waits, and still a number of milliseconds that an 'Int' holds.
+longest_milliseconds = 1.0e15
+
+// limited returns 'schedule' with at most 'times' delays.
 limited = [N](schedule : Schedule[(..N)], times : Int) -> Schedule[(..N)] {
-	(count : Int) -> Option[time.#Duration] { count < times |> (#True()) { schedule(count) } & (#False()) { #None() } }
+	(count) { @if(count < times, schedule(count), #None()) }
 }
 
-// The schedule with no delay longer than 'longest'.
+// capped returns 'schedule' with no delay longer than 'longest'.
 capped = [N](schedule : Schedule[(..N)], longest : time.#Duration) -> Schedule[(..N)] {
-	(count : Int) -> Option[time.#Duration] {
-		schedule(count)
-		|> (#Some(delay)) { #Some(time.milliseconds(math.min(delay.milliseconds, longest.milliseconds))) }
-		 & (#None()) { #None() }
+	(count) {
+		options.map(schedule(count), (delay) { time.milliseconds(math.min(delay.milliseconds, longest.milliseconds)) })
 	}
 }
 
-// The schedule with each delay made between 0.8 and 1.2 times as long, at random, so that programs that failed at the
-// same time do not all try again at the same time.
+// jittered returns 'schedule' with each delay made between 0.8 and 1.2 times as long, at random, so that programs that
+// failed at the same time do not all try again at the same time.
 jittered = [N](schedule : Schedule[(..N)]) -> Schedule[(..N, #Random)] {
-	(count : Int) -> Option[time.#Duration] {
-		schedule(count)
-		|> (#Some(delay)) {
+	(count) {
+		options.map(schedule(count), (delay) {
 			factor = 0.8 + random.float() * 0.4
-			#Some(time.milliseconds(to_int(to_float(delay.milliseconds) * factor)))
-		}
-		 & (#None()) { #None() }
+			time.milliseconds(to_int(to_float(delay.milliseconds) * factor))
+		})
 	}
 }
 
-// The first delays of a schedule, at most 'count' of them.
+// delays returns the first delays of 'schedule', at most 'count' of them.
 delays = [N](schedule : Schedule[(..N)], count : Int) -> Array[time.#Duration] {
-	collect(schedule, count, arrays.of())
+	coroutines.collect((emit : (time.#Duration) -> ()) { each_delay(schedule, 0, count, emit) })
 }
 
-collect = [N](schedule : Schedule[(..N)], count : Int, before : Array[time.#Duration]) -> Array[time.#Duration] {
-	arrays.length(before) < count
-	|> (#True()) {
-		schedule(arrays.length(before))
-		|> (#Some(delay)) { collect(schedule, count, arrays.append(before, arrays.of(delay))) }
-		 & (#None()) { before }
+// Calls 'action' with each delay of the schedule from 'index' to before 'count', until there are no more.
+each_delay = [N](schedule : Schedule[(..N)], index : Int, count : Int, action : (time.#Duration) -> ()) -> () {
+	delay = @if(index < count, schedule(index), #None())
+	delay
+	|> (#Some(delay)) {
+		action(delay)
+		each_delay(schedule, index + 1, count, action)
 	}
-	 & (#False()) { before }
+	 & (#None()) { () }
 }
 
-// Runs 'task', and again after each delay of the schedule while it fails with an error that 'again' accepts. The
-// result is that of the first run that succeeds. When no further try follows, the last error is raised.
+// retry runs 'task', and again after each delay of 'schedule' while it fails with a failure that 'again' accepts. The
+// result is that of the first run that succeeds. When no further try follows, it raises the last failure.
 retry = [A, E, N, M](
 	task     : () <- (..N, #Fail[E]) -> A,
 	schedule : Schedule[(..M)],
@@ -111,22 +112,22 @@ retry_from = [A, E, N, M](
 	schedule : Schedule[(..M)],
 	again    : (E) <- (..N) -> Bool,
 	count    : Int,
-) <- (clock : #Clock, fail : #Fail[E]) -> A {
+) <- (clock : #Clock) -> A {
 	catch(task)
 	|> (#Ok(value)) { value }
 	 & (#Error(error)) {
-		again(error)
-		|> (#True()) { schedule(count) } & (#False()) { #None() }
+		delay = @if(again(error), schedule(count), #None())
+		delay
 		|> (#Some(delay)) {
 			clock.sleep(delay.milliseconds)
 			retry_from(task, schedule, again, count + 1)
 		}
-		 & (#None()) { fail.raise(error) }
+		 & (#None()) { raise(error) }
 	 }
 }
 
-// Runs 'task', and again after each delay of the schedule while 'again' accepts its result. The result is that of the
-// last run. A failure ends the repetition.
+// repeat runs 'task', and again after each delay of 'schedule' while 'again' accepts its result. The result is that of
+// the last run. A failure ends the repetition.
 repeat = [A, N, M](
 	task     : () <- (..N) -> A,
 	schedule : Schedule[(..M)],
@@ -135,10 +136,15 @@ repeat = [A, N, M](
 	repeat_from(task, schedule, again, 0)
 }
 
-repeat_from = [A, N, M](task : () <- (..N) -> A, schedule : Schedule[(..M)], again : (A) <- (..N) -> Bool, count : Int) <- (clock : #Clock) -> A {
+repeat_from = [A, N, M](
+	task     : () <- (..N) -> A,
+	schedule : Schedule[(..M)],
+	again    : (A) <- (..N) -> Bool,
+	count    : Int,
+) <- (clock : #Clock) -> A {
 	value = task()
-	again(value)
-	|> (#True()) { schedule(count) } & (#False()) { #None() }
+	delay = @if(again(value), schedule(count), #None())
+	delay
 	|> (#Some(delay)) {
 		clock.sleep(delay.milliseconds)
 		repeat_from(task, schedule, again, count + 1)

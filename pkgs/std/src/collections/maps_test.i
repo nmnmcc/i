@@ -5,7 +5,7 @@
 	std/collections/arrays,
 	std/collections/maps,
 	std/collections/sets,
-	(compare, show) = std/core,
+	(compare, if, not, show) = std/core,
 	std/data/schemas,
 	(#None, #Some) = std/options,
 	std/system/random,
@@ -33,9 +33,12 @@ keys_have_values = () {
 	testing.equal(maps.size(ages), 3)
 	testing.equal((maps.get(ages, "al"), maps.get(ages, "zz")), (#Some(9), #None()))
 	testing.equal((maps.get_or(ages, "al", 0), maps.get_or(ages, "zz", 0)), (9, 0))
-	testing.equal((maps.contains_key(ages, "bo"), maps.contains_key(ages, "zz")), (#True(), #False()))
+	testing.check(maps.contains_key(ages, "bo"), "'bo' is not a key of " <> show(ages) <> ".")
+	testing.check(not(maps.contains_key(ages, "zz")), "'zz' is a key of " <> show(ages) <> ".")
 	none : maps.#Map[Int, Int] = maps.empty()
-	testing.equal((maps.is_empty(none), maps.is_empty(ages), maps.size(none)), (#True(), #False(), 0))
+	testing.check(maps.is_empty(none), "'is_empty' does not hold for a map without keys.")
+	testing.check(not(maps.is_empty(ages)), "'is_empty' holds for " <> show(ages) <> ".")
+	testing.equal(maps.size(none), 0)
 }
 
 labels_become_keys = () {
@@ -55,10 +58,10 @@ a_map_does_not_change = () {
 }
 
 a_value_is_updated = () {
-	older = maps.update(ages, "al", (before) { before |> (#Some(age)) { #Some(age + 1) } & (#None()) { #Some(0) } })
+	older = maps.update(ages, "al", (#Some(age)) { #Some(age + 1) } & (#None()) { #Some(0) })
 	testing.equal(maps.get(older, "al"), #Some(10))
 	testing.equal(maps.size(maps.update(ages, "di", (_) { #Some(1) })), 4)
-	testing.equal(maps.contains_key(maps.update(ages, "al", (_) { #None() }), "al"), #False())
+	testing.equal(maps.get(maps.update(ages, "al", (_) { #None() }), "al"), #None())
 }
 
 pairs_are_in_the_order_of_the_keys = () {
@@ -82,9 +85,11 @@ maps_are_combined = () {
 }
 
 the_least_and_the_greatest_key_are_found = () {
-	testing.equal((maps.min(ages), maps.max(ages)), (#Some(("al", 9)), #Some(("cy", 5))))
+	testing.equal(maps.min(ages), #Some(("al", 9)))
+	testing.equal(maps.max(ages), #Some(("cy", 5)))
 	none : maps.#Map[Int, Int] = maps.empty()
-	testing.equal((maps.min(none), maps.max(none)), (#None(), #None()))
+	testing.equal(maps.min(none), #None())
+	testing.equal(maps.max(none), #None())
 }
 
 // Inserting and removing keys in any order leaves the map that has only the keys that are left.
@@ -92,9 +97,9 @@ every_order_of_changes_makes_the_same_map = () {
 	expected = maps.from_array(arrays.init(50, (i) { (i * 2, i) }))
 	testing.each(arrays.range(0, 20), (seed : Int) {
 		keys = random.seeded(seed, () { random.shuffle(arrays.range(0, 100)) })
-		all = arrays.fold(keys, maps.empty(), (map : maps.#Map[Int, Int], key) { maps.insert(map, key, key / 2) })
-		testing.equal(maps.size(all), 100)
-		even = arrays.fold(keys, all, (map, key) { key % 2 == 0 |> (#True()) { map } & (#False()) { maps.remove(map, key) } })
+		full = arrays.fold(keys, maps.empty(), (map : maps.#Map[Int, Int], key) { maps.insert(map, key, key / 2) })
+		testing.equal(maps.size(full), 100)
+		even = arrays.fold(keys, full, (map, key) { @if(key % 2 == 0, map, maps.remove(map, key)) })
 		testing.equal(even, expected)
 		testing.equal(compare(even, expected), 0)
 	})
@@ -111,19 +116,24 @@ pairs = schemas.array(@schemas.of((schemas.int |> schemas.minimum(0) |> schemas.
 
 // The pairs of an array, of which the last one with a key counts, say what a map has to do.
 a_map_is_like_pairs = () {
-	testing.property(pairs, (pairs) {
-		map = maps.from_array(pairs)
+	testing.property(pairs, (entries) {
+		map = maps.from_array(entries)
 		// 'from_array' builds the tree at once, and the same one.
-		one_by_one = arrays.fold(pairs, maps.empty(), (found : maps.#Map[Int, Int], (key, value)) { maps.insert(found, key, value) })
+		one_by_one = arrays.fold(entries, maps.empty(), (built : maps.#Map[Int, Int], (key, value)) {
+			maps.insert(built, key, value)
+		})
 		testing.equal(map, one_by_one)
-		value = (key : Int) { arrays.find(arrays.reverse(pairs), ((other, _)) { other == key }) |> (#Some(pair)) { #Some(pair.1) } & (#None()) { #None() } }
+		last_value = (key : Int) {
+			options.map(arrays.find(arrays.reverse(entries), ((other, _)) { other == key }), (pair) { pair.1 })
+		}
 		keys = arrays.range(0, 21)
-		testing.equal(arrays.map(keys, (key) { maps.get(map, key) }), arrays.map(keys, value))
-		testing.equal(maps.keys(map), sets.to_array(sets.from_array(arrays.map(pairs, ((key, _)) { key }))))
+		testing.equal(arrays.map(keys, (key) { maps.get(map, key) }), arrays.map(keys, last_value))
+		testing.equal(maps.keys(map), sets.to_array(sets.from_array(arrays.map(entries, ((key, _)) { key }))))
 		testing.equal(maps.size(map), arrays.length(maps.to_array(map)))
 		key = random.int(0, 21)
 		without = maps.remove(map, key)
-		testing.equal((maps.get(without, key), maps.contains_key(without, key)), (#None(), #False()))
+		testing.equal(maps.get(without, key), #None())
+		testing.check(not(maps.contains_key(without, key)), "The map still has " <> show(key) <> ".")
 		testing.equal(maps.insert(without, key, 7), maps.insert(map, key, 7))
 	})
 }

@@ -19,6 +19,7 @@
 	each_task_takes_a_number_of_its_own,
 	a_task_gives_up_waiting_for_its_turn,
 	a_task_of_a_change_is_not_inside_it,
+	a_state_that_does_not_call_the_change_is_a_mistake,
 )
 
 a_state_lasts_as_long_as_its_run = () {
@@ -60,9 +61,9 @@ each_task_takes_a_number_of_its_own = () {
 
 // A task that waits for its turn can be cancelled, and the state is then still free for the others.
 a_task_gives_up_waiting_for_its_turn = () {
-	_ = states.run(0, () <- (count : states.#State[Int], timer : clock.#Clock) {
+	_ = states.run(0, () <- (count : states.#State[Int], clock : clock.#Clock) {
 		slowly = (n : Int) -> Int {
-			timer.sleep(20)
+			clock.sleep(20)
 			n + 1
 		}
 		changes = tasks.map(arrays.range(0, 100), (_ : Int) {
@@ -88,4 +89,10 @@ a_task_of_a_change_is_not_inside_it = () {
 		})
 	})
 	testing.equal(message, "Every task waits for another one, so none of them can go on.")
+}
+
+a_state_that_does_not_call_the_change_is_a_mistake = () {
+	broken = states.#State[Int](get = () { 0 }, put = (_) { () }, update = (_) { 0 })
+	message = testing.panics(() { states.modify((n : Int) -> (Int, Int) { (n, n) }) <- (broken) })
+	testing.equal(message, "states.modify: 'update' did not call its function.")
 }

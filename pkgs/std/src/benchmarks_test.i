@@ -8,7 +8,7 @@
 	std/collections/maps,
 	std/concurrency/queues,
 	std/concurrency/tasks,
-	(show) = std/core,
+	(if, show) = std/core,
 	std/data/json,
 	std/data/schemas,
 	std/data/strings,
@@ -17,22 +17,22 @@
 )
 
 (
-	calls,
-	arrays_of_numbers,
-	maps_of_numbers,
-	texts,
-	documents,
-	many_tasks,
+	the_cost_of_calls,
+	the_cost_of_arrays_of_numbers,
+	the_cost_of_maps_of_numbers,
+	the_cost_of_texts,
+	the_cost_of_documents,
+	the_cost_of_many_tasks,
 )
 
-calls = () {
+the_cost_of_calls = () {
 	testing.benchmark("nothing", () { 0 })
 	testing.benchmark("fib(20), which calls itself 21,891 times", () { fib(20) })
 }
 
-fib = (n : Int) -> Int { n < 2 |> (#True()) { n } & (#False()) { fib(n - 1) + fib(n - 2) } }
+fib = (n : Int) -> Int { @if(n < 2, n, fib(n - 1) + fib(n - 2)) }
 
-arrays_of_numbers = () {
+the_cost_of_arrays_of_numbers = () {
 	numbers = random.shuffle(arrays.range(0, 1000))
 	testing.benchmark("map 1,000", () { arrays.map(numbers, (n) { n + 1 }) })
 	testing.benchmark("filter 1,000", () { arrays.filter(numbers, (n) { n % 2 == 0 }) })
@@ -40,7 +40,7 @@ arrays_of_numbers = () {
 	testing.benchmark("sort 1,000", () { arrays.sort(numbers) })
 }
 
-maps_of_numbers = () {
+the_cost_of_maps_of_numbers = () {
 	pairs = arrays.map(random.shuffle(arrays.range(0, 1000)), (n) { (n, n) })
 	map = maps.from_array(pairs)
 	testing.benchmark("from_array 1,000", () { maps.from_array(pairs) })
@@ -48,14 +48,16 @@ maps_of_numbers = () {
 	testing.benchmark("insert into 1,000", () { maps.insert(map, 700, 1) })
 }
 
-texts = () {
-	line = strings.join(arrays.map(arrays.range(0, 100), show), ",")
+the_cost_of_texts = () {
+	numbers = arrays.range(0, 100)
+	words = arrays.repeat("ab", 100)
+	line = strings.join(arrays.map(numbers, show), ",")
 	testing.benchmark("split into 100", () { strings.split(line, ",") })
-	testing.benchmark("join 100", () { strings.join(arrays.repeat("ab", 100), ",") })
-	testing.benchmark("show 100 numbers", () { show(arrays.range(0, 100)) })
+	testing.benchmark("join 100", () { strings.join(words, ",") })
+	testing.benchmark("show 100 numbers", () { show(numbers) })
 }
 
-documents = () {
+the_cost_of_documents = () {
 	row = @schemas.of((id = schemas.int, name = schemas.string, tags = schemas.array(schemas.string)))
 	rows = arrays.init(100, (n) { (id = n, name = "name " <> show(n), tags = arrays.of("a", "b")) })
 	text = schemas.stringify(schemas.array(row), rows)
@@ -64,15 +66,16 @@ documents = () {
 	testing.benchmark("write 100 rows with a schema", () { schemas.stringify(schemas.array(row), rows) })
 }
 
-many_tasks = () {
+the_cost_of_many_tasks = () {
+	numbers = arrays.range(0, 1000)
 	testing.benchmark("start a task and wait for it", () { tasks.replicate(1, () { 0 }) })
-	testing.benchmark("1,000 tasks", () { tasks.map(arrays.range(0, 1000), (n) { n }, concurrency = 1000) })
+	testing.benchmark("1,000 tasks", () { tasks.map(numbers, (n) { n }, concurrency = 1000) })
 	testing.benchmark("a queue of 1,000 between two tasks", () {
 		queue = queues.bounded[Int](100)
 		tasks.both(
-			() { arrays.each(arrays.range(0, 1000), (n) { queue.offer(n) }) },
+			() { arrays.each(numbers, queue.offer) },
 			() {
-				arrays.each(arrays.range(0, 1000), (_) {
+				arrays.each(numbers, (_) {
 					_ = queue.take()
 					()
 				})

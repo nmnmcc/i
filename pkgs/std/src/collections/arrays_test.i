@@ -4,7 +4,7 @@
 (
 	std/collections/arrays,
 	std/concurrency/coroutines,
-	(compare, show) = std/core,
+	(compare, if, not, show) = std/core,
 	std/data/math,
 	std/data/schemas,
 	std/data/strings,
@@ -16,6 +16,7 @@
 
 (
 	arrays_are_made,
+	an_array_cannot_be_too_large_or_negative,
 	elements_are_read_by_index,
 	each_element_is_changed,
 	elements_are_visited_in_order,
@@ -31,6 +32,7 @@
 	arrays_are_paired,
 	consecutive_elements_are_grouped,
 	numbers_are_added,
+	a_sum_outside_the_range_of_int_stops_the_program,
 	extremes_are_found,
 	a_failure_in_a_function_is_raised,
 	arrays_follow_their_laws,
@@ -44,14 +46,20 @@ arrays_are_made = () {
 	testing.equal(arrays.range(math.max_int - 1, math.max_int), arrays.of(math.max_int - 1))
 	testing.equal(arrays.init(3, (i) { i * i }), arrays.of(0, 1, 4))
 	testing.equal(arrays.repeat("a", 2), arrays.of("a", "a"))
-	testing.equal(testing.panics(() { arrays.init(-1, (i) { i }) }), "An array cannot have -1 elements.")
+}
+
+an_array_cannot_be_too_large_or_negative = () {
+	negative = testing.panics(() { arrays.init(-1, (i) { i }) })
+	testing.equal(negative, "arrays.init: an array cannot have -1 elements.")
+	huge = testing.panics(() { arrays.range(math.min_int, math.max_int) })
+	testing.equal(huge, "arrays.range: an array cannot have 18446744073709551615 elements.")
 }
 
 elements_are_read_by_index = () {
 	xs = arrays.of(5, 6, 7)
 	testing.equal(arrays.length(xs), 3)
-	testing.equal(arrays.is_empty(xs), #False())
-	testing.equal(arrays.is_empty(arrays.of()), #True())
+	testing.check(not(arrays.is_empty(xs)), "'is_empty' holds for " <> show(xs) <> ".")
+	testing.check(arrays.is_empty(arrays.of()), "'is_empty' does not hold for an empty array.")
 	testing.equal(arrays.at(xs, 2), 7)
 	testing.equal(arrays.get(xs, 0), #Some(5))
 	testing.each(arrays.of(-1, 3, math.max_int, math.min_int), (index : Int) {
@@ -59,9 +67,11 @@ elements_are_read_by_index = () {
 	})
 	testing.equal(testing.panics(() { arrays.at(xs, 3) }), "Index 3 is out of range.")
 	testing.equal(testing.panics(() { arrays.at(xs, -1) }), "Index -1 is out of range.")
-	testing.equal((arrays.first(xs), arrays.last(xs)), (#Some(5), #Some(7)))
+	testing.equal(arrays.first(xs), #Some(5))
+	testing.equal(arrays.last(xs), #Some(7))
 	empty : Array[Int] = arrays.of()
-	testing.equal((arrays.first(empty), arrays.last(empty)), (#None(), #None()))
+	testing.equal(arrays.first(empty), #None())
+	testing.equal(arrays.last(empty), #None())
 }
 
 each_element_is_changed = () {
@@ -75,8 +85,8 @@ each_element_is_changed = () {
 }
 
 elements_are_visited_in_order = () {
-	seen = coroutines.collect((yield : ((Int, String)) -> ()) {
-		arrays.each_indexed(arrays.of("a", "b"), (index : Int, text : String) { yield((index, text)) })
+	seen = coroutines.collect((emit : ((Int, String)) -> ()) {
+		arrays.each_indexed(arrays.of("a", "b"), (index, text) { emit((index, text)) })
 	})
 	testing.equal(seen, arrays.of((0, "a"), (1, "b")))
 }
@@ -96,10 +106,10 @@ elements_are_found = () {
 	testing.equal(arrays.find(xs, (x) { x > 1 }), #Some(2))
 	testing.equal(arrays.find(xs, (x) { x > 3 }), #None())
 	testing.equal(arrays.find_index(xs, (x) { x == 2 }), #Some(1))
-	testing.equal(arrays.exists(xs, (x) { x == 3 }), #True())
-	testing.equal(arrays.all(xs, (x) { x > 1 }), #False())
-	testing.equal(arrays.all(arrays.of(), (_ : Int) { #False() }), #True())
-	testing.equal(arrays.contains(arrays.of((1, "a")), (1, "a")), #True())
+	testing.check(arrays.exists(xs, (x) { x == 3 }), "No element of " <> show(xs) <> " is 3.")
+	testing.check(not(arrays.all(xs, (x) { x > 1 })), "Every element of " <> show(xs) <> " is greater than 1.")
+	testing.check(arrays.all(arrays.of(), (_ : Int) { #False() }), "Not every element of an empty array passed.")
+	testing.check(arrays.contains(arrays.of((1, "a")), (1, "a")), "The array does not contain its element.")
 	testing.equal(arrays.count(xs, (x) { x == 2 }), 2)
 }
 
@@ -121,9 +131,12 @@ parts_are_taken = () {
 	testing.equal(arrays.slice(xs, math.min_int, math.max_int), arrays.of())
 	testing.equal(arrays.slice(xs, 1, math.max_int), arrays.of(2, 3, 4))
 	testing.equal(arrays.slice(xs, math.min_int, math.min_int), arrays.of())
-	testing.equal((arrays.take(xs, 1), arrays.skip(xs, 1)), (arrays.of(1), arrays.of(2, 3, 4)))
-	testing.equal((arrays.take(xs, 9), arrays.skip(xs, 9)), (xs, arrays.of()))
-	testing.equal((arrays.take(xs, -1), arrays.skip(xs, -1)), (arrays.of(), xs))
+	testing.equal(arrays.take(xs, 1), arrays.of(1))
+	testing.equal(arrays.take(xs, 9), xs)
+	testing.equal(arrays.take(xs, -1), arrays.of())
+	testing.equal(arrays.skip(xs, 1), arrays.of(2, 3, 4))
+	testing.equal(arrays.skip(xs, 9), arrays.of())
+	testing.equal(arrays.skip(xs, -1), xs)
 }
 
 parts_are_taken_by_a_condition = () {
@@ -158,7 +171,7 @@ elements_are_sorted = () {
 a_long_array_is_sorted = () {
 	scattered = arrays.init(10000, (i) { i * 7919 % 10007 })
 	sorted = arrays.sort(scattered)
-	testing.check(arrays.all(arrays.windows(sorted, 2), (pair) { arrays.at(pair, 0) <= arrays.at(pair, 1) }), "In order.")
+	testing.check(in_order(sorted), "'sort' left the numbers out of order.")
 	testing.equal(arrays.sum(sorted), arrays.sum(scattered))
 }
 
@@ -189,12 +202,18 @@ numbers_are_added = () {
 	testing.equal(arrays.sum(arrays.range(1, 11)), 55)
 	testing.equal(arrays.sum(arrays.of()), 0)
 	testing.equal(arrays.sum_float(arrays.of(1.5, 2.5)), 4.0)
-	testing.check(testing.panics(() { arrays.sum(arrays.of(math.max_int, 1)) }) != "", "It says something.")
+}
+
+a_sum_outside_the_range_of_int_stops_the_program = () {
+	// The message is that of .NET, which a test does not compare.
+	_ = testing.panics(() { arrays.sum(arrays.of(math.max_int, 1)) })
+	()
 }
 
 extremes_are_found = () {
 	xs = arrays.of(3, 9, 2)
-	testing.equal((arrays.min(xs), arrays.max(xs)), (#Some(2), #Some(9)))
+	testing.equal(arrays.min(xs), #Some(2))
+	testing.equal(arrays.max(xs), #Some(9))
 	pairs = arrays.of((1, 5), (2, 3), (3, 5), (4, 3))
 	testing.equal(arrays.max_by(pairs, (pair) { pair.1 }), #Some((1, 5)))
 	testing.equal(arrays.min_by(pairs, (pair) { pair.1 }), #Some((2, 3)))
@@ -204,17 +223,24 @@ extremes_are_found = () {
 
 a_failure_in_a_function_is_raised = () {
 	stopped = testing.raises(() {
-		arrays.sort_with(arrays.of(2, 1, 3), (first, second) { first == 3 || second == 3 |> (#True()) { raise("three") } & (#False()) { compare(first, second) } })
+		arrays.sort_with(arrays.of(2, 1, 3), (first, second) {
+			@if(first == 3 || second == 3, raise("three"), compare(first, second))
+		})
 	})
 	testing.equal(stopped, "three")
 }
 
 numbers = schemas.array(schemas.int |> schemas.minimum(-50) |> schemas.maximum(50))
 
+// Whether no number is greater than the one after it.
+in_order = (numbers : Array[Int]) -> Bool {
+	arrays.all(arrays.windows(numbers, 2), (pair) { arrays.at(pair, 0) <= arrays.at(pair, 1) })
+}
+
 arrays_follow_their_laws = () {
 	testing.property(numbers, (xs) {
 		sorted = arrays.sort(xs)
-		testing.check(arrays.all(arrays.windows(sorted, 2), (pair) { arrays.at(pair, 0) <= arrays.at(pair, 1) }), "In order.")
+		testing.check(in_order(sorted), "'sort' left " <> show(sorted) <> " out of order.")
 		testing.equal(arrays.sort(arrays.reverse(xs)), sorted)
 		testing.equal(arrays.reverse(sorted), arrays.sort_descending(xs))
 		testing.equal(arrays.reverse(arrays.reverse(xs)), xs)
@@ -241,6 +267,7 @@ sorting_keeps_the_order_of_equals = () {
 
 the_greatest_by_a_key_is_found = () {
 	words = arrays.of("a", "ccc", "bb", "ddd")
-	testing.equal((arrays.max_by(words, strings.length), arrays.min_by(words, strings.length)), (#Some("ccc"), #Some("a")))
+	testing.equal(arrays.max_by(words, strings.length), #Some("ccc"))
+	testing.equal(arrays.min_by(words, strings.length), #Some("a"))
 	testing.equal(arrays.max_by(arrays.of[String](), strings.length), #None())
 }

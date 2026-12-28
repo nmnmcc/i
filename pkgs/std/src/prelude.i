@@ -2,6 +2,8 @@
 // See RUNTIME-EXCEPTION for the additional permission for your programs.
 
 // What every module imports without writing it. A definition or an import with the same name hides an item.
+//
+//     main = () { print(show(arrays.of(1, 2))) } // a program needs no import for these
 
 (
 	std/collections/arrays,

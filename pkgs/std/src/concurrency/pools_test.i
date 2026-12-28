@@ -31,8 +31,8 @@
 	a_pool_of_nothing_is_a_mistake,
 )
 
-// Runs 'body' with what makes the numbers 1, 2, 3, ... and what notes that one was closed. Returns the numbers that were
-// closed, and how many were made.
+// Runs 'body' with what makes the numbers 1, 2, 3, ... and what notes that one was closed. Returns the numbers that
+// were closed, and how many were made.
 numbered = [N](body : (open : () -> Int, close : (Int) -> ()) <- (..N) -> ()) -> (closed = Array[Int], made = Int) {
 	states.cell(0, (made, _, change) {
 		states.cell(arrays.of[Int](), (closed, _, note) {
@@ -70,7 +70,7 @@ no_more_than_the_size_are_made = () {
 					item
 				})
 			}, concurrency = 50)
-			testing.check(arrays.all(used, (item) { item <= 3 }), "There are three.")
+			testing.equal(arrays.sort(arrays.distinct(used)), arrays.of(1, 2, 3))
 		}, size = 3)
 	})
 	testing.equal((arrays.length(seen.closed), seen.made), (3, 3))
@@ -90,9 +90,9 @@ each_waits_as_long_as_the_others = () {
 		answers = tasks.map(arrays.of(0, 1, 4, 8, 30), (after : Int) <- (clock : #Clock) {
 			clock.sleep(after)
 			came = clock.ticks()
-			catch(() { pool.use((_) { clock.sleep(@if(after == 0, 13, 1)) }) }) |> (#Ok(_)) { "used" } & (#Error(_)) {
-				"refused after " <> show(clock.ticks() - came)
-			}
+			catch(() { pool.use((_) { clock.sleep(@if(after == 0, 13, 1)) }) })
+			|> (#Ok(_)) { "used" }
+			 & (#Error(pools.#Full())) { "refused after " <> show(clock.ticks() - came) }
 		}, concurrency = 5)
 		// The one of 4 has its turn at 13, and that of 8 at 14.
 		testing.equal(answers, arrays.of("used", "refused after 10", "used", "used", "used"))
@@ -100,10 +100,11 @@ each_waits_as_long_as_the_others = () {
 }
 
 a_clock_that_fails_fails_who_waits = () <- (clock : #Clock) {
-	stopped = #Clock(..clock, sleep = (_ : Int) { panic("The clock has stopped.") })
+	stopped = #Clock(..clock, sleep = (_ : Int) { panic("pools_test.stopped: the clock has stopped.") })
 	pools.run(() { 1 }, (_) { () }, (pool) {
 		pool.use((_) {
-			testing.equal(testing.panics(() { catch(() { pool.use((_) { () }) }) }), "The clock has stopped.")
+			message = testing.panics(() { catch(() { pool.use((_) { () }) }) })
+			testing.equal(message, "pools_test.stopped: the clock has stopped.")
 		})
 		pool.use((_) { () })
 	}, size = 1) <- (stopped)
@@ -140,7 +141,7 @@ what_checks_one_can_need_services = () {
 }
 
 one_that_cannot_be_made_is_a_failure = () {
-	numbered((open, close) {
+	seen = numbered((open, close) {
 		usually = () {
 			item = open()
 			@if(item == 1, raise("no luck"), item)
@@ -151,7 +152,7 @@ one_that_cannot_be_made_is_a_failure = () {
 			testing.equal(pool.use((item) { item }), 2)
 		}, size = 1)
 	})
-	|> (seen) { testing.equal(seen.closed, arrays.of(2)) }
+	testing.equal(seen.closed, arrays.of(2))
 }
 
 all_are_closed_at_the_end = () {
@@ -193,5 +194,8 @@ nothing_is_lent_after_the_end = () {
 }
 
 a_pool_of_nothing_is_a_mistake = () {
-	testing.equal(testing.panics(() { pools.run(() { 1 }, (_) { () }, (_) { () }, size = 0) }), "pools.run: 'size' must be greater than 0.")
+	testing.equal(
+		testing.panics(() { pools.run(() { 1 }, (_) { () }, (_) { () }, size = 0) }),
+		"pools.run: 'size' must be greater than 0.",
+	)
 }

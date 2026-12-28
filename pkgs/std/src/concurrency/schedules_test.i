@@ -5,10 +5,10 @@
 	std/collections/arrays,
 	std/concurrency/schedules,
 	std/concurrency/states,
-	(show) = std/core,
+	(if, show) = std/core,
 	(raise) = std/failures,
 	std/system/clock,
-	console = (#Console) = std/system/console,
+	(#Console) = std/system/console,
 	std/system/time,
 	std/testing,
 )
@@ -25,7 +25,7 @@
 
 base = time.milliseconds(100)
 
-in_milliseconds = (found : Array[time.#Duration]) { arrays.map(found, (duration) { duration.milliseconds }) }
+in_milliseconds = (durations : Array[time.#Duration]) { arrays.map(durations, (duration) { duration.milliseconds }) }
 
 a_schedule_gives_delays = () {
 	doubling = schedules.exponential(base)
@@ -40,14 +40,15 @@ a_schedule_gives_delays = () {
 
 delays_vary_at_random = () {
 	found = in_milliseconds(schedules.delays(schedules.jittered(schedules.spaced(base)), 100))
-	testing.check(arrays.all(found, (delay) { delay >= 80 && delay <= 120 }), "From 0.8 to 1.2 times as long.")
-	testing.check(arrays.length(arrays.distinct(found)) > 20, "Not all the same.")
+	is_near = (delay : Int) { delay >= 80 && delay <= 120 }
+	testing.check(arrays.all(found, is_near), "A delay is not from 0.8 to 1.2 times as long: " <> show(found))
+	testing.check(arrays.length(arrays.distinct(found)) > 20, "The delays hardly vary: " <> show(found))
 }
 
 // Fails a number of times.
 flaky = (times : Int) <- (tries : states.#State[Int], _ : #Fail[String]) -> String {
 	count = tries.update((count) { count + 1 })
-	count > times |> (#True()) { "after " <> show(count) } & (#False()) { raise("failed " <> show(count)) }
+	@if(count > times, "after " <> show(count), raise("failed " <> show(count)))
 }
 
 // Accepts every error but that of the second try, and writes them all.

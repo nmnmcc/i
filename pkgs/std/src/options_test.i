@@ -3,6 +3,7 @@
 
 (
 	std/collections/arrays,
+	(not) = std/core,
 	(raise) = std/failures,
 	(#None, #Some, Option) = std/options,
 	std/testing,
@@ -13,14 +14,16 @@
 	a_value_stands_in,
 	values_are_changed,
 	an_empty_option_calls_nothing,
-	only_a_value_is_used,
+	each_calls_its_action_with_the_value,
 )
 
 none : Option[Int] = #None()
 
 an_option_has_a_value_or_not = () {
-	testing.equal((options.is_some(#Some(1)), options.is_none(#Some(1))), (#True(), #False()))
-	testing.equal((options.is_some(none), options.is_none(none)), (#False(), #True()))
+	testing.check(options.is_some(#Some(1)), "'is_some' does not hold for #Some(1).")
+	testing.check(not(options.is_none(#Some(1))), "'is_none' holds for #Some(1).")
+	testing.check(options.is_none(none), "'is_none' does not hold for #None().")
+	testing.check(not(options.is_some(none)), "'is_some' holds for #None().")
 	testing.equal(options.or_panic(#Some(1)), 1)
 	testing.equal(testing.panics(() { options.or_panic(none) }), "options.or_panic: the option is empty.")
 	testing.equal((options.to_array(#Some(1)), options.to_array(none)), (arrays.of(1), arrays.of()))
@@ -35,20 +38,19 @@ a_value_stands_in = () {
 values_are_changed = () {
 	testing.equal(options.map(#Some(2), (x) { x + 1 }), #Some(3))
 	testing.equal(options.flat_map(#Some(2), (_) { none }), none)
-	testing.equal((options.filter(#Some(2), (x) { x > 1 }), options.filter(#Some(2), (x) { x > 2 })), (#Some(2), #None()))
+	keep = (value : Int) { value > 1 }
+	testing.equal(options.filter(#Some(2), keep), #Some(2))
+	testing.equal(options.filter(#Some(1), keep), #None())
+	testing.equal(options.filter(none, keep), #None())
 }
 
 an_empty_option_calls_nothing = () {
-	testing.equal(options.map(none, (_) -> Int { panic("called") }), none)
-	testing.equal(options.flat_map(none, (_) -> Option[Int] { panic("called") }), none)
-	testing.equal(options.default_with(#Some(1), () -> Int { panic("called") }), 1)
-	options.each(none, (_) { panic("called") })
+	testing.equal(options.map(none, (_) -> Int { panic("options_test.map: called.") }), none)
+	testing.equal(options.flat_map(none, (_) -> Option[Int] { panic("options_test.flat_map: called.") }), none)
+	testing.equal(options.default_with(#Some(1), () -> Int { panic("options_test.default_with: called.") }), 1)
+	options.each(none, (_) { panic("options_test.each: called.") })
 }
 
-only_a_value_is_used = () {
-	testing.equal((options.or_else(#Some(1), #Some(2)), options.or_else(#None(), #Some(2))), (#Some(1), #Some(2)))
-	keep = (value : Int) { value > 1 }
-	testing.equal((options.filter(#Some(1), keep), options.filter(#Some(2), keep), options.filter(#None(), keep)), (#None(), #Some(2), #None()))
-	testing.equal(testing.raises(() { options.each(#Some(3), (value) { raise(value) }) }), 3)
-	options.each(#None(), (_ : Int) { testing.fail("There is no value.") })
+each_calls_its_action_with_the_value = () {
+	testing.equal(testing.raises(() { options.each(#Some(3), raise) }), 3)
 }

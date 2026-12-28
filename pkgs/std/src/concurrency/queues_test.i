@@ -6,6 +6,7 @@
 	std/concurrency/queues,
 	std/concurrency/scopes,
 	std/concurrency/tasks,
+	(show) = std/core,
 	(catch, raise) = std/failures,
 	(#None, #Some, Option) = std/options,
 	(#Error, #Ok) = std/results,
@@ -19,6 +20,7 @@
 	a_full_queue_lets_offer_wait,
 	a_queue_can_forget_values,
 	a_closed_queue_has_an_end,
+	a_closed_queue_takes_nothing,
 	tasks_share_a_queue,
 	a_pipeline_has_several_stages,
 	a_cancelled_task_takes_nothing,
@@ -28,6 +30,7 @@
 	no_queue_is_forgotten,
 	no_value_is_lost,
 	a_queue_has_room_for_one_at_least,
+	a_choice_of_nothing_is_a_mistake,
 )
 
 or_zero = (value : Option[Int]) -> Int { options.default_value(value, 0) }
@@ -71,6 +74,12 @@ a_closed_queue_has_an_end = () {
 	queue.offer(1)
 	queue.close()
 	testing.equal((queue.take(), queue.take(), queue.take()), (#Some(1), #None(), #None()))
+}
+
+a_closed_queue_takes_nothing = () {
+	queue = queues.unbounded[Int]()
+	queue.close()
+	testing.equal(testing.panics(() { queue.offer(1) }), "queues.offer: a value was offered to a closed queue.")
 }
 
 // Ten tasks offer and ten take, and every value arrives once.
@@ -154,7 +163,7 @@ what_follows_the_choice_is_not_disturbed = () {
 an_option_that_is_not_chosen_cleans_up = () <- (clock : #Clock) {
 	first = queues.unbounded[Int]()
 	second = queues.unbounded[Int]()
-	log = queues.unbounded[String]()
+	cleanups = queues.unbounded[String]()
 	_ = tasks.both(
 		() {
 			clock.sleep(10)
@@ -163,12 +172,12 @@ an_option_that_is_not_chosen_cleans_up = () <- (clock : #Clock) {
 		() {
 			queues.select(arrays.of(
 				first.take,
-				() { scopes.ensure(second.take, () { log.offer("cleaned up") }) },
+				() { scopes.ensure(second.take, () { cleanups.offer("cleaned up") }) },
 			))
 		},
 	)
-	log.close()
-	testing.equal(queues.drain(log), arrays.of("cleaned up"))
+	cleanups.close()
+	testing.equal(queues.drain(cleanups), arrays.of("cleaned up"))
 }
 
 // Both queues always have a value.
@@ -181,7 +190,7 @@ no_queue_is_forgotten = () {
 	})
 	taken = arrays.init(1000, (_ : Int) { or_zero(queues.select(arrays.of(first.take, second.take))) })
 	seconds = arrays.sum(taken)
-	testing.check(seconds > 350 && seconds < 650, "Each about equally often.")
+	testing.check(seconds > 350 && seconds < 650, "The second queue was chosen " <> show(seconds) <> " times of 1000.")
 }
 
 // Options fail at the time at which values arrive. Each value is taken once or is still in the queue.
@@ -212,4 +221,10 @@ no_value_is_lost = () <- (clock : #Clock) {
 a_queue_has_room_for_one_at_least = () {
 	testing.equal(testing.panics(() { queues.bounded[Int](0) }), "queues.bounded: 'capacity' must be greater than 0.")
 	testing.equal(testing.panics(() { queues.sliding[Int](-1) }), "queues.sliding: 'capacity' must be greater than 0.")
+	testing.equal(testing.panics(() { queues.dropping[Int](0) }), "queues.dropping: 'capacity' must be greater than 0.")
+}
+
+a_choice_of_nothing_is_a_mistake = () {
+	none : Array[() -> Int] = arrays.of()
+	testing.equal(testing.panics(() { queues.select(none) }), "queues.select: there is no option.")
 }

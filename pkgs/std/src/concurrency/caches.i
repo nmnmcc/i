@@ -27,9 +27,9 @@
 	(catch, raise) = std/failures,
 	(csharp) = std/languages,
 	(#None, #Some, Option) = std/options,
-	(#Error, #Ok) = std/results,
+	(#Error, #Ok, Result) = std/results,
 	(#Clock) = std/system/clock,
-	time = std/system/time,
+	std/system/time,
 )
 
 (
@@ -37,14 +37,15 @@
 	run,
 )
 
+// A #Cache keeps the values that a function computes for keys. 'run' provides one.
 #Cache = [K, V, E](
-	// The value of the key, which is computed unless it is kept.
+	// Returns the value of the key, which is computed unless it is kept. It raises what computing it raises.
 	get = (K & Data) <- (#Fail[E]) -> V,
 	// Keeps a value for the key, in place of the one that is there.
 	set = (K & Data, V) -> (),
 	// Forgets the value of the key, so that the next call computes it.
 	invalidate = (K & Data) -> (),
-	// The number of keys whose values are kept or being computed.
+	// Returns the number of keys whose values are kept or being computed.
 	size = () -> Int,
 )
 
@@ -57,7 +58,7 @@ using System.Threading.Tasks;
 public static object Surroundings() => ExecutionContext.Capture();
 
 // Calls 'body' with 'surroundings' in place of those of the caller.
-public static ValueTask<R> Within<R>(object surroundings, Func<ValueTask<R>> body)
+public static ValueTask<R> RunWithin<R>(object surroundings, Func<ValueTask<R>> body)
 {
     if (surroundings is not ExecutionContext captured) return body();
     var result = default(ValueTask<R>);
@@ -66,29 +67,34 @@ public static ValueTask<R> Within<R>(object surroundings, Func<ValueTask<R>> bod
 }
 
 --- i
-// What a key has: the task that computes its value, or has computed it, and the value that 'set' gave, if it did; the
-// number of its use, which says which key was used longest ago; whether it has a value or a failure by now, so that it
-// can be dropped to make room; and when it expires, once computed.
+
+// Where the value of an entry comes from: 'set' gave it, or a task computes it or has computed it.
+#Given = [V](V)
+#Computing = [V, E](tasks.#Task[Result[V, E], Never])
+Source = [V, E] #Given[V] | #Computing[V, E]
+
+// What a key has: where its value comes from; the number of its use, which says which key was used longest ago; whether
+// it has a value or a failure by now, so that it can be dropped to make room; and when it expires, once computed.
 #Entry = [V, E](
 	number  = Int,
-	task    = Option[tasks.#Task[#Ok[V] | #Error[E], Never]],
-	value   = Option[V],
+	source  = Source[V, E],
 	used    = Int,
 	done    = Bool,
 	expires = Option[Int],
 )
 
 // The entries, the keys of those that are done by their last use, the number of the next use, and whether 'body' runs.
-#Kept = [K, V, E](
+#Store = [K, V, E](
 	entries = #Map[K & Data, #Entry[V, E]],
 	order   = #Map[Int, K & Data],
 	next    = Int,
 	open    = Bool,
 )
 
-// Calls 'body' with a cache of the values that 'lookup' computes. It keeps at most 'capacity' of them, dropping the one
-// that was used longest ago, and each for 'lifetime' after it was computed, if that is given. A value that is being
-// computed is not dropped, and what still computes when 'body' returns is cancelled.
+// run calls 'body' with a cache of the values that 'lookup' computes. It keeps at most 'capacity' of them, dropping the
+// one that was used longest ago, and each for 'lifetime' after it was computed, if that is given. A value that is being
+// computed is not dropped, and what still computes when 'body' returns is cancelled. A 'capacity' below 1 stops the
+// program, and so does asking for a value that is not kept after 'run' has returned.
 run = [K, V, E, A, N, M](
 	lookup   : (K & Data) <- (..N, #Fail[E], #Scope) -> V,
 	body     : (#Cache[K, V, E]) <- (..M, #Scope) -> A,
@@ -96,120 +102,125 @@ run = [K, V, E, A, N, M](
 	lifetime : Option[time.#Duration] = #None(),
 ) <- (clock : #Clock) -> A {
 	@if(capacity > 0, (), panic("caches.run: 'capacity' must be greater than 0."))
-	start : #Kept[K, V, E] = #Kept(entries = maps.empty(), order = maps.empty(), next = 0, open = #True())
-	states.cell(start, (kept : () -> #Kept[K, V, E], _ : (#Kept[K, V, E]) -> (), change : ((#Kept[K, V, E]) -> #Kept[K, V, E]) -> #Kept[K, V, E]) -> A {
+	empty : #Store[K, V, E] = #Store(entries = maps.empty(), order = maps.empty(), next = 0, open = #True())
+	states.cell(empty, (read, _, change) -> A {
 		scopes.run(() <- (scope : #Scope) {
 			expiry = () -> Option[Int] {
-				options.map(lifetime, (length : time.#Duration) -> Int { clock.ticks() + length.milliseconds })
+				options.map(lifetime, (length) -> Int { clock.ticks() + length.milliseconds })
 			}
-			// The state with an entry for the key, used now, in place of the one that was there.
-			entered = (all : #Kept[K, V, E], key : K & Data, entry : #Entry[V, E]) -> #Kept[K, V, E] {
-				without = dropped(all, key)
-				grown = #Kept(
+			// The store with an entry for the key, used now, in place of the one that was there.
+			enter = (store : #Store[K, V, E], key : K & Data, entry : #Entry[V, E]) -> #Store[K, V, E] {
+				without = drop(store, key)
+				grown = #Store(
 					..without,
 					entries = maps.insert(without.entries, key, #Entry(..entry, used = without.next)),
 					order   = @if(entry.done, maps.insert(without.order, without.next, key), without.order),
 					next    = without.next + 1,
 				)
-				trimmed(grown, capacity)
+				trim(grown, capacity)
 			}
 			// Keeps what a computation has given, unless the key has another entry by now.
-			finished = (key : K & Data, number : Int, succeeded : Bool) {
-				_ = change((all : #Kept[K, V, E]) -> #Kept[K, V, E] {
-					maps.get(all.entries, key)
-					|> (#Some(entry) ? entry.number == number) {
-						succeeded
-						|> (#True()) {
-							done = #Entry(..entry, done = #True(), expires = expiry())
-							entries = maps.insert(all.entries, key, done)
-							trimmed(#Kept(..all, entries = entries, order = maps.insert(all.order, done.used, key)), capacity)
-						}
-						 & (#False()) { dropped(all, key) }
+			finish = (key : K & Data, number : Int, succeeded : Bool) {
+				expires = expiry()
+				_ = change((store) {
+					maps.get(store.entries, key)
+					|> (#Some(entry) ? entry.number == number && succeeded) {
+						done = #Entry(..entry, done = #True(), expires = expires)
+						entries = maps.insert(store.entries, key, done)
+						trim(#Store(..store, entries = entries, order = maps.insert(store.order, done.used, key)), capacity)
 					}
-					 & (_) { all }
+					 & (#Some(entry) ? entry.number == number) { drop(store, key) }
+					 & (_) { store }
 				})
 				()
 			}
 			// Forgets a computation that ends without a result, because it was cancelled.
-			abandoned = (key : K & Data, number : Int) {
-				_ = change((all : #Kept[K, V, E]) -> #Kept[K, V, E] {
-					maps.get(all.entries, key)
-					|> (#Some(entry) ? entry.number == number && not(entry.done)) { dropped(all, key) }
-					 & (_) { all }
+			abandon = (key : K & Data, number : Int) {
+				_ = change((store) {
+					maps.get(store.entries, key)
+					|> (#Some(entry) ? entry.number == number && not(entry.done)) { drop(store, key) }
+					 & (_) { store }
 				})
 				()
 			}
-			computed = (key : K & Data, number : Int) <- (_ : #Scope) -> tasks.#Task[#Ok[V] | #Error[E], Never] {
-				tasks.start(() -> #Ok[V] | #Error[E] {
+			compute = (key : K & Data, number : Int) <- (_ : #Scope) -> tasks.#Task[Result[V, E], Never] {
+				tasks.start(() -> Result[V, E] {
 					scopes.ensure(
-						() -> #Ok[V] | #Error[E] {
+						() -> Result[V, E] {
 							result = catch(() { lookup(key) })
-							finished(key, number, result |> (#Ok(_)) { #True() } & (#Error(_)) { #False() })
+							finish(key, number, results.is_ok(result))
 							result
 						},
-						() { abandoned(key, number) },
+						() { abandon(key, number) },
 					)
 				})
 			}
 			// The services and surroundings of 'lookup' are those of the cache, not those of who asks.
 			outside = surroundings()
-			launch = bound(((key : K & Data, number : Int)) -> tasks.#Task[#Ok[V] | #Error[E], Never] {
-				within(outside, () { computed(key, number) <- (scope) })
+			launch = bound(((key : K & Data, number : Int)) -> tasks.#Task[Result[V, E], Never] {
+				run_within(outside, () { compute(key, number) <- (scope) })
 			})
-			fresh = (entry : #Entry[V, E]) -> Bool {
-				entry.expires |> (#Some(at)) { clock.ticks() < at } & (#None()) { #True() }
+			is_fresh = (entry : #Entry[V, E], now : Int) -> Bool {
+				entry.expires |> (#Some(end)) { now < end } & (#None()) { #True() }
 			}
 			get = (key : K & Data) <- (_ : #Fail[E]) -> V {
-				next = change((all : #Kept[K, V, E]) -> #Kept[K, V, E] {
-					maps.get(all.entries, key)
-					|> (#Some(entry) ? fresh(entry)) { entered(all, key, entry) }
+				now = clock.ticks()
+				updated = change((store) {
+					maps.get(store.entries, key)
+					|> (#Some(entry) ? is_fresh(entry, now)) { enter(store, key, entry) }
 					 & (_) {
-						@if(all.open, (), panic("caches: the cache is used after 'run' has returned."))
-						number = all.next
-						task = launch((key, number))
-						new = #Entry(number = number, task = #Some(task), value = #None(), used = number, done = #False(), expires = #None())
-						entered(all, key, new)
+						@if(store.open, (), panic("caches.get: the cache is used after 'run' has returned."))
+						number = store.next
+						// The task starts here, so that whoever asks next finds it. Starting a task does not wait.
+						source = #Computing(launch((key, number)))
+						entry = #Entry(number = number, source = source, used = number, done = #False(), expires = #None())
+						enter(store, key, entry)
 					 }
 				})
-				entry = maps.get(next.entries, key) |> (#Some(found)) { found } & (#None()) { panic("caches: the entry is gone.") }
-				entry.value
-				|> (#Some(value)) { value }
-				 & (#None()) {
-					entry.task
-					|> (#Some(task)) {
-						task.await()
-						|> (#Ok(#Ok(value))) { value }
-						 & (#Ok(#Error(failure))) { raise(failure) }
-						 // Those who wait for a computation that ends as a cancelled task does, such as because it
-						 // joined one, end the same way. The end of 'run' cancels what still computes, which only a
-						 // mistake of the caller waits for.
-						 & (#Cancelled()) {
-							@if(kept().open, (), panic("caches: the cache is used after 'run' has returned."))
-							task.join() |> (#Ok(value)) { value } & (#Error(failure)) { raise(failure) }
-						 }
-					}
-					 & (#None()) { panic("caches: an entry has neither a value nor a task.") }
+				entry = maps.get(updated.entries, key)
+					|> (#Some(current)) { current }
+					 & (#None()) { panic("caches.get: the entry is gone.") }
+				entry.source
+				|> (#Given(value)) { value }
+				 & (#Computing(task)) {
+					task.await()
+					|> (#Ok(#Ok(value))) { value }
+					 & (#Ok(#Error(failure))) { raise(failure) }
+					 // Those who wait for a computation that ends as a cancelled task does, such as because it
+					 // joined one, end the same way. The end of 'run' cancels what still computes, which only a
+					 // mistake of the caller waits for.
+					 & (#Cancelled()) {
+						@if(read().open, (), panic("caches.get: the cache is used after 'run' has returned."))
+						results.or_raise(task.join())
+					 }
 				 }
 			}
 			cache = #Cache(
 				get = get,
 				set = (key : K & Data, value : V) {
-					_ = change((all : #Kept[K, V, E]) -> #Kept[K, V, E] {
-						new = #Entry(number = all.next, task = #None(), value = #Some(value), used = all.next, done = #True(), expires = expiry())
-						entered(all, key, new)
+					expires = expiry()
+					_ = change((store) {
+						entry = #Entry(
+							number  = store.next,
+							source  = #Given(value),
+							used    = store.next,
+							done    = #True(),
+							expires = expires,
+						)
+						enter(store, key, entry)
 					})
 					()
 				},
 				invalidate = (key : K & Data) {
-					_ = change((all : #Kept[K, V, E]) -> #Kept[K, V, E] { dropped(all, key) })
+					_ = change((store) { drop(store, key) })
 					()
 				},
-				size = () -> Int { maps.size(kept().entries) },
+				size = () -> Int { maps.size(read().entries) },
 			)
 			scopes.ensure(
 				() { body(cache) },
 				() {
-					_ = change((all : #Kept[K, V, E]) -> #Kept[K, V, E] { #Kept(..all, open = #False()) })
+					_ = change((store) { #Store(..store, open = #False()) })
 					()
 				},
 			)
@@ -217,20 +228,22 @@ run = [K, V, E, A, N, M](
 	})
 }
 
-// The state without the entries that are done and were used longest ago, down to the capacity.
-trimmed = [K, V, E](all : #Kept[K, V, E], capacity : Int) -> #Kept[K, V, E] {
-	maps.size(all.order) <= capacity
-	|> (#True()) { all }
-	 & (#False()) {
-		maps.min(all.order)
-		|> (#Some((_, oldest))) { trimmed(dropped(all, oldest), capacity) }
-		 & (#None()) { all }
-	 }
+// The store without the entries that are done and were used longest ago, down to the capacity.
+trim = [K, V, E](store : #Store[K, V, E], capacity : Int) -> #Store[K, V, E] {
+	@if(
+		maps.size(store.order) <= capacity,
+		store,
+		maps.min(store.order)
+		|> (#Some((_, oldest))) { trim(drop(store, oldest), capacity) }
+		 & (#None()) { store },
+	)
 }
 
-// The state without the entry of the key.
-dropped = [K, V, E](all : #Kept[K, V, E], key : K & Data) -> #Kept[K, V, E] {
-	maps.get(all.entries, key)
-	|> (#Some(entry)) { #Kept(..all, entries = maps.remove(all.entries, key), order = maps.remove(all.order, entry.used)) }
-	 & (#None()) { all }
+// The store without the entry of the key.
+drop = [K, V, E](store : #Store[K, V, E], key : K & Data) -> #Store[K, V, E] {
+	maps.get(store.entries, key)
+	|> (#Some(entry)) {
+		#Store(..store, entries = maps.remove(store.entries, key), order = maps.remove(store.order, entry.used))
+	}
+	 & (#None()) { store }
 }

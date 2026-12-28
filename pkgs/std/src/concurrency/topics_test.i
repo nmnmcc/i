@@ -50,7 +50,7 @@ all_receive_the_values_in_the_same_order = () {
 				() { tasks.map(subscribers, queues.drain[Int]) },
 			)
 			testing.equal(arrays.length(arrays.at(received, 0)), 800)
-			arrays.each(received, (values) { testing.equal(values, arrays.at(received, 0)) })
+			testing.equal(received, arrays.repeat(arrays.at(received, 0), 4))
 		})
 	}
 	alike(topics.unbounded[Int]())
@@ -58,7 +58,7 @@ all_receive_the_values_in_the_same_order = () {
 }
 
 who_leaves_receives_nothing_more = () {
-	left = (topic : topics.#Topic[Int]) {
+	gone = (topic : topics.#Topic[Int]) {
 		queue = scopes.run(() {
 			queue = topic.subscribe()
 			topic.publish(1)
@@ -67,8 +67,8 @@ who_leaves_receives_nothing_more = () {
 		topic.publish(2)
 		testing.equal(queues.drain(queue), arrays.of())
 	}
-	left(topics.unbounded[Int]())
-	left(topics.bounded[Int](1))
+	gone(topics.unbounded[Int]())
+	gone(topics.bounded[Int](1))
 }
 
 a_publisher_waits_for_the_slowest_subscriber = () {
@@ -95,7 +95,7 @@ a_publisher_waits_for_the_slowest_subscriber = () {
 a_publisher_does_not_wait_for_one_who_leaves = () {
 	clock.virtual(0, () <- (clock : #Clock) {
 		topic = topics.bounded[Int](1)
-		_ = tasks.both(
+		(_, published) = tasks.both(
 			() {
 				scopes.run(() {
 					_ = topic.subscribe()
@@ -106,10 +106,10 @@ a_publisher_does_not_wait_for_one_who_leaves = () {
 				clock.sleep(1)
 				topic.publish(1)
 				topic.publish(2)
-				testing.equal(clock.now(), 1000)
+				clock.now()
 			},
 		)
-		()
+		testing.equal(published, 1000)
 	})
 }
 
@@ -160,5 +160,5 @@ a_closed_topic_takes_nothing = () {
 	topic.close()
 	topic.close()
 	topics.each(topic, (_) { testing.fail("Nothing was published.") })
-	testing.equal(testing.panics(() { topic.publish(1) }), "A value was published to a topic that is closed.")
+	testing.equal(testing.panics(() { topic.publish(1) }), "topics.publish: a value was published to a closed topic.")
 }

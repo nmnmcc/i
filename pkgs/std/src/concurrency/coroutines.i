@@ -1,7 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-i-runtime-exception
 // See RUNTIME-EXCEPTION for the additional permission for your programs.
 
-// Coroutines [5.4]: a function that can pause, and continue where it paused.
+// Coroutines [5.4]: a function that can pause, and continue where it paused. It receives a function, 'pause', which
+// hands a value to whoever runs the coroutine and returns what the coroutine is continued with:
+//
+//     two = coroutines.start((pause : (String) -> Int) { pause("first") + pause("second") })
+//     coroutines.drive(two, strings.length) // 11
+//
+// A continuation is resumed only once, and 'pause' is called only inside its coroutine.
 
 (
 	(csharp) = std/languages,
@@ -11,8 +17,8 @@
 	Step,
 	#Done(..),
 	#Wait(..),
-	start,
 	collect,
+	start,
 	drive,
 )
 
@@ -32,8 +38,8 @@ public static ValueTask<R> Run<O, I, A, R>(
     Func<O, Func<I, ValueTask<R>>, ValueTask<R>> wait) =>
     new Suspendable<O, I, A>(body).Start(done, wait);
 
-// The values that a generator passes to its function, as an array. The generator does not pause, so this is as fast
-// as a loop.
+// collect returns the values that 'generator' passes to its function, as an array. The generator does not pause, so
+// this is as fast as a loop.
 public static async ValueTask<ImmutableArray<O>> Collect<O, A>(Func<Func<O, ValueTask>, ValueTask<A>> generator)
 {
     var values = new List<O>();
@@ -72,7 +78,8 @@ private sealed class Suspendable<O, I, A> : Running
     {
         var current = Fiber.Current?.State;
         while (current is Running running && running != this) current = running.Resumer?.State;
-        if (current != this || resumed != null) throw new ProgramStoppedException("'pause' was called outside its coroutine.");
+        if (current != this || resumed != null)
+            throw new ProgramStoppedException("coroutines.start: 'pause' was called outside its coroutine.");
         output = value;
         resumed = new TaskCompletionSource<I>();
         var input = resumed.Task;
@@ -104,7 +111,7 @@ private sealed class Suspendable<O, I, A> : Running
         return await wait(output, input =>
         {
             if (Interlocked.Exchange(ref used, 1) != 0)
-                throw new ProgramStoppedException("A continuation can be resumed only once.");
+                throw new ProgramStoppedException("coroutines.start: a continuation can be resumed only once.");
             var source = resumed;
             resumed = null;
             return Continue(() => source.SetResult(input), done, wait);
@@ -113,11 +120,16 @@ private sealed class Suspendable<O, I, A> : Running
 }
 
 --- i
-#Done = [A](A)
-#Wait = [O, I, A](O, (I) -> Step[O, I, A])
+
+// Step is where a coroutine has stopped: '#Done' with its result, or '#Wait' at a pause.
 Step = [O, I, A] #Done[A] | #Wait[O, I, A]
 
-// Runs 'body' until it calls 'pause' or returns.
+#Done = [A](A)
+
+// A #Wait holds what 'pause' received, and the function that continues the coroutine with an answer.
+#Wait = [O, I, A](O, (I) -> Step[O, I, A])
+
+// start runs 'body' until it calls the function that it receives, 'pause', or returns.
 start = [O, I, A, N](body : ((O) -> I) <- (..N) -> A) -> Step[O, I, A] {
 	run(
 		body,
@@ -126,7 +138,8 @@ start = [O, I, A, N](body : ((O) -> I) <- (..N) -> A) -> Step[O, I, A] {
 	)
 }
 
-// Answers every pause of a coroutine with 'answer' until it returns.
+// drive answers every pause of a coroutine with what 'answer' makes of its value, until it returns, and returns its
+// result.
 drive = [O, I, A, N](step : Step[O, I, A], answer : (O) <- (..N) -> I) -> A {
 	step
 	|> (#Done(value)) { value }

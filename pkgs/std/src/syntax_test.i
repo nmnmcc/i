@@ -4,6 +4,7 @@
 (
 	std/collections/arrays,
 	(#Map) = std/collections/maps,
+	(not) = std/core,
 	(Bytes) = std/data/bytes,
 	std/data/strings,
 	(#None, #Some, Option) = std/options,
@@ -19,6 +20,7 @@
 	an_expression_uses_a_name,
 	a_function_is_a_language,
 	an_expression_replaces_a_name,
+	syntax_of_another_form_is_a_mistake,
 )
 
 #Circle = (radius = Float)
@@ -81,16 +83,16 @@ is_in = (type : #Syntax, value : #Syntax) -> #Syntax { `{ ~value |> (_ : ~type) 
 
 a_macro_writes_a_function_for_a_type = () {
 	number = arrays.length(arrays.of(1, 2))
-	testing.equal(@is_in[Int - 0](number), #True())
-	testing.equal(@is_in[2 | 3](number), #True())
-	testing.equal(@is_in[Int - 2](number), #False())
+	testing.check(@is_in[Int - 0](number), "2 is not in 'Int - 0'.")
+	testing.check(@is_in[2 | 3](number), "2 is not in '2 | 3'.")
+	testing.check(not(@is_in[Int - 2](number)), "2 is in 'Int - 2'.")
 }
 
 uses_x = (body : #Syntax) -> Bool { syntax.mentions(body, `x) }
 
 an_expression_uses_a_name = () {
-	testing.equal(@uses_x((x : Int) { x + 1 }), #True())
-	testing.equal(@uses_x((y : Int) { y + 1 }), #False())
+	testing.check(@uses_x((x : Int) { x + 1 }), "The function does not use 'x'.")
+	testing.check(not(@uses_x((y : Int) { y + 1 })), "The function uses 'x'.")
 }
 
 // A constant in each line: a name, and an expression.
@@ -119,4 +121,25 @@ an_expression_replaces_a_name = () {
 	testing.equal(@with_it(it + other * it, 5), 15)
 	testing.equal(@with_it(other, 5), 2)
 	testing.equal(@with_it({ (it : Int) { it } }(1), 5), 5)
+}
+
+syntax_of_another_form_is_a_mistake = () {
+	one = syntax.number(1)
+	positions = syntax.set(arrays.of(one))
+	labels = syntax.labeled(arrays.of(("a", one)))
+	testing.equal(testing.panics(() { syntax.fields(one) }), "syntax.fields: expected a set, such as '(name = value)'.")
+	testing.equal(
+		testing.panics(() { syntax.fields(positions) }),
+		"syntax.fields: expected a set with labels, such as '(name = value)'.",
+	)
+	testing.equal(testing.panics(() { syntax.elements(one) }), "syntax.elements: expected a set, such as '(a, b)'.")
+	testing.equal(
+		testing.panics(() { syntax.elements(labels) }),
+		"syntax.elements: expected a set with positions, such as '(a, b)'.",
+	)
+	testing.equal(testing.panics(() { syntax.name_of(one) }), "syntax.name_of: expected a name.")
+	testing.equal(testing.panics(() { syntax.text_of(one) }), "syntax.text_of: expected a string.")
+	// A caller can give the argument by its name.
+	testing.equal(syntax.name_of(syntax = syntax.var("a")), "a")
+	testing.equal(syntax.text_of(syntax = syntax.text("b")), "b")
 }

@@ -20,9 +20,10 @@
 
 (
 	std/collections/arrays,
-	(#Cons, #Nil, List, to_array) = std/collections/lists,
+	std/concurrency/coroutines,
 	std/concurrency/tasks,
 	(if) = std/core,
+	std/data/math,
 	(csharp) = std/languages,
 	(#None, #Some, Option) = std/options,
 )
@@ -46,14 +47,20 @@ using System.Threading;
 using System.Threading.Tasks;
 using I.Runtime;
 
-// The operations of a new queue: add a value, take the next one, and close it. A capacity of 0 is no limit.
-public static (Func<A, ValueTask>, Func<ValueTask<Option<A>>>, Action) Open<A>(long capacity, long surplus)
+// The operations of a new queue: add a value, take the next one, and close it. A queue without a limit has the greatest
+// capacity that a number holds.
+public static (Func<A, ValueTask>, Func<ValueTask<Option<A>>>, Action) Open<A>(long capacity, string surplus)
 {
-    var line = new Line<A>(capacity > 0 ? capacity : long.MaxValue, (Surplus)surplus);
+    var line = new Line<A>(capacity, surplus switch
+    {
+        "replaces_the_oldest" => Surplus.ReplacesOldest,
+        "is_dropped" => Surplus.IsDropped,
+        _ => Surplus.Waits,
+    });
     async ValueTask Put(A value)
     {
         if ((await line.Pass(true, value)).Closed)
-            throw new ProgramStoppedException("A value was offered to a queue that is closed.");
+            throw new ProgramStoppedException("queues.offer: a value was offered to a closed queue.");
     }
     async ValueTask<Option<A>> Next()
     {
@@ -63,8 +70,8 @@ public static (Func<A, ValueTask>, Func<ValueTask<Option<A>>>, Action) Open<A>(l
     return (Put, Next, line.Close);
 }
 
-// What happens to a value that is offered to a full queue: its task waits, or the oldest value is forgotten for it, or it
-// is forgotten itself. The module of i below names them by their numbers.
+// What happens to a value that is offered to a full queue: its task waits, or the oldest value is forgotten for it, or
+// it is forgotten itself.
 private enum Surplus { Waits, ReplacesOldest, IsDropped }
 
 // The queue, which works as a channel of Go: either values are in it, or tasks wait for them, and tasks wait to add a
@@ -190,8 +197,8 @@ private sealed class Waiter<A>(Choice choice) : TaskCompletionSource(
     }
 }
 
-// A lock that is held for some nanoseconds. Who does not get it tries again after a while, and waits longer each time, so
-// that the one that has it can go on. With a lock of .NET, ten tasks that share a queue take twice as long.
+// A lock that is held for some nanoseconds. Who does not get it tries again after a while, and waits longer each time,
+// so that the one that has it can go on. With a lock of .NET, ten tasks that share a queue take twice as long.
 private struct Guard
 {
     private const int Longest = 1024;
@@ -252,12 +259,12 @@ private sealed class Option(Choice choice, Action others)
     }
 }
 
-public static object Choose(long count) => new Choice(count);
+public static object Selection(long count) => new Choice(count);
 
 public static long Place(object choice, long place) => ((Choice)choice)[place];
 
 // Runs an option in a task of its own. If another one is chosen, it does not return and is cancelled.
-public static async ValueTask<R> Offered<R>(object choice, Action others, Func<ValueTask<R>> body)
+public static async ValueTask<R> RunOption<R>(object choice, Action others, Func<ValueTask<R>> body)
 {
     var option = new Option((Choice)choice, others);
     Fiber.Current.State = option;
@@ -282,51 +289,61 @@ public static async ValueTask<R> Offered<R>(object choice, Action others, Func<V
 }
 
 --- i
-// 'offer' adds a value, and waits while the queue is full if it is 'bounded'. 'take' removes the value that has been in the queue for the
-// longest, and waits while the queue is empty; it is '#None' when the queue is closed and empty. 'close' says that no
-// more values will be offered: offering one after it stops the program. Tasks that wait, to offer or to take, are
+
+// What a queue does with a value that is offered to it while it is full.
+Surplus = "waits" | "replaces_the_oldest" | "is_dropped"
+
+// A #Queue passes values from those who offer them to those who take them. Those that wait, to offer or to take, are
 // served in the order in which they began to wait.
 #Queue = [A](
+	// Adds a value, and waits while a 'bounded' queue is full. Offering a value after 'close' stops the program.
 	offer = (A) -> (),
-	take  = () -> Option[A],
+	// Removes the value that has been in the queue for the longest, and waits while the queue is empty. It is '#None'
+	// once the queue is closed and empty.
+	take = () -> Option[A],
+	// Says that no more values will be offered.
 	close = () -> (),
 )
 
-// A queue that holds at most 'capacity' values. While it is full, 'offer' waits.
-bounded = [A](capacity : Int) -> #Queue[A] { limited[A]("bounded", capacity, 0) }
+// bounded returns a queue that holds at most 'capacity' values: while it is full, 'offer' waits. A 'capacity' below 1
+// stops the program.
+bounded = [A](capacity : Int) -> #Queue[A] { limited_queue[A]("bounded", capacity, "waits") }
 
-// A queue without a limit: 'offer' never waits.
-unbounded = [A]() -> #Queue[A] { queue[A](0, 0) }
+// unbounded returns a queue without a limit: 'offer' never waits.
+unbounded = [A]() -> #Queue[A] { queue[A](math.max_int, "waits") }
 
-// A queue that keeps the last 'capacity' values: 'offer' never waits, and forgets the oldest value of a full queue.
-sliding = [A](capacity : Int) -> #Queue[A] { limited[A]("sliding", capacity, 1) }
+// sliding returns a queue that keeps the last 'capacity' values: 'offer' never waits, and forgets the oldest value of a
+// full queue. A 'capacity' below 1 stops the program.
+sliding = [A](capacity : Int) -> #Queue[A] { limited_queue[A]("sliding", capacity, "replaces_the_oldest") }
 
-// A queue that keeps the first 'capacity' values: 'offer' never waits, and does nothing if the queue is full.
-dropping = [A](capacity : Int) -> #Queue[A] { limited[A]("dropping", capacity, 2) }
+// dropping returns a queue that keeps the first 'capacity' values: 'offer' never waits, and does nothing if the queue
+// is full. A 'capacity' below 1 stops the program.
+dropping = [A](capacity : Int) -> #Queue[A] { limited_queue[A]("dropping", capacity, "is_dropped") }
 
-limited = [A](name : String, capacity : Int, surplus : Int) -> #Queue[A] {
+limited_queue = [A](name : String, capacity : Int, surplus : Surplus) -> #Queue[A] {
 	@if(capacity > 0, queue[A](capacity, surplus), panic("queues." <> name <> ": 'capacity' must be greater than 0."))
 }
 
-// Runs the first of the options whose turn at a queue comes, and returns its result:
+// select runs the first of the options whose turn at a queue comes, and returns its result:
 //
 //     queues.select(arrays.of(
-//         () { jobs.take() |> (#Some(job)) { work(job) } & (#None()) { () } },
-//         () { results.offer(result) },
+//         () { inbox.take() |> (#Some(job)) { work(job) } & (#None()) { () } },
+//         () { outbox.offer(reply) },
 //         () { clock.sleep(1000) },
 //     ))
 //
 // The options run at the same time until one of them has offered or taken a value, or has ended without. The others are
 // cancelled then, and have offered and taken nothing. This holds for what an option does itself, and not for tasks that
-// it starts. If the turn of several has come, any of them may be the one. There must be an option.
+// it starts. If the turn of several has come, any of them may be the one. Without an option, it stops the program.
 select = [A, N](options : Array[() <- (..N) -> A]) -> A {
-	choice = choose(arrays.length(options))
+	@if(arrays.is_empty(options), panic("queues.select: there is no option."), ())
+	choice = selection(arrays.length(options))
 	tasks.contest(arrays.length(options), (index : Int, others : () -> ()) -> A {
-		offered(choice, others, arrays.at(options, place(choice, index)))
+		run_option(choice, others, arrays.at(options, place(choice, index)))
 	})
 }
 
-// Takes every value and calls 'action' with it, until the queue is closed and empty.
+// each takes every value and calls 'action' with it, until the queue is closed and empty.
 each = [A, N](queue : #Queue[A], action : (A) <- (..N) -> ()) -> () {
 	queue.take()
 	|> (#Some(value)) {
@@ -336,16 +353,12 @@ each = [A, N](queue : #Queue[A], action : (A) <- (..N) -> ()) -> () {
 	 & (#None()) { () }
 }
 
-// Takes every value until the queue is closed and empty. The values are in the order in which they were taken.
-drain = [A](queue : #Queue[A]) -> Array[A] { taken(queue, #Nil()) |> to_array |> arrays.reverse }
-
-taken = [A](queue : #Queue[A], before : List[A]) -> List[A] {
-	queue.take()
-	|> (#Some(value)) { taken(queue, #Cons(value, before)) }
-	 & (#None()) { before }
+// drain takes every value until the queue is closed and empty, and returns them in the order in which they were taken.
+drain = [A](queue : #Queue[A]) -> Array[A] {
+	coroutines.collect((emit : (A) -> ()) { each(queue, emit) })
 }
 
-queue = [A](capacity : Int, surplus : Int) -> #Queue[A] {
+queue = [A](capacity : Int, surplus : Surplus) -> #Queue[A] {
 	(offer, take, close) = open[A](capacity, surplus)
 	#Queue(offer = offer, take = take, close = close)
 }

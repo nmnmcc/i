@@ -3,10 +3,17 @@
 
 // Linked lists. Adding at the head takes constant time, and patterns can take a list apart. Use an array when
 // elements are read by their index.
+//
+//     numbers = lists.from_array(arrays.of(3, 1, 2))
+//     numbers |> (#Cons(first, _)) { first } & (#Nil()) { 0 } // 3
+//
+// Unless a function says otherwise, it calls a function that it receives once for each element, in the order of the
+// list.
 
 (
 	std/collections/arrays,
 	std/concurrency/coroutines,
+	(if) = std/core,
 	(#None, #Some, Option) = std/options,
 )
 
@@ -47,170 +54,188 @@
 	sum,
 )
 
-#Nil = ()
-#Cons = [A](A, List[A])
+// List is a linked list: '#Nil' is the empty list, and '#Cons' holds the first element and the rest.
 List = [A] #Nil | #Cons[A]
 
-// The number of elements. It visits each one.
-length = [A](list : List[A]) -> Int { fold(list, 0, (total : Int, _ : A) -> Int { total + 1 }) }
+#Nil = ()
+#Cons = [A](A, List[A])
 
+// length returns the number of elements. It visits each one.
+length = [A](list : List[A]) -> Int { fold(list, 0, (total, _) { total + 1 }) }
+
+// is_empty reports whether the list has no elements.
 is_empty : [A](List[A]) -> Bool = (#Nil()) { #True() } & (#Cons(_, _)) { #False() }
 
-// The first element, if there is one.
+// head returns the first element, if there is one.
 head : [A](List[A]) -> Option[A] = (#Nil()) { #None() } & (#Cons(first, _)) { #Some(first) }
 
-// The list without its first element, if there is one.
+// tail returns the list without its first element, if there is one.
 tail : [A](List[A]) -> Option[List[A]] = (#Nil()) { #None() } & (#Cons(_, rest)) { #Some(rest) }
 
-// The element at an index, counting from 0.
+// get returns the element at 'index', which counts from 0, if there is one.
 get = [A](list : List[A], index : Int) -> Option[A] {
 	list
 	|> (#Nil()) { #None() }
-	 & (#Cons(first, rest)) { index == 0 |> (#True()) { #Some(first) } & (#False()) { get(rest, index - 1) } }
+	 & (#Cons(first, rest)) { @if(index == 0, #Some(first), get(rest, index - 1)) }
 }
 
-// The elements of an array, in order.
+// from_array returns the elements of an array as a list, in order.
 from_array = [A](items : Array[A]) -> List[A] {
-	arrays.fold_back(items, #Nil(), (list : List[A], item : A) -> List[A] { #Cons(item, list) })
+	arrays.fold_back(items, #Nil(), (list : List[A], item) -> List[A] { #Cons(item, list) })
 }
 
-// The elements of a list, in order.
+// to_array returns the elements of a list, in order.
 to_array = [A](list : List[A]) -> Array[A] {
 	coroutines.collect((emit : (A) -> ()) { each(list, emit) })
 }
 
-// The integers from 'first' up to, but not including, 'last'.
+// range returns the integers from 'first' up to, but not including, 'last', and none when 'last' is not above 'first'.
 range = (first : Int, last : Int) -> List[Int] {
-	first < last |> (#True()) { range_onto(first, last - 1, #Nil()) } & (#False()) { #Nil() }
+	@if(first < last, range_onto(first, last - 1, #Nil()), #Nil())
 }
 
+// The integers from 'first' to 'current', followed by 'rest'.
 range_onto = (first : Int, current : Int, rest : List[Int]) -> List[Int] {
-	found = #Cons(current, rest)
-	current == first |> (#True()) { found } & (#False()) { range_onto(first, current - 1, found) }
+	longer = #Cons(current, rest)
+	@if(current == first, longer, range_onto(first, current - 1, longer))
 }
 
-// The results of 'change' for each element. 'change' is called in the order of the list.
+// map returns the results of 'change' for each element, in order.
 map = [A, B, N](list : List[A], change : (A) <- (..N) -> B) -> List[B] {
-	reverse(fold(list, #Nil(), (found : List[B], item : A) -> List[B] { #Cons(change(item), found) }))
+	reverse(fold(list, #Nil(), (changed : List[B], item) -> List[B] { #Cons(change(item), changed) }))
 }
 
-// The elements that satisfy 'keep'.
+// filter returns the elements that satisfy 'keep', in order.
 filter = [A, N](list : List[A], keep : (A) <- (..N) -> Bool) -> List[A] {
-	reverse(fold(list, #Nil(), (found : List[A], item : A) -> List[A] {
-		keep(item) |> (#True()) { #Cons(item, found) } & (#False()) { found }
-	}))
+	reverse(fold(list, #Nil(), (kept : List[A], item) -> List[A] { @if(keep(item), #Cons(item, kept), kept) }))
 }
 
-// The values that 'pick' finds.
+// choose returns the values that 'pick' finds in the elements, in order.
 choose = [A, B, N](list : List[A], pick : (A) <- (..N) -> Option[B]) -> List[B] {
-	reverse(fold(list, #Nil(), (found : List[B], item : A) -> List[B] {
-		pick(item) |> (#Some(value)) { #Cons(value, found) } & (#None()) { found }
+	reverse(fold(list, #Nil(), (picked : List[B], item) -> List[B] {
+		pick(item) |> (#Some(value)) { #Cons(value, picked) } & (#None()) { picked }
 	}))
 }
 
-// The lists that 'expand' makes of each element, joined.
+// flat_map returns the lists that 'expand' makes of each element, joined in order.
 flat_map = [A, B, N](list : List[A], expand : (A) <- (..N) -> List[B]) -> List[B] {
-	reverse(fold(list, #Nil(), (found : List[B], item : A) -> List[B] { reverse_onto(expand(item), found) }))
+	reverse(fold(list, #Nil(), (joined : List[B], item) -> List[B] { reverse_onto(expand(item), joined) }))
 }
 
-// Combines the elements from the first to the last.
+// fold combines the elements from the first to the last.
 fold = [A, S, N](list : List[A], state : S, step : (S, A) <- (..N) -> S) -> S {
-	list |> (#Nil()) { state } & (#Cons(first, rest)) { fold(rest, step(state, first), step) }
+	list
+	|> (#Nil()) { state }
+	 & (#Cons(first, rest)) { fold(rest, step(state, first), step) }
 }
 
-// Combines the elements from the last to the first.
+// fold_back combines the elements from the last to the first.
 fold_back = [A, S, N](list : List[A], state : S, step : (S, A) <- (..N) -> S) -> S {
 	fold(reverse(list), state, step)
 }
 
-// Calls 'action' for each element.
+// each calls 'action' for each element, in order.
 each = [A, N](list : List[A], action : (A) <- (..N) -> ()) -> () {
-	list |> (#Nil()) { () } & (#Cons(first, rest)) {
+	list
+	|> (#Nil()) { () }
+	 & (#Cons(first, rest)) {
 		action(first)
 		each(rest, action)
-	}
+	 }
 }
 
+// reverse returns the elements in the opposite order.
 reverse = [A](list : List[A]) -> List[A] { reverse_onto(list, #Nil()) }
 
 // The elements of 'list' in reverse order, followed by 'rest'.
 reverse_onto = [A](list : List[A], rest : List[A]) -> List[A] {
-	list |> (#Nil()) { rest } & (#Cons(first, more)) { reverse_onto(more, #Cons(first, rest)) }
+	list
+	|> (#Nil()) { rest }
+	 & (#Cons(first, more)) { reverse_onto(more, #Cons(first, rest)) }
 }
 
-// The elements of the first list, and then those of the second.
+// append returns the elements of 'first', and then those of 'second'.
 append = [A](first : List[A], second : List[A]) -> List[A] { reverse_onto(reverse(first), second) }
 
+// concat returns the elements of all the lists, in order.
 concat = [A](lists : List[List[A]]) -> List[A] {
-	fold_back(lists, #Nil(), (found : List[A], list : List[A]) -> List[A] { append(list, found) })
+	fold_back(lists, #Nil(), (joined : List[A], list) -> List[A] { append(list, joined) })
 }
 
-// The first element that satisfies 'wanted'.
+// find returns the first element that satisfies 'wanted', if there is one, and calls 'wanted' for no element after it.
 find = [A, N](list : List[A], wanted : (A) <- (..N) -> Bool) -> Option[A] {
 	list
 	|> (#Nil()) { #None() }
-	 & (#Cons(first, rest)) { wanted(first) |> (#True()) { #Some(first) } & (#False()) { find(rest, wanted) } }
+	 & (#Cons(first, rest)) { @if(wanted(first), #Some(first), find(rest, wanted)) }
 }
 
-// Whether some element satisfies 'wanted'.
+// exists reports whether some element satisfies 'wanted'. It stops at the first that does.
 exists = [A, N](list : List[A], wanted : (A) <- (..N) -> Bool) -> Bool {
-	list |> (#Nil()) { #False() } & (#Cons(first, rest)) { wanted(first) || exists(rest, wanted) }
+	list
+	|> (#Nil()) { #False() }
+	 & (#Cons(first, rest)) { wanted(first) || exists(rest, wanted) }
 }
 
-// Whether every element satisfies 'wanted'.
+// all reports whether every element satisfies 'wanted'. It stops at the first that does not, and is true for no
+// elements.
 all = [A, N](list : List[A], wanted : (A) <- (..N) -> Bool) -> Bool {
-	list |> (#Nil()) { #True() } & (#Cons(first, rest)) { wanted(first) && all(rest, wanted) }
+	list
+	|> (#Nil()) { #True() }
+	 & (#Cons(first, rest)) { wanted(first) && all(rest, wanted) }
 }
 
+// contains reports whether an element equals 'value'.
 contains = (list : List[Any], value : Data) -> Bool {
-	exists(list, (item : Any) -> Bool { item == value })
+	exists(list, (item) { item == value })
 }
 
-// The number of elements that satisfy 'wanted'.
+// count returns the number of elements that satisfy 'wanted'.
 count = [A, N](list : List[A], wanted : (A) <- (..N) -> Bool) -> Int {
-	fold(list, 0, (total : Int, item : A) -> Int { wanted(item) |> (#True()) { total + 1 } & (#False()) { total } })
+	fold(list, 0, (total, item) { @if(wanted(item), total + 1, total) })
 }
 
-// The elements in the order of 'compare'. Equal elements keep their order.
+// sort returns the elements in the order of 'compare'. Equal elements keep their order.
 sort = [A](list : List[A & Data]) -> List[A] { from_array(arrays.sort(to_array(list))) }
 
-// The elements in the order of their keys.
+// sort_by returns the elements in the order of their keys. Equal keys keep their order.
 sort_by = [A, N](list : List[A], key : (A) <- (..N) -> Data) -> List[A] { from_array(arrays.sort_by(to_array(list), key)) }
 
-// The elements in the order that 'order' gives, which returns -1, 0, or 1.
+// sort_with returns the elements in the order that 'order' gives, which returns -1, 0, or 1. Equal elements keep their
+// order.
 sort_with = [A, N](list : List[A], order : (A, A) <- (..N) -> Int) -> List[A] {
 	from_array(arrays.sort_with(to_array(list), order))
 }
 
-// The elements that satisfy 'keep', and the others.
+// partition returns the elements that satisfy 'keep', and the others, both in order.
 partition = [A, N](list : List[A], keep : (A) <- (..N) -> Bool) -> (List[A], List[A]) {
-	(yes, no) = fold(list, (#Nil(), #Nil()), (found : (List[A], List[A]), item : A) -> (List[A], List[A]) {
-		keep(item) |> (#True()) { (#Cons(item, found.0), found.1) } & (#False()) { (found.0, #Cons(item, found.1)) }
+	start : (List[A], List[A]) = (#Nil(), #Nil())
+	(kept, others) = fold(list, start, ((kept, others), item) {
+		@if(keep(item), (#Cons(item, kept), others), (kept, #Cons(item, others)))
 	})
-	(reverse(yes), reverse(no))
+	(reverse(kept), reverse(others))
 }
 
-// The first 'count' elements, or all of them if there are fewer.
+// take returns the first 'count' elements, or all of them if there are fewer.
 take = [A](list : List[A], count : Int) -> List[A] { reverse(take_onto(list, count, #Nil())) }
 
-take_onto = [A](list : List[A], count : Int, found : List[A]) -> List[A] {
+// The first 'count' elements of 'list' in reverse order, followed by 'taken'.
+take_onto = [A](list : List[A], count : Int, taken : List[A]) -> List[A] {
 	list
-	|> (#Nil()) { found }
-	 & (#Cons(first, rest)) {
-		count <= 0 |> (#True()) { found } & (#False()) { take_onto(rest, count - 1, #Cons(first, found)) }
-	 }
+	|> (#Nil()) { taken }
+	 & (#Cons(first, rest)) { @if(count <= 0, taken, take_onto(rest, count - 1, #Cons(first, taken))) }
 }
 
-// The list without its first 'count' elements.
+// skip returns the list without its first 'count' elements.
 skip = [A](list : List[A], count : Int) -> List[A] {
 	list
 	|> (#Nil()) { #Nil() }
-	 & (#Cons(_, rest)) { count <= 0 |> (#True()) { list } & (#False()) { skip(rest, count - 1) } }
+	 & (#Cons(_, rest)) { @if(count <= 0, list, skip(rest, count - 1)) }
 }
 
-// The pairs of elements at the same position. The longer list is cut off.
+// zip returns the pairs of elements at the same position. The longer list is cut off.
 zip = [A, B](first : List[A], second : List[B]) -> List[(A, B)] {
 	from_array(arrays.zip(to_array(first), to_array(second)))
 }
 
-sum = (list : List[Int]) -> Int { fold(list, 0, (total : Int, item : Int) -> Int { total + item }) }
+// sum returns the sum of the integers, 0 for none.
+sum = (list : List[Int]) -> Int { fold(list, 0, (total, item) { total + item }) }

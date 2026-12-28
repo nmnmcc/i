@@ -8,12 +8,12 @@
 	std/concurrency/scopes,
 	(#State) = std/concurrency/states,
 	std/concurrency/tasks,
-	(if, show) = std/core,
+	(if, not, show) = std/core,
 	std/failures,
 	(csharp) = std/languages,
 	(#Some) = std/options,
 	(#Clock) = std/system/clock,
-	time = std/system/time,
+	std/system/time,
 	std/testing,
 )
 
@@ -30,6 +30,7 @@
 	a_computation_that_was_cancelled_is_forgotten,
 	an_entry_that_computes_is_not_dropped,
 	a_lifetime_is_measured_by_ticks,
+	a_cache_computes_nothing_after_its_run,
 )
 
 --- csharp pure
@@ -63,7 +64,10 @@ noted = [A, N](body : ((Int) -> String, () -> Array[Int]) <- (..N, #State[Array[
 a_value_is_computed_once = () {
 	noted((lookup, computed) {
 		caches.run(lookup, (cache) {
-			testing.equal((cache.get(1), cache.get(1), cache.get(2), cache.get(1)), ("value 1", "value 1", "value 2", "value 1"))
+			testing.equal(
+				(cache.get(1), cache.get(1), cache.get(2), cache.get(1)),
+				("value 1", "value 1", "value 2", "value 1"),
+			)
 			testing.equal(cache.size(), 2)
 		})
 		testing.equal(computed(), arrays.of(1, 2))
@@ -78,7 +82,7 @@ callers_of_a_key_share_one_computation = () <- (clock : #Clock) {
 			lookup(key)
 		}
 		caches.run(slow, (cache) {
-			found = tasks.map(arrays.range(0, 10), (number) { cache.get(number % 2) }, 10)
+			found = tasks.map(arrays.range(0, 10), (number) { cache.get(number % 2) }, concurrency = 10)
 			testing.equal(arrays.distinct(arrays.sort(found)), arrays.of("value 0", "value 1"))
 		})
 		testing.equal(arrays.sort(computed()), arrays.of(0, 1))
@@ -182,7 +186,10 @@ what_still_computes_is_cancelled_with_the_cache = () <- (clock : #Clock) {
 
 a_computation_has_what_the_cache_has_not_what_its_caller_has = () {
 	caches.run((_ : Int) { is_marked() }, (cache) {
-		marked(() { testing.equal((is_marked(), cache.get(1)), (#True(), #False())) })
+		marked(() {
+			testing.check(is_marked(), "The caller of the cache is not marked.")
+			testing.check(not(cache.get(1)), "The computation has what the caller of the cache has.")
+		})
 	})
 }
 
@@ -233,7 +240,7 @@ an_entry_that_computes_is_not_dropped = () <- (clock : #Clock) {
 
 a_lifetime_is_measured_by_ticks = () <- (clock : #Clock) {
 	// The time of day of this clock stands still, as if it were set back again and again.
-	set_back = #Clock(now = () -> Int { 0 }, ticks = clock.ticks, sleep = clock.sleep)
+	set_back = #Clock(..clock, now = () { 0 })
 	noted((lookup, computed) {
 		caches.run(lookup, (cache) {
 			_ = cache.get(1)
@@ -243,4 +250,9 @@ a_lifetime_is_measured_by_ticks = () <- (clock : #Clock) {
 		}, lifetime = #Some(time.seconds(1))) <- (set_back)
 		testing.equal(computed(), arrays.of(1, 1))
 	})
+}
+
+a_cache_computes_nothing_after_its_run = () {
+	kept = caches.run((key : Int) { show(key) }, (cache) { cache })
+	testing.equal(testing.panics(() { kept.get(1) }), "caches.get: the cache is used after 'run' has returned.")
 }

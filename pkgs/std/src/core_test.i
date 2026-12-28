@@ -12,18 +12,23 @@
 
 (
 	only_the_chosen_expression_is_evaluated,
+	not_gives_the_other_boolean,
 	values_are_written_as_source_text,
 	values_have_an_order,
 	values_of_several_kinds_have_an_order,
 	a_long_list_is_compared,
 	equal_values_have_equal_hashes,
 	numbers_are_converted,
+	a_number_outside_the_range_of_int_stops_the_program,
 )
 
 only_the_chosen_expression_is_evaluated = () {
 	n = arrays.length(arrays.of(1))
 	testing.equal(@if(n == 1, "one", panic("not chosen")), "one")
 	testing.equal(@if(n == 2, panic("not chosen"), "other"), "other")
+}
+
+not_gives_the_other_boolean = () {
 	testing.equal(not(#True()), #False())
 	testing.equal(not(#False()), #True())
 }
@@ -86,6 +91,10 @@ numbers_are_converted = () {
 	testing.equal(to_float(3), 3.0)
 	testing.equal(to_int(3.9), 3)
 	testing.equal(to_int(-3.9), -3)
-	testing.check(testing.panics(() { to_int(1.0e19) }) != "", "It says something.")
-	testing.check(testing.panics(() { to_int(math.nan) }) != "", "It says something.")
+}
+
+a_number_outside_the_range_of_int_stops_the_program = () {
+	testing.equal(testing.panics(() { to_int(1.0e19) }), "core.to_int: 1.0e19 is not in the range of Int.")
+	testing.equal(testing.panics(() { to_int(math.nan) }), "core.to_int: math.nan is not in the range of Int.")
+	testing.equal(to_int(-9223372036854775808.0), math.min_int)
 }

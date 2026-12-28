@@ -1,11 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-i-runtime-exception
 // See RUNTIME-EXCEPTION for the additional permission for your programs.
 
-// Arrays: values in order, read by their index in constant time. Arrays cannot change, so a function that 'sets' or
-// 'appends' returns a new array, which takes time in proportion to its length.
+// Arrays: values in order, read by their index in constant time. Arrays cannot change, so 'set' and 'append' return a
+// new array, which takes time in proportion to its length. An array has no literal: 'of' makes one.
+//
+//     squares = arrays.init(4, (index) { index * index })
+//     arrays.sum(squares) // 14
+//
+// Unless a function says otherwise, it calls a function that it receives once for each element, in order.
 
 (
-	(compare, not) = std/core,
+	(compare, if, not) = std/core,
 	(csharp) = std/languages,
 	(#None, #Some, Option) = std/options,
 )
@@ -13,54 +18,54 @@
 (
 	of,
 	length,
-	is_empty,
-	get,
 	at,
-	first,
-	last,
 	init,
-	repeat,
 	range,
 	map,
-	map_indexed,
 	filter,
-	choose,
 	flat_map,
 	fold,
-	fold_back,
 	scan,
-	reduce,
 	each,
+	append,
+	concat,
+	slice,
+	skip,
+	reverse,
+	set,
+	sort_with,
+	partition,
+	find_index,
+	sum,
+	sum_float,
+	is_empty,
+	get,
+	first,
+	last,
+	repeat,
+	map_indexed,
+	choose,
+	fold_back,
+	reduce,
 	each_indexed,
 	find,
-	find_index,
 	contains,
 	exists,
 	all,
 	count,
-	append,
-	concat,
-	slice,
 	take,
-	skip,
 	take_while,
 	skip_while,
-	reverse,
-	set,
 	sort,
-	sort_by,
-	sort_with,
 	sort_descending,
+	sort_by,
 	distinct,
 	group_by,
-	partition,
 	zip,
 	unzip,
 	indexed,
 	chunks,
 	windows,
-	sum,
-	sum_float,
 	min,
 	max,
 	min_by,
@@ -76,23 +81,24 @@ using I.Runtime;
 using System.Threading.Tasks;
 using static System.Runtime.InteropServices.ImmutableCollectionsMarshal;
 
-// Whether a loop that calls functions of i is to let other tasks run first, as each function of i that calls itself asks
-// when it starts. A cancelled task ends here.
+// Whether a loop that calls functions of i is to let other tasks run first, as each function of i that calls itself
+// asks when it starts. A cancelled task ends here.
 private static bool Due => Scheduler.Preempting && Scheduler.Preempt();
 
-// An array of the arguments, such as 'arrays.of(1, 2, 3)'. An array has no literal.
+// of returns an array of the arguments, such as 'arrays.of(1, 2, 3)'.
 public static ImmutableArray<A> Of<A>(params ImmutableArray<A> items) => items;
 
-// The number of elements.
+// length returns the number of elements.
 public static long Length<A>(ImmutableArray<A> items) => items.Length;
 
-// The element at an index, counting from 0. An index outside the array stops the program.
+// at returns the element at 'index', which counts from 0. An index outside the array stops the program.
 public static A At<A>(ImmutableArray<A> items, long index) => items[Index(items.Length, index)];
 
-// An array of 'count' elements, each made from its index.
+// init returns an array of 'count' elements, each made by 'make' from its index, in order. A 'count' below 0 stops the
+// program.
 public static async ValueTask<ImmutableArray<A>> Init<A>(long count, Func<long, ValueTask<A>> make)
 {
-    var result = new A[Size(count)];
+    var result = new A[Size(count, "arrays.init")];
     for (var i = 0; i < result.Length; i++)
     {
         if (Due) await Turn.Next;
@@ -101,15 +107,16 @@ public static async ValueTask<ImmutableArray<A>> Init<A>(long count, Func<long, 
     return AsImmutableArray(result);
 }
 
-// The integers from 'first' up to, but not including, 'last'.
+// range returns the integers from 'first' up to, but not including, 'last', and none when 'last' is not above 'first'.
 public static long[] Range(long first, long last)
 {
-    var result = new long[last > first ? Size(checked(last - first)) : 0];
+    // The difference of two numbers that are far apart does not fit a 'long'.
+    var result = new long[Size(last > first ? (decimal)last - first : 0, "arrays.range")];
     for (var i = 0; i < result.Length; i++) result[i] = first + i;
     return result;
 }
 
-// The results of 'change' for each element, in order.
+// map returns the results of 'change' for each element, in order.
 public static async ValueTask<ImmutableArray<B>> Map<A, B>(ImmutableArray<A> items, Func<A, ValueTask<B>> change)
 {
     var result = new B[items.Length];
@@ -121,7 +128,7 @@ public static async ValueTask<ImmutableArray<B>> Map<A, B>(ImmutableArray<A> ite
     return AsImmutableArray(result);
 }
 
-// The elements that satisfy 'keep', in order.
+// filter returns the elements that satisfy 'keep', in order.
 public static async ValueTask<ImmutableArray<A>> Filter<A>(ImmutableArray<A> items, Func<A, ValueTask<bool>> keep)
 {
     var result = new List<A>();
@@ -133,7 +140,7 @@ public static async ValueTask<ImmutableArray<A>> Filter<A>(ImmutableArray<A> ite
     return [.. result];
 }
 
-// The arrays that 'expand' makes of each element, joined.
+// flat_map returns the arrays that 'expand' makes of each element, joined in order.
 public static async ValueTask<ImmutableArray<B>> FlatMap<A, B>(ImmutableArray<A> items, Func<A, ValueTask<ImmutableArray<B>>> expand)
 {
     var result = new List<B>();
@@ -145,7 +152,8 @@ public static async ValueTask<ImmutableArray<B>> FlatMap<A, B>(ImmutableArray<A>
     return [.. result];
 }
 
-// Combines the elements from the first to the last, as in 'fold(prices, 0, (total, price) { total + price })'.
+// fold combines the elements from the first to the last, as in
+// 'arrays.fold(prices, 0, (total, price) { total + price })'.
 public static async ValueTask<S> Fold<A, S>(ImmutableArray<A> items, S state, Func<S, A, ValueTask<S>> step)
 {
     foreach (var item in items)
@@ -156,7 +164,7 @@ public static async ValueTask<S> Fold<A, S>(ImmutableArray<A> items, S state, Fu
     return state;
 }
 
-// Every state of 'fold', from the initial one to the last.
+// scan returns every state of 'fold', from the initial one to the last.
 public static async ValueTask<ImmutableArray<S>> Scan<A, S>(ImmutableArray<A> items, S state, Func<S, A, ValueTask<S>> step)
 {
     var result = new S[items.Length + 1];
@@ -169,7 +177,7 @@ public static async ValueTask<ImmutableArray<S>> Scan<A, S>(ImmutableArray<A> it
     return AsImmutableArray(result);
 }
 
-// Calls 'action' for each element, in order.
+// each calls 'action' for each element, in order.
 public static async ValueTask Each<A>(ImmutableArray<A> items, Func<A, ValueTask> action)
 {
     foreach (var item in items)
@@ -179,14 +187,16 @@ public static async ValueTask Each<A>(ImmutableArray<A> items, Func<A, ValueTask
     }
 }
 
+// append returns the elements of 'first', and then those of 'second'.
 public static ImmutableArray<A> Append<A>(ImmutableArray<A> first, ImmutableArray<A> second)
 {
-    var result = new A[Size((long)first.Length + second.Length)];
+    var result = new A[Size((long)first.Length + second.Length, "arrays.append")];
     first.CopyTo(result, 0);
     second.CopyTo(result, first.Length);
     return AsImmutableArray(result);
 }
 
+// concat returns the elements of all the parts, in order.
 public static ImmutableArray<A> Concat<A>(ImmutableArray<ImmutableArray<A>> parts)
 {
     var result = new List<A>();
@@ -194,7 +204,7 @@ public static ImmutableArray<A> Concat<A>(ImmutableArray<ImmutableArray<A>> part
     return [.. result];
 }
 
-// Up to 'count' elements from the index 'start'. Parts outside the array are left out.
+// slice returns up to 'count' elements from the index 'start'. Parts outside the array are left out.
 public static ImmutableArray<A> Slice<A>(ImmutableArray<A> items, long start, long count)
 {
     var from = (int)Math.Clamp(start, 0, items.Length);
@@ -203,9 +213,10 @@ public static ImmutableArray<A> Slice<A>(ImmutableArray<A> items, long start, lo
     return items[from..(from + (int)Math.Clamp(inside, 0, items.Length - from))];
 }
 
-// The elements after the first 'count'.
+// skip returns the elements after the first 'count', and all of them when 'count' is below 1.
 public static ImmutableArray<A> Skip<A>(ImmutableArray<A> items, long count) => items[(int)Math.Clamp(count, 0, items.Length)..];
 
+// reverse returns the elements in the opposite order.
 public static ImmutableArray<A> Reverse<A>(ImmutableArray<A> items)
 {
     var result = items.ToArray();
@@ -213,21 +224,21 @@ public static ImmutableArray<A> Reverse<A>(ImmutableArray<A> items)
     return AsImmutableArray(result);
 }
 
-// A copy with another value at one index. An index outside the array stops the program.
+// set returns a copy with 'value' at 'index'. An index outside the array stops the program.
 public static ImmutableArray<A> Set<A>(ImmutableArray<A> items, long index, A value) =>
     items.SetItem(Index(items.Length, index), value);
 
 // The elements in the order of 'compare' of std/core, which sorting needs no call of an i function for.
-public static ImmutableArray<A> Sorted<A>(ImmutableArray<A> items) => Arranged(items, items, false);
+public static ImmutableArray<A> Arrange<A>(ImmutableArray<A> items) => ByKeys(items, items, false);
 
-public static ImmutableArray<A> SortedDescending<A>(ImmutableArray<A> items) => Arranged(items, items, true);
+public static ImmutableArray<A> ArrangeDescending<A>(ImmutableArray<A> items) => ByKeys(items, items, true);
 
 // The items in the order of their keys, which are in the same order as the items.
-public static ImmutableArray<A> SortedByKeys<K, A>(ImmutableArray<K> keys, ImmutableArray<A> items) => Arranged(keys, items, false);
+public static ImmutableArray<A> ArrangeByKeys<K, A>(ImmutableArray<K> keys, ImmutableArray<A> items) => ByKeys(keys, items, false);
 
 // The place of each item decides between equal keys, so that equal ones keep their order. Keys that are all numbers, as
 // most are, are sorted without 'Order', which is several times as fast.
-private static ImmutableArray<A> Arranged<K, A>(ImmutableArray<K> keys, ImmutableArray<A> items, bool descending)
+private static ImmutableArray<A> ByKeys<K, A>(ImmutableArray<K> keys, ImmutableArray<A> items, bool descending)
 {
     var result = new A[items.Length];
     if (Numbers(keys) is { } numbers)
@@ -280,7 +291,8 @@ private static long[] Numbers<K>(ImmutableArray<K> keys)
     return numbers;
 }
 
-// The elements in the order that 'order' gives, which returns -1, 0, or 1. Equal elements keep their order.
+// sort_with returns the elements in the order that 'order' gives, which returns -1, 0, or 1. Equal elements keep their
+// order.
 public static async ValueTask<ImmutableArray<A>> SortWith<A>(ImmutableArray<A> items, Func<A, A, ValueTask<long>> order)
 {
     var sorted = items.ToArray();
@@ -289,7 +301,7 @@ public static async ValueTask<ImmutableArray<A>> SortWith<A>(ImmutableArray<A> i
 }
 
 // The elements without repetitions, in the order in which each first appears.
-public static ImmutableArray<A> Different<A>(ImmutableArray<A> items)
+public static ImmutableArray<A> DropRepeats<A>(ImmutableArray<A> items)
 {
     var seen = new HashSet<object>(new Structural());
     return items.RemoveAll(item => !seen.Add(item));
@@ -314,7 +326,7 @@ public static async ValueTask<ImmutableArray<(K, ImmutableArray<A>)>> Groups<A, 
     return [.. from found in keys select (found, groups[found].ToImmutableArray())];
 }
 
-// The elements that satisfy 'keep', and the others. 'keep' is called once for each element.
+// partition returns the elements that satisfy 'keep', and the others. It calls 'keep' once for each element.
 public static async ValueTask<(ImmutableArray<A>, ImmutableArray<A>)> Partition<A>(
     ImmutableArray<A> items, Func<A, ValueTask<bool>> keep)
 {
@@ -328,7 +340,8 @@ public static async ValueTask<(ImmutableArray<A>, ImmutableArray<A>)> Partition<
     return ([.. yes], [.. no]);
 }
 
-// The index of the first element that satisfies 'wanted'.
+// find_index returns the index of the first element that satisfies 'wanted', and calls 'wanted' for no element after
+// it.
 public static async ValueTask<Option<long>> FindIndex<A>(ImmutableArray<A> items, Func<A, ValueTask<bool>> wanted)
 {
     for (var i = 0; i < items.Length; i++)
@@ -339,6 +352,7 @@ public static async ValueTask<Option<long>> FindIndex<A>(ImmutableArray<A> items
     return new None();
 }
 
+// sum returns the sum of the integers, 0 for none. A sum outside the range of Int stops the program.
 public static long Sum(ImmutableArray<long> items)
 {
     var total = 0L;
@@ -346,6 +360,7 @@ public static long Sum(ImmutableArray<long> items)
     return total;
 }
 
+// sum_float returns the sum of the numbers, 0.0 for none.
 public static double SumFloat(ImmutableArray<double> items)
 {
     var total = 0.0;
@@ -371,10 +386,10 @@ private static async ValueTask Merge<A>(A[] work, A[] sorted, int from, int to, 
 private static int Index(int length, long index) =>
     index >= 0 && index < length ? (int)index : throw new ProgramStoppedException($"Index {index} is out of range.");
 
-private static int Size(long count) =>
+private static int Size(decimal count, string function) =>
     count >= 0 && count <= Array.MaxLength
         ? (int)count
-        : throw new ProgramStoppedException($"An array cannot have {count} elements.");
+        : throw new ProgramStoppedException($"{function}: an array cannot have {count} elements.");
 
 private sealed class Structural : IEqualityComparer<object>
 {
@@ -384,156 +399,160 @@ private sealed class Structural : IEqualityComparer<object>
 
 --- i
 
+// is_empty reports whether the array has no elements.
 is_empty = [A](items : Array[A]) -> Bool { length(items) == 0 }
 
-// The element at an index, if the array has one.
+// get returns the element at 'index', which counts from 0, if the array has one.
 get = [A](items : Array[A], index : Int) -> Option[A] {
-	index >= 0 && index < length(items) |> (#True()) { #Some(at(items, index)) } & (#False()) { #None() }
+	@if(index >= 0 && index < length(items), #Some(at(items, index)), #None())
 }
 
+// first returns the first element, if there is one.
 first = [A](items : Array[A]) -> Option[A] { get(items, 0) }
 
+// last returns the last element, if there is one.
 last = [A](items : Array[A]) -> Option[A] { get(items, length(items) - 1) }
 
-// An array of 'count' copies of a value.
-repeat = [A](value : A, count : Int) -> Array[A] { init(count, (_ : Int) -> A { value }) }
+// repeat returns an array of 'count' copies of 'value'. A 'count' below 0 stops the program.
+repeat = [A](value : A, count : Int) -> Array[A] { init(count, (_) { value }) }
 
-// Like 'map', with the index of each element.
+// map_indexed is 'map' with the index of each element.
 map_indexed = [A, B, N](items : Array[A], change : (Int, A) <- (..N) -> B) -> Array[B] {
-	init(length(items), (index : Int) { change(index, at(items, index)) })
+	init(length(items), (index) { change(index, at(items, index)) })
 }
 
-// The values that 'pick' finds, in order.
+// choose returns the values that 'pick' finds in the elements, in order.
 choose = [A, B, N](items : Array[A], pick : (A) <- (..N) -> Option[B]) -> Array[B] {
-	flat_map(items, (item : A) {
-		pick(item) |> (#Some(value)) { of(value) } & (#None()) { of() }
-	})
+	flat_map(items, (item) { options.to_array(pick(item)) })
 }
 
-// Combines the elements from the last to the first.
+// fold_back combines the elements from the last to the first.
 fold_back = [A, S, N](items : Array[A], state : S, step : (S, A) <- (..N) -> S) -> S {
 	fold(reverse(items), state, step)
 }
 
-// Combines the elements with each other, if there are any.
+// reduce combines the elements with each other, from the first to the last, if there are any.
 reduce = [A, N](items : Array[A], step : (A, A) <- (..N) -> A) -> Option[A] {
-	length(items) == 0 |> (#True()) { #None() } & (#False()) { #Some(fold(skip(items, 1), at(items, 0), step)) }
+	@if(is_empty(items), #None(), #Some(fold(skip(items, 1), at(items, 0), step)))
 }
 
+// each_indexed calls 'action' with the index and each element, in order.
 each_indexed = [A, N](items : Array[A], action : (Int, A) <- (..N) -> ()) -> () {
-	each(indexed(items), (pair : (Int, A)) { action(pair.0, pair.1) })
+	each(indexed(items), ((index, item)) { action(index, item) })
 }
 
-// The first element that satisfies 'wanted'.
+// find returns the first element that satisfies 'wanted', and calls 'wanted' for no element after it.
 find = [A, N](items : Array[A], wanted : (A) <- (..N) -> Bool) -> Option[A] {
-	find_index(items, wanted) |> (#Some(index)) { #Some(at(items, index)) } & (#None()) { #None() }
+	options.map(find_index(items, wanted), (index) { at(items, index) })
 }
 
+// contains reports whether an element equals 'value'.
 contains = (items : Array[Any], value : Data) -> Bool {
-	exists(items, (item : Any) -> Bool { item == value })
+	exists(items, (item) { item == value })
 }
 
-// Whether some element satisfies 'wanted'.
+// exists reports whether some element satisfies 'wanted'. It calls 'wanted' for no element after the first that does.
 exists = [A, N](items : Array[A], wanted : (A) <- (..N) -> Bool) -> Bool {
-	find_index(items, wanted) |> (#Some(_)) { #True() } & (#None()) { #False() }
+	options.is_some(find_index(items, wanted))
 }
 
-// Whether every element satisfies 'wanted'.
+// all reports whether every element satisfies 'wanted'. It stops at the first that does not, and is true for no
+// elements.
 all = [A, N](items : Array[A], wanted : (A) <- (..N) -> Bool) -> Bool {
-	not(exists(items, (item : A) -> Bool { not(wanted(item)) }))
+	not(exists(items, (item) { not(wanted(item)) }))
 }
 
-// The number of elements that satisfy 'wanted'.
+// count returns the number of elements that satisfy 'wanted'.
 count = [A, N](items : Array[A], wanted : (A) <- (..N) -> Bool) -> Int {
-	fold(items, 0, (total : Int, item : A) -> Int { wanted(item) |> (#True()) { total + 1 } & (#False()) { total } })
+	fold(items, 0, (total, item) { @if(wanted(item), total + 1, total) })
 }
 
-// The first 'count' elements.
+// take returns the first 'count' elements, or all of them if there are fewer.
 take = [A](items : Array[A], count : Int) -> Array[A] { slice(items, 0, count) }
 
-// The elements before the first one that does not satisfy 'keep'.
+// take_while returns the elements before the first one that does not satisfy 'keep'.
 take_while = [A, N](items : Array[A], keep : (A) <- (..N) -> Bool) -> Array[A] {
-	find_index(items, (item : A) -> Bool { not(keep(item)) })
+	find_index(items, (item) { not(keep(item)) })
 	|> (#Some(index)) { take(items, index) }
 	 & (#None()) { items }
 }
 
-// The elements from the first one that does not satisfy 'drop'.
+// skip_while returns the elements from the first one that does not satisfy 'drop'.
 skip_while = [A, N](items : Array[A], drop : (A) <- (..N) -> Bool) -> Array[A] {
-	find_index(items, (item : A) -> Bool { not(drop(item)) })
+	find_index(items, (item) { not(drop(item)) })
 	|> (#Some(index)) { skip(items, index) }
 	 & (#None()) { of() }
 }
 
-// The elements in the order of 'compare'. Equal elements keep their order.
-sort = [A](items : Array[A & Data]) -> Array[A] { sorted(items) }
+// sort returns the elements in the order of 'compare'. Equal elements keep their order.
+sort = [A](items : Array[A & Data]) -> Array[A] { arrange(items) }
 
-sort_descending = [A](items : Array[A & Data]) -> Array[A] { sorted_descending(items) }
+// sort_descending returns the elements from the greatest to the least by 'compare'. Equal elements keep their order.
+sort_descending = [A](items : Array[A & Data]) -> Array[A] { arrange_descending(items) }
 
-// The elements in the order of their keys. 'key' is called once for each element.
+// sort_by returns the elements in the order of their keys. Equal keys keep their order. It calls 'key' once for each
+// element.
 sort_by = [A, N](items : Array[A], key : (A) <- (..N) -> Data) -> Array[A] {
-	sorted_by_keys(map(items, key), items)
+	arrange_by_keys(map(items, key), items)
 }
 
-// The elements without those that are equal to an earlier one.
-distinct = [A](items : Array[A & Data]) -> Array[A] { different(items) }
+// distinct returns the elements without those that are equal to an earlier one.
+distinct = [A](items : Array[A & Data]) -> Array[A] { drop_repeats(items) }
 
-// The elements in groups of equal keys, in the order in which each key first appears.
+// group_by returns the elements in groups of equal keys, in the order in which each key first appears. It calls 'key'
+// once for each element.
 group_by = [A, K, N](items : Array[A], key : (A) <- (..N) -> { K & Data }) -> Array[(K, Array[A])] {
 	groups(items, key)
 }
 
-// The pairs of elements at the same index. The longer array is cut off.
+// zip returns the pairs of elements at the same index. The longer array is cut off.
 zip = [A, B](first : Array[A], second : Array[B]) -> Array[(A, B)] {
-	shorter = length(first) < length(second) |> (#True()) { length(first) } & (#False()) { length(second) }
-	init(shorter, (index : Int) { (at(first, index), at(second, index)) })
+	shorter = @if(length(first) < length(second), length(first), length(second))
+	init(shorter, (index) { (at(first, index), at(second, index)) })
 }
 
+// unzip returns the first parts of the pairs, and the second parts.
 unzip = [A, B](pairs : Array[(A, B)]) -> (Array[A], Array[B]) {
-	(map(pairs, (pair : (A, B)) -> A { pair.0 }), map(pairs, (pair : (A, B)) -> B { pair.1 }))
+	(map(pairs, ((first, _)) { first }), map(pairs, ((_, second)) { second }))
 }
 
-// Each element with its index.
+// indexed returns each element with its index.
 indexed = [A](items : Array[A]) -> Array[(Int, A)] {
-	init(length(items), (index : Int) { (index, at(items, index)) })
+	init(length(items), (index) { (index, at(items, index)) })
 }
 
-// Consecutive parts of 'size' elements. The last part can be shorter. 'size' must be positive.
+// chunks returns consecutive parts of 'size' elements. The last part can be shorter. A 'size' below 1 stops the
+// program.
 chunks = [A](items : Array[A], size : Int) -> Array[Array[A]] {
-	size > 0
-	|> (#True()) {
-		rest = length(items) % size == 0 |> (#True()) { 0 } & (#False()) { 1 }
-		init(length(items) / size + rest, (index : Int) { slice(items, index * size, size) })
-	}
-	 & (#False()) { panic("arrays.chunks: the size must be positive.") }
+	@if(size > 0, (), panic("arrays.chunks: the size must be positive."))
+	rest = @if(length(items) % size == 0, 0, 1)
+	init(length(items) / size + rest, (index) { slice(items, index * size, size) })
 }
 
-// Every run of 'size' consecutive elements. 'size' must be positive.
+// windows returns every run of 'size' consecutive elements, in order, and none when there are fewer than 'size'
+// elements. A 'size' below 1 stops the program.
 windows = [A](items : Array[A], size : Int) -> Array[Array[A]] {
-	size > 0
-	|> (#True()) {
-		number = length(items) - size + 1
-		init(number > 0 |> (#True()) { number } & (#False()) { 0 }, (index : Int) { slice(items, index, size) })
-	}
-	 & (#False()) { panic("arrays.windows: the size must be positive.") }
+	@if(size > 0, (), panic("arrays.windows: the size must be positive."))
+	total = length(items) - size + 1
+	init(@if(total > 0, total, 0), (index) { slice(items, index, size) })
 }
 
-// The least element by 'compare', if there is one.
+// min returns the least element by 'compare', if there is one, and the first of equal ones.
 min = [A](items : Array[A & Data]) -> Option[A] {
-	reduce(items, (first : A & Data, second : A & Data) { compare(second, first) < 0 |> (#True()) { second } & (#False()) { first } })
+	reduce(items, (first, second) { @if(compare(second, first) < 0, second, first) })
 }
 
-// The greatest element by 'compare', if there is one.
+// max returns the greatest element by 'compare', if there is one, and the first of equal ones.
 max = [A](items : Array[A & Data]) -> Option[A] {
-	reduce(items, (first : A & Data, second : A & Data) { compare(second, first) > 0 |> (#True()) { second } & (#False()) { first } })
+	reduce(items, (first, second) { @if(compare(second, first) > 0, second, first) })
 }
 
-// The first element with the least key.
+// min_by returns the first element with the least key, if there is one. It calls 'key' twice for each comparison.
 min_by = [A, N](items : Array[A], key : (A) <- (..N) -> Data) -> Option[A] {
-	reduce(items, (first : A, second : A) { compare(key(second), key(first)) < 0 |> (#True()) { second } & (#False()) { first } })
+	reduce(items, (first, second) { @if(compare(key(second), key(first)) < 0, second, first) })
 }
 
-// The first element with the greatest key.
+// max_by returns the first element with the greatest key, if there is one. It calls 'key' twice for each comparison.
 max_by = [A, N](items : Array[A], key : (A) <- (..N) -> Data) -> Option[A] {
-	reduce(items, (first : A, second : A) { compare(key(second), key(first)) > 0 |> (#True()) { second } & (#False()) { first } })
+	reduce(items, (first, second) { @if(compare(key(second), key(first)) > 0, second, first) })
 }

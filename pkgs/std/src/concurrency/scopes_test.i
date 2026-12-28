@@ -25,6 +25,7 @@
 	a_cleanup_follows_a_body,
 	a_step_is_done_as_a_whole,
 	a_cleanup_cannot_be_cancelled,
+	an_ended_scope_takes_no_cleanup,
 )
 
 // A resource that says when it is opened and closed.
@@ -39,13 +40,13 @@ open = (name : String) <- (_ : scopes.#Scope, _ : console.#Console) -> String {
 }
 
 // What 'body' writes, line by line.
-said = [N](body : () <- (..N, console.#Console) -> ()) -> Array[String] {
+printed_lines = [N](body : () <- (..N, console.#Console) -> ()) -> Array[String] {
 	strings.lines(console.capture("", body).output)
 }
 
 // What was opened later can use what was opened before it.
 what_is_opened_last_is_closed_first = () <- (clock : #Clock) {
-	lines = said(() {
+	lines = printed_lines(() {
 		scopes.run(() {
 			log = open("log")
 			_ = tasks.start(() { scopes.ensure(() { clock.sleep(20000) }, () { console.print("stop writer") }) })
@@ -70,7 +71,7 @@ what_is_opened_last_is_closed_first = () <- (clock : #Clock) {
 }
 
 a_scope_ends_by_a_failure = () {
-	lines = said(() {
+	lines = printed_lines(() {
 		raised = testing.raises(() {
 			scopes.run(() {
 				_ = open("a")
@@ -83,7 +84,7 @@ a_scope_ends_by_a_failure = () {
 }
 
 a_scope_ends_by_cancellation = () <- (clock : #Clock) {
-	lines = said(() {
+	lines = printed_lines(() {
 		found = tasks.timeout(time.milliseconds(20), () {
 			scopes.run(() {
 				_ = open("a")
@@ -116,7 +117,7 @@ cleanups_run_at_the_same_time_for_tasks = () <- (clock : #Clock) {
 }
 
 a_cleanup_follows_a_body = () {
-	lines = said(() {
+	lines = printed_lines(() {
 		testing.equal(scopes.ensure(() { 1 }, () { console.print("after a result") }), 1)
 		raised = testing.raises(() {
 			scopes.ensure(() { raise("boom") }, () { console.print("after a failure") })
@@ -147,7 +148,7 @@ a_step_is_done_as_a_whole = () {
 }
 
 a_cleanup_cannot_be_cancelled = () <- (clock : #Clock) {
-	lines = said(() {
+	lines = printed_lines(() {
 		found = tasks.timeout(time.milliseconds(20), () {
 			scopes.ensure(() { clock.sleep(20000) }, () {
 				scopes.uncancellable(() { scopes.cancellable(() { clock.sleep(60) }) })
@@ -158,4 +159,10 @@ a_cleanup_cannot_be_cancelled = () <- (clock : #Clock) {
 	})
 	testing.equal(lines, arrays.of("whole"))
 	testing.equal(clock.now(), 946684800080)
+}
+
+an_ended_scope_takes_no_cleanup = () {
+	ended = scopes.run(() <- (scope : scopes.#Scope) { scope })
+	defer_late = () { scopes.defer(() { () }) <- (ended) }
+	testing.equal(testing.panics(defer_late), "scopes.defer: the scope has ended.")
 }

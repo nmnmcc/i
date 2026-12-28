@@ -16,7 +16,7 @@
 	(if) = std/core,
 	(catch, raise) = std/failures,
 	(csharp) = std/languages,
-	(#Error, #Ok) = std/results,
+	(#Ok, Result) = std/results,
 	(#Clock) = std/system/clock,
 	std/system/time,
 )
@@ -86,8 +86,8 @@ private sealed class Pool(
         }
     }
 
-    // Whether there was a permit in time. A task that waits for it holds no thread, and one task watches the time for all
-    // of them: a timer for each would cost more than most waits take.
+    // Whether there was a permit in time. A task that waits for it holds no thread, and one task watches the time for
+    // all of them: a timer for each would cost more than most waits take.
     private async ValueTask<bool> Wait()
     {
         var now = await clock.Now();
@@ -165,7 +165,7 @@ private sealed class Pool(
     }
 }
 
-public static object Make<A, O>(
+public static object PoolOf<A, O>(
     long size, long patience, Func<ValueTask<long>> now, Func<long, ValueTask> sleep,
     Func<ValueTask<O>> open, Func<A, ValueTask> close, Func<A, long, ValueTask<bool>> works) =>
     new Pool(
@@ -183,16 +183,23 @@ public static ValueTask<R> Lend<A, O, R>(
     ((Pool)pool).Lend(found => opened((O)found), work, refused);
 
 --- i
-// 'use' calls a function with one that nobody else uses meanwhile. The pool is closed once 'run' has returned, and using
-// it then panics: that is a mistake of a task which the function that was given to 'run' did not start itself.
-#Pool = [A, E](use = [B, N]((A) <- (..N) -> B) <- (..N, #Fail[E | #Full]) -> B)
 
-// All of them were in use for longer than the pool lets a task wait.
+// A #Pool lends the things that it makes to one task at a time each. 'run' provides one.
+#Pool = [A, E](
+	// Calls a function with one that nobody else uses meanwhile, and returns what the function returns. It raises what
+	// the function raises, what making one raises, and '#Full' when all are in use for longer than the pool lets a task
+	// wait. Once 'run' has returned, it panics: that is a mistake of a task which the function that was given to 'run'
+	// did not start itself.
+	use = [B, N]((A) <- (..N) -> B) <- (..N, #Fail[E | #Full]) -> B,
+)
+
+// #Full says that all were in use for longer than the pool lets a task wait.
 #Full = ()
 
-// Calls 'body' with a pool of at most 'size' things that 'open' makes. They are closed when 'body' has ended and nobody
-// uses them any more. A task waits for one as long as 'patience' says. Before one is used again, 'works' receives it and
-// for how many milliseconds nobody has used it, and one that does not work is replaced.
+// run calls 'body' with a pool of at most 'size' things that 'open' makes, and returns what 'body' returns. It closes
+// them with 'close', which answers its own failures, when 'body' has ended and nobody uses them any more. A task waits
+// for one as long as 'patience' says. Before one is used again, 'works' receives it and for how many milliseconds
+// nobody has used it, and one that does not work is replaced. A 'size' below 1 stops the program.
 run = [A, E, B, N, M, L](
 	open     : () <- (..N, #Fail[E]) -> A,
 	close    : (A) <- (..M, #Fail[Never]) -> (),
@@ -202,26 +209,28 @@ run = [A, E, B, N, M, L](
 	works    : (A, Int) <- (..N) -> Bool = (_ : A, _ : Int) -> Bool { #True() },
 ) <- (clock : #Clock) -> B {
 	@if(size > 0, (), panic("pools.run: 'size' must be greater than 0."))
-	pool = make(
+	pool = pool_of(
 		size,
 		patience.milliseconds,
 		clock.ticks,
 		clock.sleep,
-		() -> #Ok[A] | #Error[E] { catch(open) },
+		() -> Result[A, E] { catch(open) },
 		(item : A) { scopes.uncancellable(() { catch(() { close(item) }) |> (#Ok(_)) { () } }) },
 		works,
 	)
 	scopes.ensure(
 		() {
-			body(#Pool[A, E](use = [C, P](work : (A) <- (..P) -> C) <- (_ : #Fail[E | #Full]) -> C {
+			body(#Pool[A, E](use = [R, P](work : (A) <- (..P) -> R) <- (_ : #Fail[E | #Full]) -> R {
 				lend(
 					pool,
-					(opened : #Ok[A] | #Error[E]) -> A {
-						opened |> (#Ok(item)) { item } & (#Error(failure)) { raise(failure) }
-					},
+					results.or_raise,
 					work,
-					(is_over : Bool) -> C {
-						@if(is_over, panic("pools.use: the function that was given to 'run' has returned, so the pool is closed."), raise(#Full()))
+					(is_over : Bool) -> R {
+						@if(
+							is_over,
+							panic("pools.use: the function that was given to 'run' has returned, so the pool is closed."),
+							raise(#Full()),
+						)
 					},
 				)
 			}))

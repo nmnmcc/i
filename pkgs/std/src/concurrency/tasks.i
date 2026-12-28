@@ -1,31 +1,34 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-i-runtime-exception
 // See RUNTIME-EXCEPTION for the additional permission for your programs.
 
-// Tasks: functions that run at the same time. A task runs on one of the few threads of the program, and holds none while
-// it waits, so there can be as many tasks as memory holds. They can share any value, because values cannot change. They
-// share the services of their caller, such as its console and its log.
+// Tasks: functions that run at the same time. A task runs on one of the few threads of the program, and holds none
+// while it waits, so there can be as many tasks as memory holds. They can share any value, because values cannot
+// change. They share the services of their caller, such as its console and its log.
 //
 // Concurrency is structured: no task runs longer than the function that started it, or than the scope that it was
-// started in. When a task fails, or when its result is no longer wanted, the others are cancelled. A cancelled task ends
-// where it waits, such as in 'clock.sleep' or on a queue, and if it computes, where a function next calls itself. Who
-// cancels it waits until it has ended and has cleaned up.
+// started in. When a task fails, or when its result is no longer wanted, the others are cancelled. A cancelled task
+// ends where it waits, such as in 'clock.sleep' or on a queue, and if it computes, where a function next calls itself.
+// Who cancels it waits until it has ended and has cleaned up.
 //
-// A panic of any task stops the program, after every task has cleaned up. Nothing has to wait for the task to hear of it.
+// A panic of any task stops the program, after every task has cleaned up. Nothing has to wait for the task to hear of
+// it.
 //
-// A call of .NET in a region that ends with an 'OperationCanceledException' that no cancellation of i caused, such as at a
-// time limit of its own, ends the task as cancellation does, and nothing reports it if nothing waits for the task. A
-// region that makes such calls turns the exception into a failure.
+// A call of .NET in a region that ends with an 'OperationCanceledException' that no cancellation of i caused, such as
+// at a time limit of its own, ends the task as cancellation does, and nothing reports it if nothing waits for the task.
+// A region that makes such calls turns the exception into a failure.
+//
+//     (user, orders) = tasks.both(() { load_user(id) }, () { load_orders(id) })
 
 (
 	std/collections/arrays,
 	(#Scope) = std/concurrency/scopes,
-	(show) = std/core,
+	(if, show) = std/core,
 	(catch, raise) = std/failures,
 	(csharp) = std/languages,
 	(#None, #Some, Option) = std/options,
 	(#Error, #Ok) = std/results,
 	(#Clock) = std/system/clock,
-	time = std/system/time/time,
+	std/system/time/time,
 )
 
 (
@@ -55,9 +58,9 @@ using I.Runtime;
 // What the others are cancelled for: the first failure, the first result, or either.
 private enum Until { Failure, Result, End }
 
-// Runs the tasks 0 to 'count' - 1, at most 'concurrency' of them at the same time, passes their results to 'keep', and returns
-// when all of them have ended. The first failure reaches the caller, unless there is a result that was waited for. A task
-// can also decide before its end that the others are not needed, with the function that it receives.
+// Runs the tasks 0 to 'count' - 1, at most 'concurrency' of them at the same time, passes their results to 'keep', and
+// returns when all of them have ended. The first failure reaches the caller, unless there is a result that was waited
+// for. A task can also decide before its end that the others are not needed, with the function that it receives.
 private static async ValueTask Supervise<A>(
     long count, long concurrency, Until until, Func<long, Action, ValueTask<A>> task, Action<long, A> keep)
 {
@@ -117,18 +120,18 @@ private static async ValueTask Supervise<A>(
         ExceptionDispatchInfo.Throw(error);
 }
 
-public static async ValueTask<ImmutableArray<A>> Every<A>(long count, long concurrency, Func<long, ValueTask<A>> task)
+public static async ValueTask<ImmutableArray<A>> RunAll<A>(long count, long concurrency, Func<long, ValueTask<A>> task)
 {
     var results = new A[count];
     await Supervise(count, concurrency, Until.Failure, (index, _) => task(index), (index, result) => results[index] = result);
     return ImmutableCollectionsMarshal.AsImmutableArray(results);
 }
 
-public static async ValueTask<(A, B)> Pair<A, B>(Func<ValueTask<A>> first, Func<ValueTask<B>> second)
+public static async ValueTask<(A, B)> RunBoth<A, B>(Func<ValueTask<A>> first, Func<ValueTask<B>> second)
 {
     A a = default;
     B b = default;
-    await Every(2, 2, async index =>
+    await RunAll(2, 2, async index =>
     {
         if (index == 0) a = await first();
         else b = await second();
@@ -137,11 +140,12 @@ public static async ValueTask<(A, B)> Pair<A, B>(Func<ValueTask<A>> first, Func<
     return (a, b);
 }
 
-public static async ValueTask<A> Fastest<A>(long count, bool result, Func<long, Action, ValueTask<A>> task)
+// The result of one of the tasks, of which there is at least one: the first that returns one, if 'needsResult', and
+// otherwise the first that ends.
+public static async ValueTask<A> RunRace<A>(long count, bool needsResult, Func<long, Action, ValueTask<A>> task)
 {
-    if (count == 0) throw new ProgramStoppedException("tasks: there is no task in the race.");
     var winner = default(A);
-    await Supervise(count, count, result ? Until.Result : Until.End, task, (_, value) => winner = value);
+    await Supervise(count, count, needsResult ? Until.Result : Until.End, task, (_, value) => winner = value);
     return winner;
 }
 
@@ -203,7 +207,7 @@ public static (Func<ValueTask<A>>, Func<ValueTask>) Launch<A>(
 public static R Leave<R>() => throw new OperationCanceledException("A task was joined that had been cancelled.");
 
 // Cancels 'task' when 'wait' returns. If the task ends at the same time, its result counts, so that nothing is lost.
-public static async ValueTask<Option<A>> Within<A>(Func<ValueTask> wait, Func<ValueTask<A>> task)
+public static async ValueTask<Option<A>> RunWithin<A>(Func<ValueTask> wait, Func<ValueTask<A>> task)
 {
     var home = Bubble.Current;
     A result = default;
@@ -240,90 +244,108 @@ public static async ValueTask<Option<A>> Within<A>(Func<ValueTask> wait, Func<Va
 }
 
 --- i
-// A task that runs beside the code that started it.
-//
-// 'await' waits until it has ended and says how. 'join' waits and returns the result, or raises the failure; if the task
-// was cancelled, the one that joins it ends like it. 'cancel' cancels the task and returns when it has ended.
+
+// A #Task is a task that runs beside the code that started it.
 #Task = [A, E](
-	await  = () -> Exit[A, E],
-	join   = () <- (#Fail[E]) -> A,
+	// Waits until the task has ended, and says how it ended.
+	await = () -> Exit[A, E],
+	// Waits until the task has ended, and returns its result or raises its failure. A task that joins one that was
+	// cancelled ends like it.
+	join = () <- (#Fail[E]) -> A,
+	// Cancels the task, and returns when it has ended.
 	cancel = () -> (),
 )
 
-// How a task that was cancelled before its end has ended.
+// #Cancelled says that a task was cancelled before it ended.
 #Cancelled = ()
 
-// How a task has ended.
+// Exit is how a task has ended: with its result, with the failure that it raised, or cancelled.
 Exit = [A, E] #Ok[A] | #Error[E] | #Cancelled
 
-// Starts a task that runs until it ends or its scope does, whichever is first:
+// start starts a task that runs until it ends or the scope of the caller does, whichever is first:
 //
 //     scopes.run(() {
 //         _ = tasks.start(send_heartbeats)
 //         download()
 //     })
 //
-// A failure is kept for those who wait for the task. If none waits when it happens, it is also written to standard error;
-// a task that is to fail without a word catches its failures itself.
+// A failure is kept for those who wait for the task. If none waits when it happens, it is also written to standard
+// error; a task that is to fail without a word catches its failures itself.
 start = [A, E, N](body : () <- (..N, #Fail[E]) -> A) <- (scope : #Scope) -> #Task[A, E] {
 	(await, cancel) = launch(
 		() -> Exit[A, E] { catch(body) },
 		() -> Exit[A, E] { #Cancelled() },
 		(exit : Exit[A, E]) -> String {
-			exit |> (#Error(error)) { show(error) } & (_) { "" }
+			exit
+			|> (#Ok(_)) { "" }
+			 & (#Error(error)) { show(error) }
+			 & (#Cancelled()) { "" }
 		},
 		scope.adopt,
 	)
 	#Task(
 		await = await,
 		join = () <- (_ : #Fail[E]) -> A {
-			await() |> (#Ok(value)) { value } & (#Error(error)) { raise(error) } & (#Cancelled()) { leave[Never]() }
+			await()
+			|> (#Ok(value)) { value }
+			 & (#Error(error)) { raise(error) }
+			 & (#Cancelled()) { leave[Never]() }
 		},
 		cancel = cancel,
 	)
 }
 
-// Runs all the tasks at the same time, so they can wait for each other. The results are in the order of the tasks. The
-// first failure cancels the other tasks and is raised to the caller.
+// all runs all the tasks at the same time, so that they can wait for each other, and returns their results in the order
+// of the tasks. The first failure cancels the others and is raised to the caller. Because it starts every task at once,
+// use 'map' for many tasks of one kind.
 all = [A, N](tasks : Array[() <- (..N) -> A]) -> Array[A] {
 	count = arrays.length(tasks)
-	every(count, count, (index : Int) -> A { arrays.at(tasks, index)() })
+	run_all(count, count, (index) -> A { arrays.at(tasks, index)() })
 }
 
-// Runs 'count' copies of a task at the same time, such as the workers of a queue. A 'count' below 1 runs none.
+// replicate runs 'count' copies of 'task' at the same time, such as the workers of a queue, and returns their results.
+// A 'count' below 1 runs none.
 replicate = [A, N](count : Int, task : () <- (..N) -> A) -> Array[A] {
-	every(count, count, (_ : Int) -> A { task() })
+	run_all(count, count, (_) -> A { task() })
 }
 
-// Applies 'change' to the elements, at most 'concurrency' of them at the same time. The results are in the order of the
-// elements.
+// map applies 'change' to the elements, at most 'concurrency' of them at the same time, and returns the results in the
+// order of the elements. The first failure cancels the other tasks and is raised to the caller. A 'concurrency' below 1
+// stops the program.
 map = [A, B, N](items : Array[A], change : (A) <- (..N) -> B, concurrency : Int = 16) -> Array[B] {
-	concurrency > 0
-	|> (#True()) { every(arrays.length(items), concurrency, (index : Int) -> B { change(arrays.at(items, index)) }) }
-	 & (#False()) { panic("tasks.map: 'concurrency' must be greater than 0.") }
+	@if(concurrency > 0, (), panic("tasks.map: 'concurrency' must be greater than 0."))
+	run_all(arrays.length(items), concurrency, (index) -> B { change(arrays.at(items, index)) })
 }
 
-// Runs two tasks of different types at the same time.
+// both runs two tasks of different types at the same time, and returns their results. The first failure cancels the
+// other task and is raised to the caller.
 both = [A, B, N, M](first : () <- (..N) -> A, second : () <- (..M) -> B) -> (A, B) {
-	pair(first, second)
+	run_both(first, second)
 }
 
-// The result of the first task that returns one. The others are cancelled. If all fail, it raises the first failure.
-// There must be a task.
+// race returns the result of the first task that returns one, and cancels the others. If all fail, it raises the first
+// failure. Without a task, it stops the program.
 race = [A, N](tasks : Array[() <- (..N) -> A]) -> A {
-	fastest(arrays.length(tasks), #True(), (index : Int, _ : () -> ()) -> A { arrays.at(tasks, index)() })
+	@if(arrays.is_empty(tasks), panic("tasks.race: there is no task."), ())
+	run_race(arrays.length(tasks), needs_result = #True(), (index, _) -> A { arrays.at(tasks, index)() })
 }
 
-// The result, or the failure, of the task that ends first. The others are cancelled. There must be a task.
+// race_first returns the result, or raises the failure, of the task that ends first, and cancels the others. Without a
+// task, it stops the program.
 race_first = [A, N](tasks : Array[() <- (..N) -> A]) -> A {
-	contest(arrays.length(tasks), (index : Int, _ : () -> ()) -> A { arrays.at(tasks, index)() })
+	@if(arrays.is_empty(tasks), panic("tasks.race_first: there is no task."), ())
+	contest(arrays.length(tasks), (index, _) -> A { arrays.at(tasks, index)() })
 }
 
-// Runs a task for each number below 'count'. The result is that of the first that ends, or of the first that calls the
-// function that it receives, which cancels the others at once. 'queues.select' is made of this.
-contest = [A, N](count : Int, task : (Int, () -> ()) <- (..N) -> A) -> A { fastest(count, #False(), task) }
+// contest runs 'task' for each number below 'count'. The result is that of the first that ends, or of the first that
+// calls the function that it receives, which cancels the others at once. 'queues.select' is made of this. A 'count'
+// below 1 stops the program.
+contest = [A, N](count : Int, task : (Int, () -> ()) <- (..N) -> A) -> A {
+	@if(count > 0, (), panic("tasks.contest: there is no task."))
+	run_race(count, needs_result = #False(), task)
+}
 
-// The result of the task, or '#None' if it was cancelled because it did not end in time.
+// timeout returns the result of 'task', or '#None' if it was cancelled because it did not end within 'duration'.
 timeout = [A, N](duration : time.#Duration, task : () <- (..N) -> A) <- (clock : #Clock) -> Option[A] {
-	within(() { clock.sleep(duration.milliseconds) }, task)
+	run_within(() { clock.sleep(duration.milliseconds) }, task)
 }
