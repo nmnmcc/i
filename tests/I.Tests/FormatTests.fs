@@ -245,7 +245,26 @@ let layouts =
         ""
         ""
         "--- i"
-        "b = 2" ] ]
+        "b = 2" ]
+      "a ',' that an import gains or loses moves nothing after it",
+      [ "((#None,"
+        "#Some) = std/options, (print,) = std/system/console)"
+        "f = () {"
+        "  a = #Some(1)"
+        "  print(show((a, #None())))"
+        "}" ],
+      [ "("
+        "\t("
+        "\t\t#None,"
+        "\t\t#Some,"
+        "\t) = std/options,"
+        "\t(print) = std/system/console,"
+        ")"
+        ""
+        "f = () {"
+        "\ta = #Some(1)"
+        "\tprint(show((a, #None())))"
+        "}" ] ]
 
 let layoutNames = TheoryData<string>([| for name, _, _ in layouts -> name |])
 

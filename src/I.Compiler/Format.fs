@@ -393,8 +393,13 @@ let private blocks (nodes: List<Node>) =
                 nodes[opener + 1].Break <- true
                 nodes[closer].Break <- true
 
-/// A top-level definition that takes more than one line stands apart from its neighbors.
-let private spacing (from: int) (nodes: List<Node>) =
+/// A top-level definition that takes more than one line stands apart from its neighbors. 'first' is the token that the
+/// definitions start with, and not its index, which a ',' that 'lists' has added or removed before it would change.
+let private spacing (first: Node option) (nodes: List<Node>) =
+    let from =
+        match first with
+        | Some node -> nodes.FindIndex(fun other -> obj.ReferenceEquals(other, node))
+        | None -> nodes.Count
     let tokens = tokensOf nodes
     let mutable depth = 0
     let starts = List<int>()
@@ -418,11 +423,12 @@ let private reflow (imports: bool) (exports: bool) (lines: Line[]) : Line[] =
         if found.Count > 0 then
             statementsOnLines found
             let start = if first then header imports exports found else 0
+            let definitions = Seq.tryItem start found
             first <- false
             chains found
             lists found
             blocks found
-            spacing start found
+            spacing definitions found
         result.AddRange(linesOf (found, tail, blankEnd))
         code.Clear()
     for line in lines do
