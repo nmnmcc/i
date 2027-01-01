@@ -25,17 +25,18 @@ bin=$work/i/lib/i/bin
 if [[ $build = linux-* ]]; then
     strip -S "$bin/libi.a" "$bin/libexpand.a"
 else
-    /usr/bin/strip -S "$bin/libi.a" "$bin/libexpand.a"
+    # Apple strip rebuilds the archive indexes after ranlib has normalized them.
+    ZERO_AR_DATE=1 /usr/bin/strip -S "$bin/libi.a" "$bin/libexpand.a"
 fi
 cp VERSION "$work/i/"
 cp install.sh VERSION "$out/"
 archive=i-$build.tar.gz
 if [[ $(tar --version) == *"GNU tar"* ]]; then
-    owner=(--owner=0 --group=0 --numeric-owner)
+    metadata=(--owner=0 --group=0 --numeric-owner)
 else
-    owner=(--uid 0 --gid 0 --numeric-owner)
+    metadata=(--uid 0 --gid 0 --numeric-owner --no-xattrs)
 fi
-COPYFILE_DISABLE=1 tar "${owner[@]}" -czf "$out/$archive" -C "$work" i
+COPYFILE_DISABLE=1 tar "${metadata[@]}" -czf "$out/$archive" -C "$work" i
 cd "$out"
 for file in i-*.tar.gz; do
     printf '%s  %s\n' "$(checksum "$file")" "$file"

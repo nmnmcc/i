@@ -4,6 +4,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 build=$1
+# The package must reproduce even outside a Nix shell.
+unset ZERO_AR_DATE
 tools/package.sh dist "$build"
 python3 tools/check-release.py dist "$build"
 work=$(mktemp -d)

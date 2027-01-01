@@ -5,6 +5,9 @@
 set -eu
 sh build-aux/source.sh OPENSSL "$1" bin/openssl
 cd bin/openssl
+# OpenSSL records the build date in libcrypto. Use a fixed date when
+# the caller has not supplied one, so independent builds agree.
+export SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH:-0}"
 perl Configure --openssldir=/etc/ssl no-shared no-tests no-apps no-docs no-module no-dso no-engine \
     no-legacy no-comp no-zlib no-sock
 "$2" -s build_libs

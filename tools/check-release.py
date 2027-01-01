@@ -23,6 +23,8 @@ release = Path(sys.argv[1]).resolve()
 platform = sys.argv[2]
 with tarfile.open(release / f"i-{platform}.tar.gz") as archive:
     prefix = "i/lib/i/"
+    for entry in archive:
+        assert not any(".xattr." in key for key in entry.pax_headers), entry.name
     tools = {entry.name.removeprefix(prefix + "bin/") for entry in archive
              if entry.name.startswith(prefix + "bin/") and entry.isfile() and entry.mode & 0o111}
     assert tools == {"i", "ilsp", "pm"}, tools
