@@ -34,9 +34,9 @@ def finish(child, data=b"", status=0):
     return output.decode(), errors.decode().removesuffix("leaks: 0\n")
 
 
-def check(name, expected, message="", data=b""):
+def check(name, expected, message="", data=b"", status=0):
     with run(name) as child:
-        actual = finish(child, data)
+        actual = finish(child, data, status)
         assert actual == (expected, message), (name, actual)
     print("passed", name, flush=True)
 
@@ -135,6 +135,7 @@ with TemporaryDirectory() as folder:
     blocked()
     check("chunks", '(200000, #True())\n#Error("no more")\n(#True(), arrays.of("copy.bin"))\n"not found"\n"not found"\n')
     check("unawaited", '#Error("somebody waits")\n', 'A task failed, and nothing was waiting for it: "nobody waits"\n')
+    check("interrupt", "cleaned up\n", status=130)
     check("fifo", "arrays.of(1, 2, 3, 4, 0)\n")
     check("database", "#Some(100)\n#None()\n#Some(100)\n#Ok(())\nrefused\n")
     order = ", ".join(map(str, range(20)))

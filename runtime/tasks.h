@@ -28,6 +28,7 @@ struct Task {
 extern Task *i_current;
 uint64_t i_world(void);
 int64_t i_ticks(void);
+int i_pipe(int ends[2]);
 World *i_enter_clock(void);
 void i_leave_clock(World *previous);
 bool i_wait(Waiters *list, uint64_t world);

@@ -90,21 +90,9 @@ static int launch(Process *p, char *path, char **args, char **vars, char *dir) {
     int pipes[4][2] = {{-1, -1}, {-1, -1}, {-1, -1}, {-1, -1}};
     int code = 0;
     for (int j = p->grouped ? 0 : 3; j < 4; j++) {
-        if (pipe(pipes[j])) {
+        if (i_pipe(pipes[j])) {
             code = errno;
             goto done;
-        }
-        for (int k = 0; k < 2; k++) {
-            int fd = pipes[j][k];
-            if (fd < 3) {
-                pipes[j][k] = fcntl(fd, F_DUPFD, 3);
-                close(fd);
-                fd = pipes[j][k];
-            }
-            if (fd < 0 || fcntl(fd, F_SETFD, FD_CLOEXEC) < 0) {
-                code = errno;
-                goto done;
-            }
         }
     }
     p->pid = fork();

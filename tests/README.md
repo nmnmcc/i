@@ -37,7 +37,8 @@ export PKG_CONFIG_PATH="$(brew --prefix libpq)/lib/pkgconfig:$(brew --prefix mar
   run the CLI in temporary projects. They cover compiler replacement, cache eviction, package locks, compile-time reads,
   coverage, isolated outputs and cancellation.
 - [http_client.py](http_client.py) runs a separate HTTP peer. [process.py](process.py) exercises
-  streams, task scheduling, SQLite writers and shutdown. The last program opens many connections.
+  streams, task scheduling, SQLite writers and shutdown. The [interrupt test](process/interrupt.i) delivers
+  a signal on a C thread while the scheduler waits. The last program opens many connections.
   Allow 30 seconds before starting another network test on that host.
 
 ## Running a subset

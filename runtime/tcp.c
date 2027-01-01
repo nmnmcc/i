@@ -116,9 +116,7 @@ static void *resolve(void *data) {
 static struct addrinfo *lookup(const char *host, int port, int ms) {
     if (numeric(host)) return addresses(host, port, true);
     int pair[2];
-    if (pipe(pair)) return NULL;
-    fcntl(pair[0], F_SETFD, FD_CLOEXEC);
-    fcntl(pair[1], F_SETFD, FD_CLOEXEC);
+    if (i_pipe(pair)) return NULL;
     Lookup *q = calloc(1, sizeof *q + strlen(host) + 1);
     if (!q) abort();
     atomic_init(&q->references, 2);

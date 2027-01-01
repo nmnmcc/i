@@ -10,6 +10,7 @@
 	std/concurrency/tasks,
 	(show) = std/core,
 	std/data/strings,
+	(#Some) = std/options,
 	(#Clock, elapsed, virtual) = std/system/clock,
 	std/system/console,
 	std/testing,
@@ -27,6 +28,7 @@
 	a_callback_in_another_task_can_hold_a_state,
 	a_callback_in_another_task_can_sleep,
 	the_clock_of_the_computer_runs,
+	overdue_timers_wake_in_order,
 )
 
 // Calls a function of another task and waits for it to signal that it has started.
@@ -221,5 +223,25 @@ the_clock_of_the_computer_runs = () {
 		testing.check(took.milliseconds >= 19, "A sleep of 20 ms took " <> show(took.milliseconds) <> " ms.")
 		now = clock.now()
 		testing.check(now > 1700000000000, "The clock shows " <> show(now) <> " ms, a time before 2023.")
+	})
+}
+
+// A synchronous foreign call can keep the scheduler busy past both deadlines.
+// Start the earlier timer first so that a delay can only widen the gap.
+overdue_timers_wake_in_order = () {
+	testing.real(() <- (clock : #Clock) {
+		order = queues.unbounded[Int]()
+		sleep = (delay : Int) {
+			elsewhere((started) {
+				started()
+				clock.sleep(delay)
+				order.offer(delay)
+			})
+		}
+		sleep(5)
+		sleep(10)
+		work()
+		testing.equal(order.take(), #Some(5))
+		testing.equal(order.take(), #Some(10))
 	})
 }

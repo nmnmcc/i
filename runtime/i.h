@@ -346,7 +346,7 @@ void i_report(I panic);    // writes a panic to standard error, and borrows it
 
 // Set when the task that runs should let another one run, or has been cancelled. Every function that can come to call
 // itself asks at its start: 'if (I_UNLIKELY(i_asked) && !i_answer()) { drop what it owns; return 0; }'.
-extern volatile int i_asked;
+extern _Atomic int i_asked;
 bool i_answer(void); // returns false if the function is to be left
 
 // ---- Patterns [4.16] ----
