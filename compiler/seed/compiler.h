@@ -43,18 +43,8 @@ static inline bool same(Text a, Text b) { return a == b || (a && b && !strcmp(a,
 
 bool ends(Text s, Text suffix);
 
-// Unsaved editor documents shadow disk files in an analysis process.
-typedef struct Source {
-    Text file, text, uri;
-    int version;
-    struct Source *next;
-} Source;
-
-extern Source *documents;
-Source *document(Text file);
 Text read_file(Text file);
 bool exists(Text file);
-int command(const char *const *args, Text directory, Text *output);
 
 typedef struct {
     char *data;
@@ -78,7 +68,6 @@ void *grow(void *old, int n, size_t width);
     } while (0)
 #define each(i, v) for (int i = 0; i < (v).len; i++)
 typedef VECTOR(Text) Names;
-extern Names *observed;
 
 typedef struct {
     Place place;
@@ -120,8 +109,6 @@ typedef VECTOR(Token) Tokens;
 Tokens scan(Text file, Text source);
 Tokens partial_tokens(Text file, Text source);
 Tokens written(Text file, Text source);
-Text format_source(Text file, Text source);
-int format_files(int argc, char **argv);
 typedef VECTOR(uint16_t) Units;
 uint32_t string_point(Text *cursor, Place at);
 Units unescape(Token token);
@@ -168,11 +155,9 @@ struct Node {
     Kind numeric;
     Token token;
     Text name, label, parameter;
-    Place *key_place;
     Rest rest;
     Nodes parts, needs, arguments, references;
     Names parameters;
-    Node **variables;
     Names *exposed;
     Node *annotation, *guard, *fallback;
     Node *binding, *value, *owner, *inferred, *expanded, *statement;
@@ -192,7 +177,7 @@ Node *binary(Form form, Token t, Node *a, Node *b);
 
 typedef struct {
     Token origin;
-    Place alias_place, path_place;
+    Place path_place;
     Text path, alias;
     Names names, mentions;
     Tokens sites;
@@ -208,28 +193,16 @@ struct Scope {
     Scope *outer;
     Nodes bindings;
     Names parameters;
-    Node **variables;
     Node *fn;
     Program *implicit;
 };
 
-// Locations survive expansion and recovery, even when a macro or an
-// erroneous statement no longer occurs in the final syntax tree.
-typedef struct {
-    Place site;
-    Node *target;
-    Text name;
-    bool declaration;
-} Mention;
-
 struct Module {
-    Text path, file, source, code;
-    Names expansions, libraries, lines;
+    Text path, file, source;
+    Names libraries;
     Imports imports;
-    VECTOR(Mention) mentions;
-    Nodes written;
-    Tokens exported;
     Names exports, open;
+    VECTOR(Place) export_sites;
     Node *body;
     Scope scope;
     bool loaded, declared, resolved, damaged;
@@ -249,7 +222,7 @@ typedef struct {
 } Package;
 
 struct Program {
-    Text library, cache, toolchain;
+    Text library;
     Problems errors;
     VECTOR(Package *) packages;
     Package *project;
@@ -259,7 +232,6 @@ struct Program {
     Module *main, *runner, *host, *prelude, *foundation, *testing;
     Node *unused;
     int constructors;
-    unsigned expansion_seconds;
     Nodes globals;
     bool coverage, resolver;
     VECTOR(Point) points;
@@ -274,30 +246,13 @@ void print_errors(Program *program);
 bool invalid_reference(Node *statement);
 int package_graph(Text root, Text *output);
 Package *package_of(Program *p, Text path);
-int cli(int argc, char **argv);
+int bootstrap(Text input, Text output, bool publish);
 Node *annotation(Program *p, Module *m, Text source);
 void parse(Module *m, Text source);
 void parse_tokens(Module *m, Tokens tokens);
-Text source_line(Module *m, int line);
-Text comment_above(Module *m, int line);
-Text module_comment(Module *m);
-Node *definition_of(Module *m, Text name);
-Node *union_of(Module *m, Text name);
 Node *parse_statements(Text source);
 void tests(Program *p);
-void prepare_cache(Program *p, Text root);
-Text c_compiler(void);
-Text program_key(Program *p, Text source, bool release);
-Text expansion_key(Text program, Text inputs);
-void cache_executable(Text executable, Text path);
-bool reuse(Text from, Text to);
-void test_codes(Program *p, Text root, bool release);
-void expansion_inputs(Module *m, Text directory, Text path, Text value);
 void load(Program *p, Text input, bool tests);
-void watch_tests(void);
-void watch_ready(void);
-void watch_input(Text path, bool package);
-void list_files(Text dir, Names *files, bool formatting);
 Node *lookup(Scope *scope, Text name);
 Names position_names(Node *patterns);
 int *destinations(Node *input, Names names, Node *args);

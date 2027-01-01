@@ -25,7 +25,6 @@ Node *binary(Form form, Token t, Node *a, Node *b) {
 typedef struct {
     Tokens tokens;
     int pos, depth;
-    Module *module;
 } Parser;
 
 static Token token(Parser *p, int i) { return p->tokens.items[i < p->tokens.len ? i : p->tokens.len - 1]; }
@@ -106,20 +105,17 @@ static Node *keys(Parser *p, Form mode, bool branch);
 static Node *expression(Parser *p, int min);
 static Node *block(Parser *p, bool file);
 
-static Names parameters(Parser *p, Node ***sites) {
+static Names parameters(Parser *p) {
     Names names = {0};
-    Nodes variables = {0};
     if (take(p, "[")) {
         do {
             Token t = type_name(p);
             if (t.text[0] == '#' || index_of(names, t.text) >= 0)
                 error(t.at, "4.2", "Invalid or repeated type parameter.");
             push(names, t.text);
-            if (documents) push(variables, node(NAMED, t, t.text));
         } while (take(p, ",") && !is(p, "]"));
         expect(p, "]");
     }
-    *sites = variables.items;
     return names;
 }
 
@@ -143,8 +139,7 @@ static bool starts_function(Parser *p, int pos, bool in_type) {
 
 static Node *type_with(Parser *p, int min, bool result) {
     enter(p);
-    Node **variables;
-    Names params = parameters(p, &variables);
+    Names params = parameters(p);
     Token t = peek(p, 0);
     Node *x;
     bool arrow = starts_function(p, p->pos, true);
@@ -184,9 +179,7 @@ static Node *type_with(Parser *p, int min, bool result) {
                 error(t.at, "4.2", "Incorrect number of type arguments.");
             each (i, application->arguments)
                 if (!application->arguments.items[i]) error(t.at, "4.2", "Expected a written type argument.");
-            if (documents && p->module) push(p->module->written, x);
             x = substitute(x, (Substitution) {x->parameters, application->arguments});
-            x->variables = NULL;
             x->parameters = (Names) {0};
         } else
             arguments(p, x);
@@ -203,10 +196,7 @@ static Node *type_with(Parser *p, int min, bool result) {
         Node *y = type_with(p, prec, result);
         x = binary(same(op.text, "|") ? CHOICE : same(op.text, "-") ? EXCEPT : BOTH, op, x, y);
     }
-    if (params.len) {
-        x->parameters = params;
-        x->variables = variables;
-    }
+    if (params.len) x->parameters = params;
     p->depth--;
     return x;
 }
@@ -271,10 +261,6 @@ static Node *keys(Parser *p, Form mode, bool branch) {
         item->rest = rest;
         item->label = label;
         item->parameter = parameter;
-        if (documents && (parameter || label)) {
-            item->key_place = alloc(sizeof(Place));
-            *item->key_place = start.at;
-        }
         if (mode != KEYS && take(p, "=")) {
             if (mode == BIND)
                 item->fallback = expression(p, 0);
@@ -294,7 +280,7 @@ static Node *keys(Parser *p, Form mode, bool branch) {
 
 static Node *function(Parser *p) {
     Node *fn = node(FUNCTION, peek(p, 0), NULL);
-    fn->parameters = parameters(p, &fn->variables);
+    fn->parameters = parameters(p);
     do {
         Token start = peek(p, 0);
         Node *branch = unary(BRANCH, start, keys(p, BIND, true));
@@ -477,7 +463,7 @@ static bool group(Parser *p) {
 void parse(Module *m, Text source) { parse_tokens(m, scan(m->file, source)); }
 
 void parse_tokens(Module *m, Tokens tokens) {
-    Parser parser = {.tokens = tokens, .module = m}, *p = &parser;
+    Parser parser = {.tokens = tokens}, *p = &parser;
     bool imports = false;
     if (group(p))
         for (int i = p->pos; i < peek(p, 0).close; i++)
@@ -509,7 +495,6 @@ void parse_tokens(Module *m, Tokens tokens) {
                 last = name(p, false, false).text;
                 im.path = fmt("%s/%s", im.path, last);
             } while (is(p, "/"));
-            im.alias_place = im.alias ? im.origin.at : peek(p, -1).at;
             if (!im.alias) im.alias = last;
             push(m->imports, im);
             if (!take(p, ",")) break;
@@ -529,7 +514,7 @@ void parse_tokens(Module *m, Tokens tokens) {
             }
             if (index_of(m->exports, t.text) >= 0) error(t.at, "3.14", "Repeated export '%s'.", t.text);
             push(m->exports, t.text);
-            if (documents) push(m->exported, t);
+            push(m->export_sites, t.at);
             if (!take(p, ",")) break;
         }
         expect(p, ")");

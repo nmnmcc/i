@@ -7,10 +7,12 @@
   perl,
   tzdata,
   sourceCommit ? null,
+  bootstrapCompiler ? null,
 }:
 
 let
   platform = clangStdenv.hostPlatform;
+  fromSource = bootstrapCompiler == null;
   cc = "${clangStdenv.cc}/bin/clang";
   lines = lib.splitString "\n" (builtins.readFile ../build-aux/sources);
   archives = builtins.filter (line: line != "" && !(lib.hasPrefix "#" line)) lines;
@@ -52,7 +54,12 @@ clangStdenv.mkDerivation (finalAttrs: {
       ../THIRD-PARTY-NOTICES.md
       ../SPEC.md
       ../VERSION
-      (sources ../compiler)
+      (
+        if fromSource then
+          sources ../compiler
+        else
+          lib.fileset.difference (sources ../compiler) (lib.fileset.maybeMissing ../compiler/seed)
+      )
       (sources ../runtime)
       (sources ../pkgs)
       (sources ../tools/pm)
@@ -72,11 +79,17 @@ clangStdenv.mkDerivation (finalAttrs: {
     "PREFIX=$(out)"
     "MUSL=${if platform.isMusl then "yes" else "no"}"
   ]
+  ++ lib.optional (!fromSource) "BOOTSTRAP=${lib.getExe bootstrapCompiler}"
   ++ lib.optional platform.isLinux "ZONEINFO=${tzdata}/share/zoneinfo"
   ++ lib.optionals platform.isGnu [
     "STATIC_LIBC=yes"
     "STATIC_LIBDIR=${clangStdenv.cc.libc.static}/lib"
   ];
+
+  # The previous compiler is a build input only.
+  disallowedReferences = lib.optional (!fromSource) bootstrapCompiler;
+  doCheck = true;
+  checkTarget = "reproduce";
 
   doInstallCheck = true;
   installCheckPhase = ''

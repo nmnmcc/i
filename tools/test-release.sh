@@ -14,7 +14,8 @@ make -s -j"${JOBS:-8}" test
 
 # Start again with only the installed executable. Both builds must
 # produce the same C for the compiler.
-cp bin/bootstrap/second.c "$work/installed.c"
+cp bin/bootstrap/installed.c bin/bootstrap/installed-service.c "$work/"
 unset I_COMPILER
 make -s -j"${JOBS:-8}" BOOTSTRAP="$work/i/bin/i" bootstrap
 cmp "$work/installed.c" bin/bootstrap/second.c
+cmp "$work/installed-service.c" bin/compiler/service.c

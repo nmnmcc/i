@@ -137,7 +137,6 @@ static Module *imported(Resolver r, Text alias) {
 // Remember uses before expansion. Even a name that a macro discards counts.
 static void mention(Resolver r, Node *target, Text name, bool construct, Place site) {
     target->used = true;
-    if (documents) push(r.m->mentions, ((Mention) {site, target, name, false}));
     if (target->statement && r.statement) push(r.statement->references, target);
     if (target->module == r.m) {
         if (target->statement && !r.statement) target->mentioned = true;
@@ -216,25 +215,10 @@ bool need_parameter(Node *t, Text name) {
     return false;
 }
 
-// Keep type parameters out of the value scope. The editor still needs
-// a distinct definition for each binder, including shadowed parameters.
-static void bind_types(Resolver r, Scope *scope, Node *x) {
-    scope->parameters = x->parameters;
-    scope->variables = x->variables;
-    if (scope->variables)
-        each (i, scope->parameters) {
-            Node *name = scope->variables[i];
-            name->module = r.m;
-            name->owner = x;
-            push(r.m->mentions, ((Mention) {at(name), name, name->name, true}));
-        }
-}
-
 static void resolve_type(Resolver r, Scope *outer, Node *t) {
     if (!t) return;
     if (t->form == INSERT) error(at(t), "7.2", "An insertion requires a template.");
-    Scope scope = {.outer = outer};
-    bind_types(r, &scope, t);
+    Scope scope = {.outer = outer, .parameters = t->parameters};
     if (t->form == NAMED) {
         if (same(t->name, "Bytes")) {
             Node *bytes = lookup(&scope, "Bytes");
@@ -244,13 +228,6 @@ static void resolve_type(Resolver r, Scope *outer, Node *t) {
         static Text atoms[] = {"Any",   "Data",  "Never",        "Int",    "Float", "String",
                                "Array", "Bytes", "ByteSequence", "Handle", NULL};
         bool known = parameter(&scope, t->name);
-        if (known && documents)
-            for (Scope *s = &scope; s; s = s->outer) {
-                int pos = index_of(s->parameters, t->name);
-                if (pos < 0) continue;
-                if (s->variables) push(r.m->mentions, ((Mention) {at(t), s->variables[pos], t->name, false}));
-                break;
-            }
         for (int i = 0; atoms[i]; i++)
             if (same(atoms[i], t->name)) known = true;
         if (!known) {
@@ -288,7 +265,6 @@ static void declare(Resolver r, Scope *scope, Node *x, Node *value) {
         if (x->name[0] == '_') return;
         if (local(scope, x->name)) error(at(x), "3.10", "Repeated definition of '%s'.", x->name);
         push(scope->bindings, x);
-        if (documents) push(r.m->mentions, ((Mention) {at(x), x, x->name, true}));
         x->owner = scope->fn;
         x->module = r.m;
         if (scope == &r.m->scope) {
@@ -362,10 +338,8 @@ static Text qualify(void *context, Text name, Place site) {
 }
 
 static Node *quotation(Resolver r, Scope *scope, Node *x, bool hygienic) {
-    if (documents) push(r.m->written, x);
     NamesInScope at_call = {r, scope};
-    Writing w = {
-        .hygienic = hygienic, .qualify = qualify, .context = &at_call, .module = documents ? r.m : NULL, .owner = x};
+    Writing w = {.hygienic = hygienic, .qualify = qualify, .context = &at_call};
     Syntax *syntax = syntax_expression(w, x);
     return quote_syntax(r.p, x->token, syntax);
 }
@@ -396,10 +370,6 @@ static void macro_arguments(Resolver r, Scope *scope, Node *x) {
     if (!target->global || !fn || (fn->form != FUNCTION && fn->form != FOREIGN))
         error(at(x), "7.1", "A compile-time call requires a top-level function.");
     earlier(x, target);
-    if (documents) {
-        each (i, x->arguments) push(r.m->written, x->arguments.items[i]);
-        push(r.m->written, args);
-    }
     Node *type = target->annotation;
     Node *params = type && type->form == ARROW ? part(type, 0) : fn->form == FUNCTION ? part(part(fn, 0), 0) : NULL;
     if (x->arguments.len && !fn->parameters.len && !(type && type->parameters.len)) {
@@ -440,7 +410,6 @@ static void macro_arguments(Resolver r, Scope *scope, Node *x) {
         if (arg->form != FROZEN && takes_syntax(param)) {
             Node *value = quotation(r, scope, arg, false);
             value->label = arg->label;
-            value->key_place = arg->key_place;
             part(args, i) = value;
         }
     }
@@ -466,10 +435,9 @@ static void expression(Resolver r, Scope *scope, Node *x) {
     }
     case FUNCTION: {
         Scope *fn = nested(scope, x);
-        bind_types(r, fn, x);
+        fn->parameters = x->parameters;
         if (!fn->parameters.len && x->binding && x->binding->annotation) {
             fn->parameters = x->binding->annotation->parameters;
-            fn->variables = x->binding->annotation->variables;
         }
         each (i, x->parts) {
             Node *branch = part(x, i);
@@ -507,7 +475,6 @@ static void expression(Resolver r, Scope *scope, Node *x) {
         Node *value = quotation(r, scope, part(x, 0), true);
         value->point = x->point;
         value->label = x->label;
-        value->key_place = x->key_place;
         value->rest = x->rest;
         *x = *value;
         expression(r, scope, x);
@@ -681,9 +648,7 @@ static void resolve_call(Resolver r, Pending call) {
     Node *value = evaluate_call(r.p, r.m, x);
     value->point = x->point;
     value->definitions = x->definitions;
-    value->key_place = x->key_place;
     value->label = x->label;
-    value->key_place = x->key_place;
     value->rest = x->rest;
     *x = *value;
     if (x->form != FROZEN && !value->definitions) expression(r, call.scope, x);

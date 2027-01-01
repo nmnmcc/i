@@ -44,6 +44,7 @@ languages and [`AGENTS.md`](../AGENTS.md).
 Every i example in these documents is compiled and formatted by the tests of the repository. An example leaves out what
 does not concern its point, such as the module comment and the license header.
 
-The tests also check what a tool can decide: that each module of the packages, the package manager, and the examples
-has a module comment, that each of their exports has a doc comment that begins with its name, and that no import repeats
-what the module has. The rest is for review.
+The [inspection program](../tests/inspection) checks the compiler, tools, packages, examples and test helpers.
+Each source module needs a module comment. A doc comment starts with the exported name it describes. Constructors
+can share the comment of their union. The program also checks for redundant imports. It skips test modules.
+The rest is for review.

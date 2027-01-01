@@ -9,8 +9,8 @@
 #include <mach-o/dyld.h>
 #endif
 
-// A checkout built by Make has the seed's configuration. The default
-// also lets an installed compiler build a stand-alone compiler project.
+// Make supplies the host configuration for both generations. An installed
+// compiler can also build the project separately with the defaults.
 #if __has_include("../../bin/compiler/config.h")
 #include "../../bin/compiler/config.h"
 #endif

@@ -30,8 +30,6 @@ static void tree(Node *x) {
 
 static void module(Text file, Text source) {
     Module m = {.file = file};
-    documents = alloc(sizeof *documents);
-    documents->file = file;
     parse(&m, source);
     each (i, m.imports) {
         Import im = m.imports.items[i];
@@ -45,7 +43,7 @@ static void module(Text file, Text source) {
     }
     each (i, m.exports) {
         Text name = m.exports.items[i];
-        Place site = m.exported.items[i].at;
+        Place site = m.export_sites.items[i];
         printf("export %d %d %s %d\n", site.line, site.column, name, index_of(m.open, name) >= 0);
     }
     tree(m.body);
@@ -214,7 +212,6 @@ int main(int argc, char **argv) {
         else
             inspect(argv[1], argv[i]);
         report = NULL;
-        documents = NULL;
         reset();
     }
     return ferror(stdout) != 0;

@@ -29,7 +29,7 @@ endif
 endif
 WARNINGS = -Wall -Wextra -Werror -Wno-unused-parameter
 FLAGS = -std=gnu11 -D_GNU_SOURCE -D_DARWIN_C_SOURCE -ffunction-sections -fdata-sections $(WARNINGS) $(CPPFLAGS) $(CFLAGS)
-COMPILER := $(patsubst compiler/native/%.c,bin/compiler/%.o,$(wildcard compiler/native/*.c)) bin/runtime/float_text.o
+SEED_OBJECTS := $(patsubst compiler/seed/%.c,bin/bootstrap/obj/%.o,$(wildcard compiler/seed/*.c)) bin/runtime/float_text.o bin/toml.o
 RUNTIME := $(patsubst runtime/%.c,bin/runtime/%.o,$(wildcard runtime/*.c))
 
 PM := $(shell find tools/pm/src pkgs/std/src -type f ! -name '*_test.*')
@@ -41,7 +41,7 @@ SEED = bin/bootstrap/bin/i
 .PHONY: all clean test install
 all: bin/i bin/pm bin/ilsp
 
-bin/compiler/%.o: compiler/native/%.c compiler/native/compiler.h compiler/native/syntax.h
+bin/bootstrap/obj/%.o: compiler/seed/%.c compiler/seed/compiler.h compiler/seed/syntax.h
 	@mkdir -p $(@D)
 	$(CC) $(FLAGS) -c $< -o $@
 
@@ -67,10 +67,10 @@ bin/compiler/config.h: VERSION Makefile FORCE
 .PHONY: FORCE
 FORCE:
 
-bin/compiler/driver.o: bin/compiler/config.h compiler/src/driver/foreground.h
-bin/compiler/driver.o: CPPFLAGS += -include bin/compiler/config.h
-bin/compiler/project.o: bin/toml/src/tomlc17.h
-bin/compiler/project.o: CPPFLAGS += -Ibin/toml/src
+bin/bootstrap/obj/driver.o: bin/compiler/config.h
+bin/bootstrap/obj/driver.o: CPPFLAGS += -include bin/compiler/config.h
+bin/bootstrap/obj/project.o: bin/toml/src/tomlc17.h
+bin/bootstrap/obj/project.o: CPPFLAGS += -Ibin/toml/src
 
 bin/libcrypto.a: build-aux/tls.sh build-aux/source.sh build-aux/sources
 	+CC="$(CC)" sh build-aux/tls.sh "$(OPENSSL_SOURCE)" "$(MAKE)"
@@ -116,9 +116,8 @@ bin/libmpdec.a: $(addprefix bin/mpdecimal/,$(addsuffix .o,$(MPDECIMAL)))
 	$(AR) rcs $@.tmp $^
 	mv -f $@.tmp $@
 
-bin/runtime/testing.o bin/compiler/cache.o: runtime/digest.h
-bin/compiler/cache.o: compiler/src/driver/cache_files.h
-bin/compiler/read.o $(RUNTIME): runtime/float_text.h
+bin/runtime/testing.o: runtime/digest.h
+bin/bootstrap/obj/read.o $(RUNTIME): runtime/float_text.h
 ifdef ZONEINFO
 bin/runtime/calendar.o: CPPFLAGS += -DI_ZONEINFO='"$(ZONEINFO)"'
 endif
@@ -193,9 +192,8 @@ bin/libexpand.a: bin/compiler/bridge.o
 bin/runtime/client.o bin/runtime/http.o bin/runtime/http2.o bin/runtime/http1.o bin/runtime/websocket.o bin/runtime/tls.o: CPPFLAGS += -Ibin/nghttp2/lib/includes -Ibin/openssl/include
 bin/runtime/client.o bin/runtime/http.o bin/runtime/http2.o bin/runtime/http1.o bin/runtime/websocket.o bin/runtime/tls.o: bin/libnghttp2.a bin/libssl.a
 ifneq ($(shell uname),Darwin)
-bin/runtime/testing.o bin/runtime/hashes.o bin/compiler/cache.o: bin/libcrypto.a
-bin/runtime/testing.o bin/runtime/hashes.o bin/compiler/cache.o: CPPFLAGS += -Ibin/openssl/include
-CRYPTO = bin/libcrypto.a -ldl -pthread
+bin/runtime/testing.o bin/runtime/hashes.o: bin/libcrypto.a
+bin/runtime/testing.o bin/runtime/hashes.o: CPPFLAGS += -Ibin/openssl/include
 endif
 
 # Start from a compatible i executable when requested. The source
@@ -206,9 +204,9 @@ SEED_PM := bin/bootstrap/bin/pm
 REFERENCE := bin/relations bin/reference
 $(SEED): $(STAGE0)
 
-bin/bootstrap/seed: $(COMPILER) bin/toml.o bin/libcrypto.a Makefile
+bin/bootstrap/seed: $(SEED_OBJECTS) Makefile
 	mkdir -p $(@D)
-	$(CC) $(LDFLAGS) $(CFLAGS) $(COMPILER) bin/toml.o $(CRYPTO) -lm -o $@.tmp
+	$(CC) $(LDFLAGS) $(CFLAGS) $(SEED_OBJECTS) -lm -o $@.tmp
 	mv -f $@.tmp $@
 else
 STAGE0 := $(BOOTSTRAP)
@@ -224,11 +222,11 @@ $(SEED): FORCE
 	@for name in $(notdir $(ARCHIVES)) openssl toml; do ln -sfn ../../$$name $(@D)/$$name; done
 	@if ! cmp -s "$(STAGE0)" $@; then cp -L "$(STAGE0)" $@.tmp && mv -f $@.tmp $@; fi
 
-bin/bootstrap/bin/pm: $(SEED) $(ARCHIVES) $(PM) tools/pm/i.toml compiler/graph.i compiler/foundation.i
+bin/bootstrap/bin/pm: $(SEED) $(ARCHIVES) $(PM) tools/pm/i.toml compiler/seed/graph.i compiler/foundation.i
 	rm -rf bin/bootstrap/graph
 	mkdir -p bin/bootstrap/graph
 	cp -R tools/pm/src tools/pm/i.toml bin/bootstrap/graph/
-	cp compiler/graph.i bin/bootstrap/graph/src/main.i
+	cp compiler/seed/graph.i bin/bootstrap/graph/src/main.i
 	I_CACHE=off $(SEED) build -o $(@D) bin/bootstrap/graph
 
 SELF_CC = CC="$(CC)"
@@ -263,24 +261,33 @@ bin/ilsp: bin/i $(EDITOR)
 bin/inspection: bin/i $(EDITOR) tests/inspection/i.toml $(wildcard tests/inspection/src/*.i)
 	I_CACHE=off I_COMPILER_LEAKS=1 bin/i publish -o bin tests/inspection
 
-bin/relations bin/reference: bin/%: tests/%.c $(filter-out bin/compiler/main.o,$(COMPILER)) bin/toml.o bin/libcrypto.a
-	$(CC) $(FLAGS) $(LDFLAGS) -Icompiler/native $< $(filter-out bin/compiler/main.o,$(COMPILER)) bin/toml.o $(CRYPTO) -lm -o $@.tmp
+bin/relations bin/reference: bin/%: tests/%.c $(filter-out bin/bootstrap/obj/main.o,$(SEED_OBJECTS))
+	$(CC) $(FLAGS) $(LDFLAGS) -Icompiler/seed $^ -lm -o $@.tmp
 	mv -f $@.tmp $@
 
-# Compare the C before the platform linker can add timestamps or build IDs.
-.PHONY: bootstrap
-bootstrap: all
+# Compare both translation units with the second generation, before
+# the platform linker can add timestamps or build IDs.
+define compare_output
+I_COMPILER_LEAKS=1 $(1) emit compiler > bin/bootstrap/$(2).c
+cmp bin/bootstrap/second.c bin/bootstrap/$(2).c
+I_COMPILER_LEAKS=1 $(1) emit bin/bootstrap/service > bin/bootstrap/$(2)-service.c
+cmp bin/compiler/service.c bin/bootstrap/$(2)-service.c
+endef
+
+.PHONY: reproduce bootstrap
+reproduce: all
 	cmp bin/i2 bin/i
-	I_COMPILER_LEAKS=1 bin/i1 emit compiler > bin/bootstrap/first.c
+	I_COMPILER_LEAKS=1 bin/i emit compiler > bin/bootstrap/second.c
+	$(call compare_output,bin/i1,first)
 ifdef SEED_PM
-	$(SEED) emit compiler > bin/bootstrap/seed.c
-	cmp bin/bootstrap/seed.c bin/bootstrap/first.c
+	$(call compare_output,$(SEED),seed)
 endif
-	I_COMPILER_LEAKS=1 "$${I_COMPILER:-bin/i}" emit compiler > bin/bootstrap/second.c
-	cmp bin/bootstrap/first.c bin/bootstrap/second.c
-	I_COMPILER_LEAKS=1 $(if $(SEED_PM),$(SEED),bin/i1) emit bin/bootstrap/service > bin/bootstrap/service.c
-	cmp bin/compiler/service.c bin/bootstrap/service.c
+ifdef I_COMPILER
+	$(call compare_output,"$$I_COMPILER",installed)
+endif
 	I_COMPILER_LEAKS=1 bin/i fmt --check compiler
+
+bootstrap: reproduce
 	bin/i run tests/run/hello.i > bin/bootstrap/hello.out
 	cmp tests/run/hello.out bin/bootstrap/hello.out
 	I_CACHE=off bin/i run examples/languages > bin/bootstrap/languages.out

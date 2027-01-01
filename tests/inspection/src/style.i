@@ -77,7 +77,8 @@ check = (f : #File, prelude : #Module) -> Int {
 // run checks source modules using the same comment rules as hover.
 run = () -> Int {
 	prelude = read("pkgs/std/src/prelude.i").module
-	paths = arrays.flat_map(arrays.of("pkgs", "examples", "tools"), (root) { packages.sources(root, #True()) })
+	roots = arrays.of("compiler", "examples", "pkgs", "tests/frontend", "tests/inspection", "tools")
+	paths = arrays.flat_map(roots, (root) { packages.sources(root, #True()) })
 	files = arrays.filter(paths, (path) { not(strings.ends_with(path, "_test.i")) })
 	errors = arrays.sum(arrays.map(files, (path) { check(read(path), prelude) }))
 	print("Checked documentation and imports of " <> show(arrays.length(files)) <> " modules, " <> show(errors) <> " errors")

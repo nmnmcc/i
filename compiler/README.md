@@ -111,16 +111,17 @@ the emitter itself, so it can reproduce its own C translation unit.
 
 `make -j8` builds the toolchain from source in three stages.
 
-1. Clang builds the [seed](native) in `bin/bootstrap/bin`. The seed builds the package manager with
-   a [small entry point](graph.i) that reads a dependency graph. This step needs no user macros.
+1. Clang builds the [seed](seed). Make puts a copy in `bin/bootstrap/bin`. The seed builds
+   the package manager with a [small entry point](seed/graph.i) that reads a dependency graph.
+   This step needs no user macros.
 2. The seed builds `bin/i1` from the [compiler project](src/main.i). This first generation uses the
    package manager as a library. It runs `publish` on the same project to build `bin/i2`.
 3. The second generation emits the parser for macro evaluators. Make copies `bin/i2` to `bin/i`,
    which builds the package manager and language server using those evaluators.
 
-Run `make -j8 bootstrap` to compare the C that all three emit for the compiler, check the compiler
-service and run sample programs. The installation includes `i`, `pm` and the language server.
-Only `i` needs to be on `PATH`.
+Run `make -j8 reproduce` to compare the C that all three emit for the compiler and check the
+parser service. `make -j8 bootstrap` adds sample programs. The installation includes `i`, `pm`
+and the language server. Only `i` needs to be on `PATH`.
 
 ### Starting with an existing compiler
 
@@ -142,6 +143,10 @@ The two new generations must emit identical C for the compiler and the parser se
 starting executable may implement an earlier code generator. The [comparison test](../tests/frontend)
 builds the same project with that executable and `bin/i`. Each release archive also has to
 [rebuild the toolchain](../tools/test-release.sh) and reproduce the C from the source build.
+
+The [Nix check](../flake.nix) builds the toolchain twice. The second [derivation](../nix/package.nix)
+excludes the seed directory from its source and rejects references to the previous installation
+in its output. Both derivations run `make reproduce` and test the installed compiler.
 
 ## Building and running programs
 

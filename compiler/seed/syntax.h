@@ -18,9 +18,7 @@ struct Syntax {
 
 typedef struct {
     bool hygienic;
-    Nodes names;
-    Module *module;
-    Node *owner;
+    Names names;
     Text (*qualify)(void *, Text, Place);
     void *context;
 } Writing;

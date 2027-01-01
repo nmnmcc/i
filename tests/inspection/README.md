@@ -3,8 +3,8 @@
 Run `make -j8 bin/inspection`. This program uses the [compiler](../../compiler) and the
 [language server](../../tools/ilsp) as libraries.
 
-- `bin/inspection style` checks documentation and imports in the packages, examples and
-  tools. The [check](src/style.i) reads the same comments as the editor.
+- `bin/inspection style` checks documentation and imports in the compiler, tools, packages,
+  examples and test helpers. The [check](src/style.i) reads the same comments as the editor.
 - `bin/inspection types FILE NAME TYPE ...` checks the inferred types of definitions. The
   [check](src/assertions.i) reads each expected type in the scope of the input and checks
   inclusion in both directions. [cases.py](../cases.py) supplies the examples.

@@ -24,9 +24,10 @@ Both builds of the reference program run against the same finite models.
 - [cases.txt](cases.txt) has accepted and rejected examples for every numbered rule of Sections 3
   through 7. [cases.py](cases.py) checks the rule numbers and runs accepted programs.
   [The type check](inspection/src/assertions.i) compares inferred types with the assertions in the examples.
-- By default, `make bootstrap` compares the C emitted by the seed and two successive generations
+- By default, `make reproduce` compares the C emitted by the seed and two successive generations
   of the i compiler. It checks byte-for-byte agreement for the compiler and its parser service. The last
-  generation is `bin/i`. It formats its own sources and runs programs with and without user macros.
+  generation is `bin/i`. It formats its own sources. `make bootstrap` also runs programs with and
+  without user macros.
   The remaining command-line tests run with that compiler or the installed copy in `I_COMPILER`.
 - [frontend.py](frontend.py) compares the [compiler written in i](frontend) with the C compiler
   on modules, specification examples, invalid encodings and unfinished programs. It checks tokens,
@@ -74,6 +75,8 @@ guides for details. The [CI workflow](../.github/workflows/ci.yml) also runs the
 
 `tools/test-release.sh <platform>` builds a host archive and runs the public installer against a local
 mirror on a free port. A temporary home isolates the install, upgrade, failed compiler check and rollback.
-The suite then runs against the extracted archive. Choose the platform of the current host from
+The suite then runs against the extracted archive. Finally, the installed executable rebuilds the
+toolchain. The new compiler and the installed copy must agree on the generated C for both the
+compiler and the parser service. Choose the host from
 `linux-x64`, `linux-arm64`, `linux-musl-x64`, `linux-musl-arm64` and `osx-arm64`.
 The [package workflow](../.github/workflows/package.yml) assembles the tested archives and their checksums.

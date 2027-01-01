@@ -49,23 +49,11 @@ static Syntax *insert(Node *x) {
     return s;
 }
 
-static Node *bound(Writing w, Text name) {
-    for (int i = w.names.len - 1; i >= 0; i--)
-        if (same(w.names.items[i]->name, name)) return w.names.items[i];
-    return NULL;
-}
+static bool bound(Writing w, Text name) { return index_of(w.names, name) >= 0; }
 
 static Text spelling(Writing w, Node *x) {
     Text name = x->name;
-    Node *local = bound(w, name);
-    if (local) {
-        if (w.module) {
-            local->owner = w.owner;
-            local->module = w.module;
-            push(w.module->mentions, ((Mention) {at(x), local, name, x == local}));
-        }
-        return w.hygienic ? fmt("%s#?", name) : name;
-    }
+    if (bound(w, name)) return w.hygienic ? fmt("%s#?", name) : name;
     Text qualified = w.qualify ? w.qualify(w.context, name, at(x)) : NULL;
     return qualified ? qualified : name;
 }
@@ -79,7 +67,7 @@ static Text type_name(Writing w, Node *x) {
 
 static void bind(Writing *w, Node *x) {
     if (x->form == VAR || x->form == DEFINE) {
-        if (x->name[0] != '_') push(w->names, x);
+        if (x->name[0] != '_') push(w->names, x->name);
     } else if (x->form == KEYS)
         each (i, x->parts) bind(w, part(x, i));
 }

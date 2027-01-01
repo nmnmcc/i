@@ -128,6 +128,7 @@ def check_assertions():
         assert result.returncode == 1, result
         assert "y has type 2. Expected Int." in result.stderr, result
         assert "No type for z." in result.stderr, result
+        assert "Unmatched closing bracket." in result.stderr, result
 
 
 if __name__ == "__main__":

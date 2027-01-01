@@ -38,7 +38,7 @@ main = () {
 Build from a checkout on Linux (x64 or ARM64) or macOS (Apple silicon). You need Clang, a C development
 environment, GNU Make, Perl, curl, tar, gzip, bzip2 and a SHA-256 utility. On macOS install the Xcode Command
 Line Tools. On Windows use a Linux distribution in WSL. The [build inputs](build-aux/sources) have pinned
-versions and hashes. The first build downloads them into `bin`. A [seed compiler](compiler/native)
+versions and hashes. The first build downloads them into `bin`. A [seed compiler](compiler/seed)
 written in C builds the first generation. That compiler builds `bin/i` from the same i sources.
 It then builds the package manager and language server. You can start from a checkout without installing i.
 
@@ -76,6 +76,11 @@ The flake builds the toolchain and a sample program from source on Linux (x64 or
 $ nix run . -- --version
 $ nix flake check
 ```
+
+The checks build i from source, then rebuild it with the installed compiler and no C seed.
+Both builds [compare the generated C](compiler/README.md#building-the-compiler-with-itself).
+When using the overlay, `pkgs.i-lang.override { bootstrapCompiler = previous; }` selects
+a compatible i package as the starting compiler.
 
 With [devenv](https://devenv.sh), add the following input and import to `devenv.yaml`.
 

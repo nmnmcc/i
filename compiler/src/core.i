@@ -15,10 +15,6 @@
 // 'statements' of a '#Program' starts a line.
 
 (
-	(Option) = std/options,
-)
-
-(
 	#Program(..),
 	#Constructor(..),
 	#Place(..),
@@ -68,8 +64,8 @@
 	#Named(..),
 )
 
-// A #Program is evaluated from the first statement to the last, and then 'result' is. 'files' has the paths that a
-// '#Place' means by number.
+// A #Program evaluates the statements in order and then evaluates 'result'.
+// The file numbers in '#Place' index the paths in 'files'.
 #Program = (
 	files        = Array[String],
 	constructors = Array[#Constructor],
@@ -78,76 +74,89 @@
 	result       = Core,
 )
 
-// A #Constructor makes the values of a nominal type. Its number is its place in the order of definition, by which
-// 'compare' orders, and 0 is that of a plain set. These are fixed: 1 is '#True', 2 '#False', 3 '#Syntax', 4 '#Foreign',
-// 5 '#Compiler', and 6 '#Fail'. 'source' is the name of the function that says how 'show' writes the values [5.8].
+// A #Constructor makes values of a nominal type. Its number determines the order
+// used by 'compare'. Plain sets use 0. The first six numbers belong to '#True',
+// '#False', '#Syntax', '#Foreign', '#Compiler' and '#Fail', in that order.
+// 'source' names the function that writes these values for 'show' [5.8].
 #Constructor = (number = Int, name = String, source = Option[String])
 
-// A #Place is where something is written: the number of a file, or -1 for what the compiler has made, a line, and a column.
+// A #Place identifies a source file, line and column. Generated code uses file number -1.
 #Place = (file = Int, line = Int, column = Int)
 
-// A position, from 0, or a label. Positions order before labels, and labels by their code units.
+// A Key is a zero-based position or a label. Positions precede labels.
+// Labels sort by their code units.
 Key = Int | String
 
+// A Literal is a number or string in an expression or a pattern.
 Literal = Int | Float | String
 
+// Core describes an expression after name resolution and type checking.
 Core = #Constant | #Variable | #Primitive | #Set | #Call | #Function | #Block | #Get | #Provide
 
 #Constant = (value = Literal)
 
 #Variable = (name = String)
 
-// A C symbol from an external declaration, or an operator such as '+', '-', '*', '/', '%', 'negate', '<', '<=', '>', '>=', '==', '!=', and
-// '<>'. It is called as any function, and can be used as a value.
+// A #Primitive names a C symbol declared with '@extern' or a built-in
+// operator such as '+' or '<>'. Both can be passed as function values.
 #Primitive = (name = String)
 
-// A set that a constructor makes, or a plain one if the number is 0.
+// A #Set builds a value with the given constructor. Zero makes a plain set.
 #Set = (constructor = Int, items = Array[Item])
 
+// An Item adds a positional element, a labeled field or the keys of another set.
 Item = #Element | #Field | #Spread
 
 #Element = (value = Core)
 #Field = (label = String, value = Core)
 
-// 'keys' are those of the value, if every value that can be there has the same.
+// A #Spread records the keys when they are the same for every possible value.
 #Spread = (value = Core, keys = Option[Array[Key]])
 
-// The arguments are always a plain set. A function whose branches take a set by its keys receives the items without one.
+// A #Call applies a function to a plain set. A function that takes its
+// argument by keys can receive the items directly.
 #Call = (place = #Place, function = Core, arguments = #Set)
 
-// 'name' is what a trace shows. The first branch that takes the argument and whose guard holds is evaluated.
+// A #Function carries a name for traces. The first branch whose pattern
+// matches and whose guard holds supplies the result.
 #Function = (place = #Place, name = String, branches = Array[#Branch])
 
-// 'services' binds each name to the innermost service that the constructor of this number has made [4.14].
+// A #Branch binds each service name to the innermost value of the given
+// constructor [4.14].
 #Branch = (pattern = Pattern, guard = Option[Core], services = Array[(String, Int)], body = Core)
 
-// The statements can use the names that they bind, in the order of Section 3.11: a '#Bind' of a '#Name' to a '#Function' is
-// a function definition, which can be used before its statement, and everything else has been computed before.
+// A #Block introduces a scope. A binding of a single '#Name' to a '#Function'
+// is a function definition and can be used before its statement [3.11].
 #Block = (statements = Array[Statement], result = Core)
 
+// A Statement evaluates an expression and either matches it against a pattern
+// or discards the result.
 Statement = #Bind | #Run
 
 #Bind = (pattern = Pattern, value = Core)
 #Run = (value = Core)
 
+// A #Get selects an item by position or label.
 #Get = (value = Core, key = Key)
 
-// 'value <- services'
+// A #Provide evaluates 'value' with the given services in scope.
 #Provide = (value = Core, services = #Set)
 
+// A Pattern binds names, ignores a value or tests its contents.
 Pattern = #Name | #Ignore | #Equal | #Is | #Keys
 
 #Name = (name = String)
 #Ignore = ()
 #Equal = (value = Literal)
 
-// 'name : T', where 'test' tells the values of 'T' from the others that can be here. '#Anything' asks nothing.
+// An #Is implements a type pattern. The test only needs to distinguish
+// the values that can reach this pattern.
 #Is = (name = Option[String], test = Test)
 
-// '#C(...)' or '(...)', which takes sets by their keys as Section 4.16 says. 'parts' has the positions, in order, and then
-// the labels, in order. 'positions' binds the further positions as a set, 'labels' the other labels, and 'others' says
-// that there can be keys that nothing takes. 'exact' says that every set that can be here has exactly these keys, with
-// labels as labels, so that nobody has to look for them.
+// A #Keys pattern matches a constructor and its items [4.16]. Positions come
+// first in 'parts', followed by labels. The two rest patterns collect the
+// remaining positions and labels. 'others' permits unmatched keys. When
+// 'exact' holds, every possible value has the same keys as the pattern.
 #Keys = (
 	constructor = Int,
 	parts       = Array[#Part],
@@ -157,7 +166,8 @@ Pattern = #Name | #Ignore | #Equal | #Is | #Keys
 	exact       = Bool,
 )
 
-// 'name' is the name of a position, by which a label can reach it. 'default' is computed if the set has no value here.
+// A #Part matches one item. A position can have a name that accepts a label.
+// Evaluate 'default' only if the item is absent.
 #Part = (key = Key, name = Option[String], pattern = Pattern, default = Option[Core])
 
 // A Test is a question about a value.

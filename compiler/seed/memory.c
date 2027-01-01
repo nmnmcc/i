@@ -157,23 +157,12 @@ bool ends(Text s, Text suffix) {
     return n >= k && same(s + n - k, suffix);
 }
 
-Source *documents;
-
-Source *document(Text file) {
-    for (Source *s = documents; s; s = s->next)
-        if (same(s->file, file)) return s;
-    return NULL;
-}
-
 bool exists(Text file) {
-    if (document(file)) return true;
     struct stat st;
     return !stat(file, &st) && S_ISREG(st.st_mode);
 }
 
 Text read_file(Text file) {
-    Source *buffer = document(file);
-    if (buffer) return buffer->text;
     FILE *f = fopen(file, "rb");
     if (!f) fatal("%s: %s", file, strerror(errno));
     if (fseek(f, 0, SEEK_END)) fatal("Cannot seek in %s.", file);

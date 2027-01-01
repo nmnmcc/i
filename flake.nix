@@ -55,6 +55,7 @@
         in
         {
           toolchain = i-lang;
+          self-hosted = i-lang.override { bootstrapCompiler = i-lang; };
           program = pkgs.runCommand "i-program-check" { } ''
             ${lib.getExe bookmarks} >said
             diff said ${bookmarks.src}/examples/bookmarks/expected.out

@@ -30,8 +30,8 @@ type_name = (x : #Node) <- (_ : #Modules, _ : #Bindings) -> Option[String] {
 	@if(x.binding == 0, #None(), qualified(binding(x.binding)))
 }
 
-// Type syntax includes the definitions visible at the invocation. Record a definition
-// before recursing into it so a recursive type appears exactly once.
+// type_argument includes the definitions visible at the invocation. Record
+// each definition before visiting it so recursive types appear only once.
 type_argument = (m : #Module, x : #Node) <- (_ : #Modules, _ : #Bindings, _ : #Fail[#Fault]) -> #Tree {
 	w = #Writing(..quotation.plain(), type_name = core.bound(type_name))
 	seen = tables.table[Int, ()]()

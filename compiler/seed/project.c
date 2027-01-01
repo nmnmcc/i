@@ -56,7 +56,6 @@ static void dependencies(Program *p, Text root, Place at) {
 
 // Packages without dependencies can be built before the package manager itself.
 static Package *project(Program *p, Text root) {
-    watch_input(root, true);
     Place at = {fmt("%s/i.toml", root), 1, 1};
     Text text = read_file(at.file);
     toml_result_t tree = toml_parse(text, strlen(text));
@@ -128,7 +127,7 @@ static void parse_module(Module *m, Text source, int attempts) {
         m->damaged = true;
         m->imports = (Imports) {0};
         m->exports = m->open = (Names) {0};
-        m->exported = (Tokens) {0};
+        m->export_sites.len = 0;
         Problem problem = problems->items[problems->len - 1];
         Place place = problem.place;
         Text rest = attempts < 16 && problem.rule[0] == '3' ? omit(source, place.line) : NULL;
@@ -189,37 +188,21 @@ Module *prelude_module(Program *p, Import *im) {
 
 static int compare(const void *a, const void *b) { return strcmp(*(Text *) a, *(Text *) b); }
 
-static void collect(Text dir, Names *files, bool formatting) {
+static void collect(Text dir, Names *files) {
     DIR *d = opendir(dir);
-    if (!d) {
-        if (documents && errno == ENOENT) return;
-        fatal("%s: %s", dir, strerror(errno));
-    }
+    if (!d) fatal("%s: %s", dir, strerror(errno));
     struct dirent *entry;
     while ((entry = readdir(d))) {
         if (entry->d_name[0] == '.') continue;
         Text path = fmt("%s/%s", dir, entry->d_name);
         struct stat st;
         if (lstat(path, &st)) fatal("%s: %s", path, strerror(errno));
-        if (S_ISDIR(st.st_mode)) {
-            Text name = entry->d_name;
-            if (formatting && (same(name, "bin") || same(name, "obj") || same(name, "node_modules"))) continue;
-            collect(path, files, formatting);
-        } else if (S_ISREG(st.st_mode) && ends(path, ".i"))
+        if (S_ISDIR(st.st_mode))
+            collect(path, files);
+        else if (S_ISREG(st.st_mode) && ends(path, ".i"))
             push(*files, path);
     }
     closedir(d);
-}
-
-void list_files(Text dir, Names *files, bool formatting) {
-    collect(dir, files, formatting);
-    size_t length = strlen(dir);
-    for (Source *s = documents; s; s = s->next) {
-        if (!strncmp(s->file, dir, length) && s->file[length] == '/' && ends(s->file, ".i") &&
-            index_of(*files, s->file) < 0)
-            push(*files, s->file);
-    }
-    if (files->len > 1) qsort(files->items, files->len, sizeof(Text), compare);
 }
 
 void load(Program *p, Text input, bool tests) {
@@ -231,11 +214,6 @@ void load(Program *p, Text input, bool tests) {
         p->project = project(p, ".");
     // When checking the standard library, use the sources in the checkout.
     Package *standard = package_of(p, "std");
-    if (!p->project) watch_input(input, false);
-    each (i, p->packages) {
-        Package *pkg = p->packages.items[i];
-        if (!pkg->cached && pkg != p->project && pkg != standard) watch_input(pkg->root, true);
-    }
     if (!standard) standard = package(p, "std", fmt("%s/std", p->library));
     Text std = standard->root;
     p->foundation = module(p, "%", fmt("%s/../compiler/foundation.i", p->library));
@@ -248,7 +226,8 @@ void load(Program *p, Text input, bool tests) {
         if (exists(entry)) p->main = module(p, fmt("%s/main", pkg), entry);
         if (tests || !p->main) {
             Names files = {0};
-            list_files(src, &files, false);
+            collect(src, &files);
+            if (files.len > 1) qsort(files.items, files.len, sizeof(Text), compare);
             if (!files.len) error((Place) {fmt("%s/i.toml", root), 1, 1}, "3.13", "%s has no .i files.", src);
             each (i, files) {
                 Text file = files.items[i];
