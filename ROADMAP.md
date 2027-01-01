@@ -105,7 +105,8 @@ C compiler in the [comparison tests](tests/frontend). The [command line](compile
 [macro evaluator](compiler/src/expansion.i) and [parser service](compiler/bridge.i) also run in i.
 The [cache](compiler/src/driver/cache.i) and [watched tests](compiler/src/driver/watch.i) share
 the inputs observed during expansion. `make bootstrap` compares generated C across three generations.
-Complete formatting before switching the installed command and running the full suite with the result.
+The [formatter](compiler/src/formatting.i) checks the layout of the compiler's own sources.
+Switch the installed command to the compiler built by i and run the full suite with it.
 
 ## Later
 

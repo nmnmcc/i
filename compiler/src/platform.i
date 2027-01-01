@@ -9,6 +9,8 @@
 	executable,
 	settings,
 	temporary,
+	input,
+	permissions,
 	finish,
 )
 
@@ -36,3 +38,11 @@ make : (String) -> Array[String] = @extern("i_tool_temporary")
 
 // finish selects the compiler's own leak report after the last child exits.
 finish : () <- (#Foreign) -> () = @extern("i_tool_finish", pure = #True())
+
+// input reads bytes so the formatter can reject malformed UTF-8 on a pipe.
+input = () <- (_ : #Foreign) -> Option[Bytes] { arrays.first(standard_input()) }
+
+standard_input : () -> Array[Bytes] = @extern("i_tool_input")
+
+// permissions copies the mode of a regular file before replacing it.
+permissions : (String, String) -> Bool = @extern("i_tool_permissions")

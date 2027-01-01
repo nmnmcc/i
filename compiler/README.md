@@ -132,12 +132,18 @@ The [watcher](src/driver/watch.i) tracks them alongside the source files and man
 project and its local dependencies. Each build and test runs in a new scope. On a change, the
 watcher cancels the current test and waits for cleanup before starting the next build.
 
-Formatting still needs the installed command, which uses the C compiler.
+The installed command still uses the C compiler. Run `bin/i2` to try the compiler built by i.
 
 ## Layout
 
 `i fmt` accepts files, directories or `-` for standard input. Use `--check` in automation. Read the
 [style guide](../style/README.md) for the conventions that the formatter implements.
+
+The [formatter](src/formatting.i) reads the file twice, once with the statement separators
+inferred by the scanner and once with the comments and original spelling. It [groups brackets
+and attaches comments](src/formatting/pieces.i) before sorting imports. [Line breaks](src/formatting/flow.i)
+determine indentation and alignment. The formatter parses a changed result and checks its
+statements, imports and comments before replacing the original file.
 
 ## Tests
 

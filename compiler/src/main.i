@@ -11,6 +11,7 @@
 	compiler/coverage,
 	(#Cache) = compiler/driver/cache,
 	compiler/driver/diagnostics,
+	compiler/driver/format,
 	(#Program) = compiler/driver/programs,
 	(#Options) = compiler/driver/requests,
 	compiler/driver/test_keys,
@@ -104,7 +105,7 @@ dispatch = (tc : #Toolchain, request : requests.Request) -> Int {
 		pm = commands.command(paths.join(tc.root, "bin/pm"))
 		programs.invoke(#Command(..pm, arguments = args, variables = arrays.of(("I_TOOLCHAIN", tc.root))))
 	 }
-	 & (requests.#Format(_)) { fail_here("", "Cannot format source files.") }
+	 & (requests.#Format(args)) { format.run(args) }
 	 & (o : #Options ? o.watch) {
 		watch.run(o.input, (w) {
 			report(o.input, () { compile(tc, o) <- (cache.create(tc, #True(), #Some(w))) })

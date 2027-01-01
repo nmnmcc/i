@@ -32,6 +32,11 @@ def layouts():
     expect("BOM", run("-", source="\ufeffa= 1\r\nb=2"), "a = 1\nb = 2\n")
     run("--check", "-", source="a=1", status=1)
     run("--check", "-", source="a = 1\n")
+    expect("empty input", run("-"), "")
+    for data, column in [(b"abc=1\0\n", 1), (b"// \xff", 4), ('a="😀'.encode() + b"\xff", 6)]:
+        result = subprocess.run([compiler, "fmt", "-"], input=data, capture_output=True)
+        assert result.returncode == 2 and not result.stdout
+        assert result.stderr.startswith(f"<stdin>:1:{column}: I0301: ".encode()), result.stderr
 
 
 def scrambled(source):
@@ -49,17 +54,25 @@ def files():
         folder = Path(temp)
         file = folder / "a.i"
         file.write_text("a=1\n")
+        file.chmod(0o751)
         for name in (".hidden", "bin", "obj", "node_modules"):
             (folder / name).mkdir()
             (folder / name / "broken.i").write_text("x = (\n")
         assert run("--check", folder, status=1).strip() == str(file)
         assert file.read_text() == "a=1\n"
         assert run(folder).strip() == str(file)
-        assert file.read_text() == "a = 1\n"
+        assert file.read_text() == "a = 1\n" and file.stat().st_mode & 0o777 == 0o751
         assert not run("--check", folder)
         file.write_text("a = (\n")
-        run(file, status=2)
-        assert file.read_text() == "a = (\n"
+        other = folder / "other.i"
+        other.write_text("b=2")
+        link = folder / "link.i"
+        link.symlink_to(other)
+        run(link, status=2)
+        assert link.is_symlink() and other.read_text() == "b=2"
+        assert run(file, other, status=2).strip() == str(other)
+        assert file.read_text() == "a = (\n" and other.read_text() == "b = 2\n"
+        assert not list(folder.glob(".i.*"))
 
 
 def repository():

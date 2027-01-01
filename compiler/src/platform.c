@@ -92,3 +92,28 @@ I i_tool_finish(Services *s) {
         unsetenv("I_LEAKS");
     return i_unit;
 }
+
+// An embedded zero ends the read. The decoder diagnoses it, including
+// one that is the last byte of the input.
+I i_tool_input(Services *s) {
+    char *data = NULL;
+    size_t capacity = 0;
+    ssize_t count = getdelim(&data, &capacity, 0, stdin);
+    if (ferror(stdin) || (count < 0 && !feof(stdin))) {
+        free(data);
+        return i_optional(0);
+    }
+    I result = i_bytes(count > 0 ? count : 0);
+    if (count > 0) memcpy(((Bytes *) result)->bytes, data, (size_t) count);
+    free(data);
+    return i_optional(result);
+}
+
+I i_tool_permissions(I source, I target, Services *s) {
+    char *from = i_c_string(source), *to = i_c_string(target);
+    struct stat st;
+    bool ok = from && to && !lstat(from, &st) && S_ISREG(st.st_mode) && !chmod(to, st.st_mode & 0777);
+    free(from);
+    free(to);
+    return i_bool(ok);
+}

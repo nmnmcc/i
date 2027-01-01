@@ -29,7 +29,9 @@ export PKG_CONFIG_PATH="$(brew --prefix libpq)/lib/pkgconfig:$(brew --prefix mar
 - [relations.py](relations.py) checks both implementations of the type algebra against finite models. [diagnostics.py](diagnostics.py) checks
   diagnostic messages. [mistakes.py](mistakes.py) makes reproducible edits to projects. Set
   `I_MISTAKES` to change the sample size.
-- [format.py](format.py) checks layout and idempotence. [style.py](style.py) checks examples from
+- [format.py](format.py) checks layout, idempotence, malformed input and file permissions. It also
+  scrambles the spacing of all sources and checks that formatting restores each original file.
+  [style.py](style.py) checks examples from
   the style guide. [index.c](index.c) checks the names in the repository and [editor.py](editor.py)
   talks to the language server over its public byte stream.
 - [native.sh](native.sh) checks the compiler project, package manager, packages, example tests and

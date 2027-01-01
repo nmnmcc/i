@@ -144,6 +144,23 @@ g = () {
 	h();
 	-1
 }
+== comments on separators
+f = () { ; // At the start.
+x; // After x.
+y }
+g = (a,
+b // The last item.
+)
+=>
+f = () { // At the start.
+	x // After x.
+	y
+}
+
+g = (
+	a,
+	b, // The last item.
+)
 == aligned labels and comments
 r = () {
 (

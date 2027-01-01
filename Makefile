@@ -258,6 +258,7 @@ bootstrap: bin/i2
 	cmp bin/bootstrap/first.c bin/bootstrap/second.c
 	I_COMPILER_LEAKS=1 bin/i2 emit bin/bootstrap/service > bin/bootstrap/service.c
 	cmp bin/compiler/service.c bin/bootstrap/service.c
+	I_COMPILER_LEAKS=1 bin/i2 fmt --check compiler
 	bin/i2 run tests/run/hello.i > bin/bootstrap/hello.out
 	cmp tests/run/hello.out bin/bootstrap/hello.out
 	I_CACHE=off bin/i2 run examples/languages > bin/bootstrap/languages.out
