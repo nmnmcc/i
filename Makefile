@@ -18,10 +18,9 @@ STATIC_LIBC := $(shell echo 'int main(void) { return 0; }' | $(CC) -x c - -stati
 endif
 ifeq ($(STATIC_LIBC),yes)
 LDFLAGS += -static
-bin/compiler/driver.o: CPPFLAGS += -DI_STATIC_LIBC
+STATIC_BUILD = yes
 ifdef STATIC_LIBDIR
 LDFLAGS += -L$(STATIC_LIBDIR)
-bin/compiler/driver.o: CPPFLAGS += -DI_STATIC_LIBDIR='"$(STATIC_LIBDIR)"'
 endif
 endif
 ifeq ($(MUSL),yes)
@@ -48,11 +47,22 @@ bin/toml/src/tomlc17.h: build-aux/source.sh build-aux/sources
 bin/toml.o: bin/toml/src/tomlc17.h
 	$(CC) -std=c17 -O2 -c bin/toml/src/tomlc17.c -o $@
 
-bin/compiler/driver.o: VERSION
-bin/compiler/driver.o: CPPFLAGS += -DI_VERSION='"$(shell cat VERSION)"'
-ifdef DEFAULT_CC
-bin/compiler/driver.o: CPPFLAGS += -DI_DEFAULT_CC='"$(DEFAULT_CC)"'
-endif
+# The seed and the compiler it builds share the host link settings.
+bin/compiler/config.h: VERSION Makefile FORCE
+	@mkdir -p $(@D)
+	@{ printf '%s\n' '// SPDX-License-Identifier: GPL-3.0-or-later'; \
+	    printf '#define I_VERSION "%s"\n' "$$(cat VERSION)"; \
+	    $(if $(DEFAULT_CC),printf '#define I_DEFAULT_CC "%s"\n' '$(DEFAULT_CC)';) \
+	    $(if $(STATIC_BUILD),printf '#define I_STATIC_LIBC 1\n';) \
+	    $(if $(and $(STATIC_BUILD),$(STATIC_LIBDIR)),printf '#define I_STATIC_LIBDIR "%s"\n' '$(STATIC_LIBDIR)';) \
+	} > $@.tmp
+	@if cmp -s $@.tmp $@; then rm $@.tmp; else mv $@.tmp $@; fi
+
+.PHONY: FORCE
+FORCE:
+
+bin/compiler/driver.o: bin/compiler/config.h
+bin/compiler/driver.o: CPPFLAGS += -include bin/compiler/config.h
 bin/compiler/project.o: bin/toml/src/tomlc17.h
 bin/compiler/project.o: CPPFLAGS += -Ibin/toml/src
 
@@ -212,7 +222,28 @@ PM := $(shell find tools/pm/src pkgs/std/src -type f ! -name '*_test.*')
 bin/pm: bin/i $(PM) compiler/foundation.i tools/pm/i.toml
 	bin/i publish -o bin tools/pm
 
-test: bin/i bin/pm bin/assertions bin/style bin/relations bin/index bin/reference
+# Build two generations with the same command. Neither compiler is
+# installed by this target. Compare the C so linker timestamps don't matter.
+SELF := $(shell find compiler/src -type f ! -name '*_test.*') compiler/i.toml
+bin/i1: bin/i bin/pm $(SELF) bin/compiler/config.h
+	bin/i publish -o bin/bootstrap compiler
+	mv -f bin/bootstrap/compiler $@
+
+bin/i2: bin/i1
+	I_COMPILER_LEAKS=1 bin/i1 publish -o bin/bootstrap compiler
+	mv -f bin/bootstrap/compiler $@
+
+.PHONY: bootstrap
+bootstrap: bin/i2
+	bin/i emit compiler > bin/bootstrap/seed.c
+	I_COMPILER_LEAKS=1 bin/i1 emit compiler > bin/bootstrap/first.c
+	cmp bin/bootstrap/seed.c bin/bootstrap/first.c
+	I_COMPILER_LEAKS=1 bin/i2 emit compiler > bin/bootstrap/second.c
+	cmp bin/bootstrap/first.c bin/bootstrap/second.c
+	bin/i2 run tests/run/hello.i > bin/bootstrap/hello.out
+	cmp tests/run/hello.out bin/bootstrap/hello.out
+
+test: bootstrap bin/i bin/pm bin/assertions bin/style bin/relations bin/index bin/reference
 	python3 tests/repository.py
 	bin/style
 	bin/index compiler tests/frontend/i.toml pkgs/*/i.toml tools/*/i.toml examples/*/i.toml tests/run/*.i tests/process/*.i
@@ -270,6 +301,7 @@ endif
 	ln -sfn ../lib/i/bin/i "$(DESTDIR)$(PREFIX)/bin/i"
 
 clean:
+	rm -rf bin/bootstrap bin/i1 bin/i2
 	rm -f bin/reference
 	rm -rf bin/ucontext
 	rm -rf bin/index bin/ilsp bin/editor bin/cjson bin/cjson.o bin/pm bin/zlib bin/sqlite bin/toml bin/toml.o bin/assertions bin/style bin/relations bin/nghttp2 bin/libnghttp2.a bin/openssl bin/libssl.a bin/libcrypto.a bin/mpdecimal bin/libmpdec.a bin/pcre2 bin/libpcre2-16.a bin/compiler bin/runtime bin/libi.a bin/libexpand.a bin/i

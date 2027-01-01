@@ -104,8 +104,21 @@ The output includes the list of external declarations for Clang to check.
 
 Run `make -j8` to build the compiler and package manager, then `bin/i test compiler` for unit tests.
 The [comparison program](../tests/frontend) compares both compilers on whole projects. It includes
-the emitter itself, so it can reproduce its own C translation unit. The installed command still uses
-the C compiler.
+the emitter itself, so it can reproduce its own C translation unit.
+
+### Building the compiler with itself
+
+Run `make -j8 bootstrap`. The C compiler builds `bin/i1` from [the compiler project](src/main.i).
+That program runs `publish` on the same project to build `bin/i2`. The target compares the C that all
+three emit for the compiler, then uses the second generation to build and run a small program.
+The [driver](src/driver/programs.i) releases the module graph before starting Clang or the program.
+It [constructs the command](src/driver/build.i) from the target platform, build mode and the external
+functions that the program uses. The compiler and its children report leaks separately. Set
+`I_COMPILER_LEAKS=1` to check the compiler.
+
+`bin/i1` and `bin/i2` can build programs that use the built-in macros `@if` and `@extern`.
+User-defined macro evaluation, formatting, the cache and watched tests still need the installed
+command, which uses the C compiler.
 
 ## Layout
 

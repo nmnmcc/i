@@ -100,9 +100,10 @@ format its examples, and check the doc comments of the modules.
 [module loader](compiler/src/modules.i), [resolver](compiler/src/resolution.i),
 [type algebra](compiler/src/algebra.i), [type checker](compiler/src/checking.i),
 [core printer](compiler/src/core/write.i) and [C emitter](compiler/src/emission.i) run alongside the
-C compiler in the [comparison tests](tests/frontend). The comparison tool reproduces its own C.
-Move the build driver, compile-time evaluation and the command line to i next.
-Finish by building the compiler with itself twice, comparing its output and running the suite with the result.
+C compiler in the [comparison tests](tests/frontend). The [command line](compiler/src/main.i) and
+[build driver](compiler/src/driver/build.i) can build the compiler itself. `make bootstrap` compares
+the generated C across three generations. Complete compile-time evaluation, formatting, caching and
+watched tests before switching the installed command and running the full suite with the result.
 
 ## Later
 
