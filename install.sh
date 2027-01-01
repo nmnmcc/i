@@ -54,7 +54,8 @@ platform() {
         *) fail "There is no build for the architecture $(uname -m)." ;;
     esac
     # A shell that runs under Rosetta on a Mac with Apple silicon reports x64.
-    if [ $os = osx ] && [ $arch = x64 ] && [ "$(sysctl -n sysctl.proc_translated 2>/dev/null)" = 1 ]; then
+    if [ "$os" = osx ] && [ "$arch" = x64 ]; then
+        [ "$(sysctl -n sysctl.proc_translated 2>/dev/null)" = 1 ] || fail "i requires Apple silicon on macOS."
         arch=arm64
     fi
     # What 'ldd' names is the C library of the system; a system with glibc can have musl installed besides.

@@ -86,7 +86,7 @@ a request from one program to the next. The package `otel` sends them to a colle
 Work outlives a program. `std/jobs` keeps jobs in the database until they are done, adds them at the times of a cron
 schedule, and lets a job take steps that are not repeated and wait for days; `caches` keeps what a program computes.
 
-The installer and `i upgrade` use releases for Linux (glibc and musl) and macOS on x64 and ARM64.
+The installer and `i upgrade` use releases for Linux (glibc and musl on x64 and ARM64) and macOS on Apple silicon.
 Pushing a tag `v<version>` publishes a release once every platform has installed it. Nix builds the toolchain
 from source. A flake runs i and builds projects with it, and a devenv module adds it to a shell.
 

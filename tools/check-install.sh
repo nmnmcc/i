@@ -5,6 +5,8 @@ set -euo pipefail
 
 mirror=$1
 repository=$(cd "$2" && pwd)
+# shellcheck source=install.sh
+source "$repository/install.sh"
 version=$(curl -fsSL "$mirror/latest/download/VERSION")
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
@@ -12,6 +14,18 @@ export HOME="$work/test user's home"
 export I_CACHE="$work/cache" I_PACKAGES="$work/packages"
 unset I_HOME I_LEAKS
 mkdir -p "$HOME"
+
+# A translated shell and an Intel Mac both report x86_64. Only the former can use the ARM64 build.
+(
+    uname() { if [ "$1" = -s ]; then echo Darwin; else echo x86_64; fi; }
+    sysctl() { echo "$translated"; }
+    translated=1
+    [ "$(platform)" = osx-arm64 ]
+    translated=0
+    if (platform) 2>"$work/error"; then exit 1; fi
+    grep -q 'requires Apple silicon' "$work/error"
+)
+
 installer=$mirror/latest/download/install.sh
 curl -fsSL "$installer" | I_RELEASE_URL=$mirror bash
 export PATH=$HOME/.local/bin:$PATH

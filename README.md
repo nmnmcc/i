@@ -35,7 +35,7 @@ main = () {
 
 ## Getting started
 
-Build from a checkout on Linux or macOS. Use a 64-bit x86 or Arm host with Clang, a C development
+Build from a checkout on Linux (x64 or ARM64) or macOS (Apple silicon). You need Clang, a C development
 environment, GNU Make, Perl, curl, tar, gzip, bzip2 and a SHA-256 utility. On macOS install the Xcode Command
 Line Tools. On Windows use a Linux distribution in WSL. The [build inputs](build-aux/sources) have pinned
 versions and hashes. The first build downloads them into `bin`.
@@ -63,9 +63,8 @@ release or `i upgrade <version>` to select a specific one.
 
 ### Nix and devenv
 
-The flake builds both the toolchain and a sample program from source on x64 and ARM64 Linux and ARM64
-macOS. For Intel Macs use the native release or Make. The pinned Nixpkgs no longer builds packages for
-Intel Macs. From a checkout, use
+The flake builds the toolchain and a sample program from source on Linux (x64 or ARM64) and macOS
+(Apple silicon). From a checkout, use
 
 ```console
 $ nix run . -- --version

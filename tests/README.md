@@ -58,5 +58,5 @@ guides for details. The [CI workflow](../.github/workflows/ci.yml) also runs the
 `tools/test-release.sh <platform>` builds a host archive and runs the public installer against a local
 mirror on a free port. A temporary home isolates the install, upgrade, failed compiler check and rollback.
 The suite then runs against the extracted archive. Choose the platform of the current host from
-`linux-x64`, `linux-arm64`, `linux-musl-x64`, `linux-musl-arm64`, `osx-x64` and `osx-arm64`.
+`linux-x64`, `linux-arm64`, `linux-musl-x64`, `linux-musl-arm64` and `osx-arm64`.
 The [package workflow](../.github/workflows/package.yml) assembles the tested archives and their checksums.

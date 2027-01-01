@@ -261,16 +261,6 @@ static int build(Program *program, Text root, Build mode) {
     // Keep the driver's default for development. A toolchain that enables
     // _FORTIFY_SOURCE also supplies the optimization level it requires.
     if (release) push(compile, "-O2");
-#ifdef __APPLE__
-    // The system compiler can default to the host CPU even when i runs
-    // under translation. Use the architecture of the installed archives.
-    push(compile, "-arch");
-#ifdef __x86_64__
-    push(compile, "x86_64");
-#else
-    push(compile, "arm64");
-#endif
-#endif
     if (program->companions.len) {
         header = fmt("%s/declarations.h", temporary);
         FILE *file = fopen(header, "w");
