@@ -28,9 +28,9 @@ ancestor directory.
 The `resolve` mode identifies each declaration by module and position. It compares the target
 of every reference, constructor and global numbers, service rows, linked libraries and diagnostics.
 It also checks written types and the order in which definitions can be evaluated.
-The inputs include the compiler and programs that use `@if` and `@extern`. The
-[resolution tests](../../compiler/src/resolution_test.i) supply an evaluator to check the order
-of other macro invocations and the scope of the generated code.
+Inputs include the compiler and every example in the specification, including user-defined
+macros. Both tools build native evaluators. The [resolution tests](../../compiler/src/resolution_test.i)
+also use fixed results to isolate invocation order and the scope of generated definitions.
 
 The `types` mode checks the program and compares the type of every top-level value or the complete
 list of diagnostics. The `details` mode also compares the type at each expression, the choice of

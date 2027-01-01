@@ -5,7 +5,7 @@
 
 (
 	(#Place) = compiler/core,
-	(#Fault) = compiler/faults,
+	(#Fault, identifier) = compiler/faults,
 	(#Modules) = compiler/modules,
 )
 
@@ -13,10 +13,6 @@
 	describe,
 	report,
 )
-
-identifier = (rule : String) -> String {
-	@if(rule == "", "i", "I" <> strings.concat(arrays.map(strings.split(rule, "."), (part) { strings.pad_start(part, 2, "0") })))
-}
 
 excerpt = (text : String, at : #Place) -> String {
 	line = options.default_value(arrays.get(strings.split(text, "\n"), at.line - 1), "")

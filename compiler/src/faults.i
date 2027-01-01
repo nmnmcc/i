@@ -17,6 +17,7 @@
 	#Fault(..),
 	#Faults,
 	broken,
+	identifier,
 	fail,
 	fail_here,
 	give_up,
@@ -47,6 +48,11 @@
 
 // broken is the name that stands for one whose definition has an error. No source can write it.
 broken = "%error"
+
+// identifier derives a diagnostic identifier from a numbered rule.
+identifier = (rule : String) -> String {
+	@if(rule == "", "i", "I" <> strings.concat(arrays.map(strings.split(rule, "."), (part) { strings.pad_start(part, 2, "0") })))
+}
 
 // fail raises the violation of a rule at a place.
 fail = (rule : String, at : #Place, message : String) <- (_ : #Fail[#Fault]) -> Never {

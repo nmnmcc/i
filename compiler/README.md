@@ -110,15 +110,23 @@ the emitter itself, so it can reproduce its own C translation unit.
 
 Run `make -j8 bootstrap`. The C compiler builds `bin/i1` from [the compiler project](src/main.i).
 That program runs `publish` on the same project to build `bin/i2`. The target compares the C that all
-three emit for the compiler, then uses the second generation to build and run a small program.
+three emit for the compiler, checks the compiler service and runs programs with the second generation.
 The [driver](src/driver/programs.i) releases the module graph before starting Clang or the program.
 It [constructs the command](src/driver/build.i) from the target platform, build mode and the external
 functions that the program uses. The compiler and its children report leaks separately. Set
 `I_COMPILER_LEAKS=1` to check the compiler.
 
-`bin/i1` and `bin/i2` can build programs that use the built-in macros `@if` and `@extern`.
-User-defined macro evaluation, formatting, the cache and watched tests still need the installed
-command, which uses the C compiler.
+[Expansion](src/expansion.i) checks each call with a fresh type checker and shared, immutable
+definitions. The compiler builds a native evaluator with only the code that the call needs.
+[Closed syntax arguments](src/expansion/stream.i) travel separately from the executable.
+The [compiler service](bridge.i) uses the same parser as the command line. Make builds it from
+a copy of the compiler sources with a different entry point and no package dependencies, so the
+package manager can use macros during its own build. Only evaluators link `libexpand.a`.
+The [C interface](bridge.c) gives a returned `#Syntax` the same shape as the caller's values,
+so pattern matching still compares addresses. The compiler [checks returned trees](src/expansion/trees.i)
+and [maps positions](src/expansion/positions.i) to the original string arguments.
+
+Formatting, caching and watched tests still need the installed command, which uses the C compiler.
 
 ## Layout
 

@@ -314,17 +314,25 @@ block = (r : #Context, body : #Node) <- (defs : #Bindings) -> #Node {
 		todo
 		|> (#Nil()) { before }
 		 & (#Cons(s, rest) ? scope.top && s.form == "macro") {
-			(next, statements) = faults.attempt(() {
+			(next, statements, kept) = faults.attempt(() {
 				context = #Context(..r, scope = scope, statement = 0)
 				@if(s.name == "extern", fail("6.1", s.token.at, "Use @extern as the value of a typed top-level definition."), ())
+				// A macro that adds definitions can run earlier statements. Make
+				// the resolved prefix available to the emitter before expanding it.
+				prefix = #Node(..body, parts = lists.to_array(lists.reverse(before)))
+				defs.units.put(r.module.id, #Unit(..defs.units.get(r.module.id), body = prefix))
 				generated = macro(context, with_types(context, s), #True())
 				(after, declared, libraries) = declarations.block(scope, generated)
 				unit = defs.units.get(r.module.id)
 				all = arrays.distinct(arrays.append(unit.libraries, libraries))
 				defs.units.put(r.module.id, #Unit(..unit, scope = after, libraries = all))
-				(after, lists.append(lists.from_array(declared.parts), rest))
-			}, () { (scope, rest) })
-			visit(next, statements, before)
+				(after, lists.append(lists.from_array(declared.parts), rest), before)
+			}, () {
+				// Keep a failed invocation until analysis removes all invalid statements.
+				bindings.invalidate(s.id)
+				(scope, rest, #Cons(s, before))
+			})
+			visit(next, statements, kept)
 		 }
 		 & (#Cons(s, rest)) {
 			context = #Context(..r, scope = scope, statement = @if(scope.top, s.id, r.statement))
@@ -397,6 +405,10 @@ expand = (call : #Call) <- (defs : #Bindings, calls : #Calls) -> #Node {
 	})
 	dependency(call, part(x, 0), seen)
 	args = replaced(x)
+	// An earlier definition can itself contain an expanded invocation.
+	// Keep its statement in sync with the value held by the binding.
+	u = defs.units.get(r.module.id)
+	defs.units.put(r.module.id, #Unit(..u, body = replaced(u.body)))
 	output = results.or_raise(calls.evaluate((r.module, args, call.definitions)))
 	value = numbered(output, defs.fresh)
 	copy = #Node(..value, point = x.point, rest = x.rest, label = x.label)

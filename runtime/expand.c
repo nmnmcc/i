@@ -115,8 +115,11 @@ static I write_expansion(I value) {
     return i_unit;
 }
 
+void i_compiler_finish(void);
+
 I i_write_expansion(I value) {
     I result = write_expansion(value);
+    i_compiler_finish();
     for (int i = 0; i < 1024; i++)
         while (locations[i]) {
             Place *p = locations[i];

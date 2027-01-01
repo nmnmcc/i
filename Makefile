@@ -32,6 +32,9 @@ FLAGS = -std=gnu11 -D_GNU_SOURCE -D_DARWIN_C_SOURCE -ffunction-sections -fdata-s
 COMPILER := $(patsubst compiler/native/%.c,bin/compiler/%.o,$(wildcard compiler/native/*.c)) bin/runtime/float_text.o
 RUNTIME := $(patsubst runtime/%.c,bin/runtime/%.o,$(wildcard runtime/*.c))
 
+PM := $(shell find tools/pm/src pkgs/std/src -type f ! -name '*_test.*')
+SELF := $(shell find compiler/src -type f ! -name '*_test.*') compiler/i.toml
+
 .PHONY: all clean test install
 all: bin/i bin/pm
 
@@ -165,11 +168,21 @@ bin/libi.a: $(RUNTIME) bin/toml.o bin/sqlite/sqlite3.o $(addprefix bin/zlib/,$(a
 	$(AR) rcs $@.tmp $(filter %.o,$^) $(if $(CONTEXT),bin/ucontext/arch/$(shell uname -m)/*.o)
 	mv -f $@.tmp $@
 
-bin/compiler/bridge.o: compiler/bridge.c compiler/native/syntax.h compiler/native/compiler.h runtime/i.h runtime/native.h
-	@mkdir -p $(@D)
-	$(CC) $(FLAGS) -Iruntime -Icompiler/native -c $< -o $@
+# The parser needs only std. Give it an entry point without a package
+# dependency so it can be built before the package manager.
+bin/compiler/service.c: bin/seed compiler/bridge.i $(SELF) $(PM) compiler/foundation.i
+	rm -rf bin/bootstrap/service
+	mkdir -p bin/bootstrap/service
+	printf '%s\n' '# SPDX-License-Identifier: GPL-3.0-or-later' 'name = "compiler"' > bin/bootstrap/service/i.toml
+	cp -R compiler/src bin/bootstrap/service/
+	cp compiler/bridge.i bin/bootstrap/service/src/main.i
+	bin/seed emit bin/bootstrap/service > $@.tmp
+	mv -f $@.tmp $@
 
-bin/libexpand.a: $(addprefix bin/compiler/,bridge.o syntax.o read.o parse.o scan.o memory.o substitution.o)
+bin/compiler/bridge.o: compiler/bridge.c bin/compiler/service.c runtime/i.h runtime/native.h
+	$(CC) $(FLAGS) -Wno-unused-label -Iruntime -Ibin/compiler -c $< -o $@
+
+bin/libexpand.a: bin/compiler/bridge.o
 	rm -f $@.tmp
 	$(AR) rcs $@.tmp $^
 	mv -f $@.tmp $@
@@ -206,8 +219,12 @@ bin/ilsp: $(EDITOR) $(filter-out bin/compiler/main.o,$(COMPILER)) bin/toml.o bin
 	$(CC) $(LDFLAGS) $(CFLAGS) $(EDITOR) $(filter-out bin/compiler/main.o,$(COMPILER)) bin/toml.o bin/cjson.o $(CRYPTO) -lm -o $@.tmp
 	mv -f $@.tmp $@
 
-bin/i: $(COMPILER) bin/libssl.a bin/libnghttp2.a bin/libi.a bin/libexpand.a bin/libmpdec.a bin/libpcre2-16.a | bin/ilsp
+bin/seed: $(COMPILER) bin/toml.o bin/libcrypto.a
 	$(CC) $(LDFLAGS) $(CFLAGS) $(COMPILER) bin/toml.o $(CRYPTO) -lm -o $@.tmp
+	mv -f $@.tmp $@
+
+bin/i: bin/seed bin/libssl.a bin/libnghttp2.a bin/libi.a bin/libexpand.a bin/libmpdec.a bin/libpcre2-16.a | bin/ilsp
+	cp bin/seed $@.tmp
 	mv -f $@.tmp $@
 
 bin/assertions bin/style bin/relations bin/reference: bin/%: tests/%.c $(filter-out bin/compiler/main.o,$(COMPILER)) bin/toml.o bin/libcrypto.a
@@ -218,13 +235,11 @@ bin/index: tests/index.c bin/editor/index.o bin/editor/protocol.o bin/editor/wor
 	$(CC) $(FLAGS) $(LDFLAGS) -Icompiler/native -Icompiler/editor -Ibin/cjson -Wl,$(if $(filter Darwin,$(shell uname)),-dead_strip,--gc-sections) $(filter-out bin/libcrypto.a,$^) $(CRYPTO) -lm -o $@.tmp
 	mv -f $@.tmp $@
 
-PM := $(shell find tools/pm/src pkgs/std/src -type f ! -name '*_test.*')
 bin/pm: bin/i $(PM) compiler/foundation.i tools/pm/i.toml
 	bin/i publish -o bin tools/pm
 
 # Build two generations with the same command. Neither compiler is
 # installed by this target. Compare the C so linker timestamps don't matter.
-SELF := $(shell find compiler/src -type f ! -name '*_test.*') compiler/i.toml
 bin/i1: bin/i bin/pm $(SELF) bin/compiler/config.h
 	bin/i publish -o bin/bootstrap compiler
 	mv -f bin/bootstrap/compiler $@
@@ -240,8 +255,14 @@ bootstrap: bin/i2
 	cmp bin/bootstrap/seed.c bin/bootstrap/first.c
 	I_COMPILER_LEAKS=1 bin/i2 emit compiler > bin/bootstrap/second.c
 	cmp bin/bootstrap/first.c bin/bootstrap/second.c
+	I_COMPILER_LEAKS=1 bin/i2 emit bin/bootstrap/service > bin/bootstrap/service.c
+	cmp bin/compiler/service.c bin/bootstrap/service.c
 	bin/i2 run tests/run/hello.i > bin/bootstrap/hello.out
 	cmp tests/run/hello.out bin/bootstrap/hello.out
+	I_CACHE=off bin/i2 run examples/languages > bin/bootstrap/languages.out
+	cmp examples/languages/expected.out bin/bootstrap/languages.out
+	I_CACHE=off bin/i2 run examples/macros > bin/bootstrap/macros.out
+	cmp examples/macros/expected.out bin/bootstrap/macros.out
 
 test: bootstrap bin/i bin/pm bin/assertions bin/style bin/relations bin/index bin/reference
 	python3 tests/repository.py
@@ -301,7 +322,7 @@ endif
 	ln -sfn ../lib/i/bin/i "$(DESTDIR)$(PREFIX)/bin/i"
 
 clean:
-	rm -rf bin/bootstrap bin/i1 bin/i2
+	rm -rf bin/bootstrap bin/seed bin/i1 bin/i2
 	rm -f bin/reference
 	rm -rf bin/ucontext
 	rm -rf bin/index bin/ilsp bin/editor bin/cjson bin/cjson.o bin/pm bin/zlib bin/sqlite bin/toml bin/toml.o bin/assertions bin/style bin/relations bin/nghttp2 bin/libnghttp2.a bin/openssl bin/libssl.a bin/libcrypto.a bin/mpdecimal bin/libmpdec.a bin/pcre2 bin/libpcre2-16.a bin/compiler bin/runtime bin/libi.a bin/libexpand.a bin/i

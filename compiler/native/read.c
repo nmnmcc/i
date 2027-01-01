@@ -89,7 +89,7 @@ static Syntax *tree(Text *cursor, Place place, Positions *map, int depth) {
     if (depth > 1024) error(place, "7.1", "Syntax nested too deeply.");
     int line = number(cursor, place, ' '), column = number(cursor, place, ' '), count = number(cursor, place, '\n');
     if (count < 0 || column < 0) error(place, "7.1", "Invalid syntax value.");
-    if (map && line >= 0) {
+    if (line >= 0) {
         place = at(map->macro);
         if (line && !map->lines.len) locate_arguments(map);
         if (line && line <= map->lines.len) {
@@ -102,7 +102,7 @@ static Syntax *tree(Text *cursor, Place place, Positions *map, int depth) {
     s->kind = contents(string_line(cursor, place));
     s->literal = string_line(cursor, place);
     s->text = contents(s->literal);
-    if (map && same(s->kind, "Error")) {
+    if (same(s->kind, "Error")) {
         int section = 0, part = 0;
         if (sscanf(s->text, "I%2d%2d: ", &section, &part) == 2 && strlen(s->text) >= 7)
             error(place, fmt("%d.%d", section, part), "%s", s->text + 7);
@@ -111,8 +111,6 @@ static Syntax *tree(Text *cursor, Place place, Positions *map, int depth) {
     for (int i = 0; i < count; i++) push(s->children, tree(cursor, place, map, depth + 1));
     return s;
 }
-
-Syntax *read_argument(Text *cursor) { return tree(cursor, (Place) {0}, NULL, 0); }
 
 typedef struct {
     int serial;

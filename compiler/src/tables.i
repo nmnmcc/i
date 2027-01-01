@@ -6,6 +6,7 @@
 (
 	#Table(..),
 	table,
+	copy,
 	cell,
 	counter,
 )
@@ -21,8 +22,13 @@
 )
 
 // table makes an empty table. One compiler pass updates a table at a time.
-table = [K, V]() -> #Table[K, V] {
-	states.cell(maps.empty[K, V](), (read, write, _) -> #Table[K, V] {
+table = [K, V]() -> #Table[K, V] { from_map(maps.empty[K, V]()) }
+
+// copy lets a child pass share the original entries until either table changes.
+copy = [K, V](original : #Table[K, V]) -> #Table[K, V] { from_map(original.read()) }
+
+from_map = [K, V](initial : #Map[K, V]) -> #Table[K, V] {
+	states.cell(initial, (read, write, _) -> #Table[K, V] {
 		#Table(
 			find   = (k : K & Data) { maps.get(read(), k) },
 			get    = (k : K & Data) { options.or_panic(maps.get(read(), k)) },

@@ -14,6 +14,7 @@
 	(#Options) = compiler/driver/requests,
 	(#Toolchain) = compiler/driver/toolchain,
 	compiler/emission,
+	compiler/expansion,
 	(#Fault, fail_here) = compiler/faults,
 	(#Modules) = compiler/modules,
 	compiler/packages,
@@ -22,7 +23,7 @@
 	(#Command) = std/system/commands,
 )
 
-translate = (o : #Options) <- (
+translate = (tc : #Toolchain, o : #Options) <- (
 	_       : #Bindings,
 	_       : #Modules,
 	_       : #Typing,
@@ -34,9 +35,7 @@ translate = (o : #Options) <- (
 	points = @if(o.coverage, #Some(coverage.create()), #None())
 	(_, errors) = faults.run(() {
 		faults.attempt(() {
-			analysis.analyze(o.input, all, test, ((_, x, _)) {
-				#Error(#Fault(rule = "7.1", message = "Cannot evaluate @" <> x.name <> ".", at = #Some(x.token.at)))
-			}, points)
+			analysis.analyze(o.input, all, test, expansion.evaluator(tc, points), points)
 		}, () { () })
 	})
 	@if(arrays.is_empty(errors), {
@@ -64,7 +63,7 @@ translate = (o : #Options) <- (
 compile = (tc : #Toolchain, o : #Options) -> Int {
 	layout = packages.open(o.input, paths.join(tc.root, "pkgs"))
 	result = modules.run(layout, () {
-		catch(() { translate(o) <- (bindings.create(), typing.create()) })
+		catch(() { translate(tc, o) <- (bindings.create(), typing.create()) })
 		|> (#Ok(outcome)) { outcome }
 		 & (#Error(fault)) {
 			diagnostics.report(o.input, arrays.of(fault))

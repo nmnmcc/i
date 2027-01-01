@@ -4,7 +4,6 @@
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import os
-import re
 import subprocess
 from tempfile import TemporaryDirectory
 
@@ -83,18 +82,16 @@ def projects(directory):
 
 def checked_programs():
     yield Path("compiler")
-    for name in ("coroutines", "interop", "raytracer", "regex", "tour", "type_inference", "virtual_machine"):
+    for name in ("coroutines", "interop", "languages", "macros", "raytracer", "regex", "tour", "type_inference", "virtual_machine"):
         yield Path("examples") / name
     yield from sorted(Path("tests/run").glob("*.i"))
 
 
 def resolved(directory):
-    # Include both sides of rules that do not need a user-defined evaluator yet.
     yield from checked_programs()
     for index, (_, program) in enumerate(cases()):
-        if not re.search(r"@(?!if\b|extern\b)[a-zA-Z_]", program):
-            path, _ = sources(directory / str(index), program, False)
-            yield path
+        path, _ = sources(directory / str(index), program, False)
+        yield path
 
 
 def run(tool, mode, paths):

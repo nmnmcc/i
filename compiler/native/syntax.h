@@ -29,6 +29,5 @@ Syntax *syntax_expression(Writing writing, Node *x);
 Syntax *syntax_statements(Node *block);
 Syntax *syntax_type(Module *m, Node *x);
 Node *read_syntax(Text data, Node *macro, int serial);
-Syntax *read_argument(Text *cursor);
 Node *quote_syntax(Program *p, Token t, Syntax *syntax);
 #endif

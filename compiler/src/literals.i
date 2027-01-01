@@ -11,6 +11,7 @@
 (
 	code,
 	digit,
+	point,
 	end_of_string,
 	unescape,
 )
@@ -77,6 +78,19 @@ validate = (text : String, index : Int, end : Int, at : #Place) <- (_ : #Fail[#F
 	 & (_) { validate(text, index + 1, end, at) }
 }
 
+// point reads one character of a quoted literal, returning the index after
+// its spelling and its code point. Both units of a supplementary character
+// refer to the same source position.
+point = (text : String, index : Int, at : #Place) <- (_ : #Fail[#Fault]) -> (Int, Int) {
+	c = code(text, index)
+	c
+	|> (92) { escape(text, index, at) }
+	 & (_ ? c >= 55296 && c < 56320 && code(text, index + 1) >= 56320 && code(text, index + 1) < 57344) {
+		(index + 2, 65536 + { c - 55296 } * 1024 + code(text, index + 1) - 56320)
+	 }
+	 & (_) { (index + 1, c) }
+}
+
 // end_of_string checks a quoted literal and returns the first index after it.
 end_of_string = (text : String, start : Int, at : #Place) <- (_ : #Fail[#Fault]) -> Int {
 	end = closing_quote(text, start + 1, at)
@@ -89,8 +103,7 @@ unescape = (text : String, at : #Place) <- (_ : #Fail[#Fault]) -> String {
 	units = coroutines.collect((emit : (Int) -> ()) {
 		read = (index : Int) -> () {
 			@if(index >= strings.length(text) - 1, (), {
-				c = strings.code_at(text, index)
-				(next, value) = @if(c == 92, escape(text, index, at), (index + 1, c))
+				(next, value) = point(text, index, at)
 				@if(value < 65536, emit(value), {
 					emit(55296 + { value - 65536 } / 1024)
 					emit(56320 + value % 1024)

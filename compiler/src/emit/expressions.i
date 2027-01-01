@@ -28,7 +28,9 @@
 
 operation = (x : #Node, a : String, b : String) <- (pass : #Typing, _ : #Fail[#Fault]) -> String {
 	op = x.name
-	numeric = pass.numeric.find(x.id)
+	// A frozen data value can contain -math.infinity, which is already
+	// typed when the evaluator writes it.
+	numeric = @if(x.generated && op == "negate", #Some("float"), pass.numeric.find(x.id))
 	equal = op == "==" || op == "!="
 	comparison = equal || strings.starts_with(op, "<") || strings.starts_with(op, ">")
 	numeric

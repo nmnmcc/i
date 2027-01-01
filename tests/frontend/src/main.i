@@ -9,7 +9,9 @@
 	(#Place) = compiler/core,
 	compiler/core/write,
 	compiler/coverage,
+	(#Toolchain) = compiler/driver/toolchain,
 	compiler/emission,
+	compiler/expansion,
 	compiler/faults,
 	compiler/modules,
 	compiler/packages,
@@ -146,17 +148,20 @@ decisions = (x : #Node, emit : (String) -> ()) <- (pass : typing.#Typing, _ : #B
 }
 
 graph = (mode : String, path : String) <- (process : #Process, defs : #Bindings, _ : typing.#Typing) -> String {
-	layout = packages.open(path, paths.join(options.or_panic(process.variable("I_TOOLCHAIN")), "pkgs"))
+	root = options.or_panic(process.variable("I_TOOLCHAIN"))
+	tc = #Toolchain(..toolchain.find(), root = root, binary = paths.join(root, "bin/i"))
+	layout = packages.open(path, paths.join(root, "pkgs"))
 	modules.run(layout, () {
 		generate = mode == "emit" || mode == "coverage"
 		points = @if(mode == "details" || mode == "coverage", #Some(coverage.create()), #None())
+		evaluate = expansion.evaluator(tc, points)
 		(_, errors) = faults.run(() {
 			faults.attempt(() {
 				@if(mode == "types" || mode == "details" || mode == "core" || generate, {
-					analysis.analyze(path, #False(), #False(), ((_, x, _)) { panic("Unexpected macro " <> x.name) }, points)
+					analysis.analyze(path, #False(), #False(), evaluate, points)
 				}, modules.load(path, mode == "all" || mode == "runner"))
 				@if(mode == "resolve", {
-					resolution.resolve(((_, x, _)) { panic("Unexpected macro " <> x.name) })
+					resolution.resolve(evaluate)
 					arrays.each(modules.order(), (m) {
 						u = defs.units.get(m.id)
 						@if(u.state == "done", validation.unit(m.id, u), ())
@@ -182,7 +187,7 @@ graph = (mode : String, path : String) <- (process : #Process, defs : #Bindings,
 				arrays.each(modules.tests(), (m) { emit("test " <> m.path) })
 				arrays.each(modules.order(), (m) {
 					imports = arrays.map(m.tree.imports, (item) { " " <> item.path })
-					body = @if(mode == "types" || mode == "details", {
+					body = @if(mode == "resolve" || mode == "types" || mode == "details", {
 						defs.units.find(m.id) |> (#Some(u)) { u.body } & (#None()) { m.tree.body }
 					}, m.tree.body)
 					fields = arrays.of("module", m.path, m.file, flag(m.damaged), show(arrays.length(body.parts)), show(arrays.length(m.tree.exports)))
