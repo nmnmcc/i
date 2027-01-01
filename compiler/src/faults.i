@@ -11,7 +11,6 @@
 
 (
 	(#Place) = compiler/core,
-	compiler/syntax,
 )
 
 (
@@ -77,7 +76,7 @@ in_order = (found : Array[#Fault]) -> Array[#Fault] {
 		key = (fault.rule, fault.at)
 		@if(sets.contains(seen, key), (seen, kept), (sets.add(seen, key), #Cons(fault, kept)))
 	})
-	lists.to_array(last) |> arrays.reverse |> arrays.sort_by((fault) { options.map(fault.at, syntax.order) })
+	lists.to_array(last) |> arrays.reverse |> arrays.sort_by((fault) { options.map(fault.at, (at) { (at.file, at.line, at.column) }) })
 }
 
 // collects reports whether a fault is kept here. Otherwise the caller tries something else.

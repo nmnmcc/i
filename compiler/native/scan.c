@@ -22,7 +22,7 @@ static uint32_t point(Text *p, Place place) {
         c = (c << 6) | (*(*p)++ & 63);
     }
     if ((n == 2 && c < 2048) || (n == 3 && c < 65536) || (c >= 0xd800 && c <= 0xdfff) || c > 0x10ffff)
-        error(place, "3.1", "Invalid Unicode scalar value.");
+        error(place, "3.1", "Invalid UTF-8.");
     return c;
 }
 
@@ -110,6 +110,17 @@ static Tokens lex(Text file, Text source, bool layout, bool partial) {
     Place here = {file, 1, 1};
     Text p = source;
     if (!strncmp(p, "\xef\xbb\xbf", 3)) p += 3;
+    // Validate the bytes before looking at syntax. Report the first invalid character
+    // even inside a comment, a string or a token that is itself incomplete.
+    Place at = here;
+    for (Text q = p; *q;) {
+        if (*q == '\n') {
+            at.line++;
+            at.column = 1;
+            q++;
+        } else
+            at.column += point(&q, at) > 65535 ? 2 : 1;
+    }
     Token previous = {0};
     while (*p) {
         char c = *p;

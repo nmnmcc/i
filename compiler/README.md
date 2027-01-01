@@ -58,8 +58,13 @@ reference during the move to i. The [scanner](src/tokens.i) reads UTF-16 code un
 spelling and the position of each token. It pairs brackets while reversing the token stream. A closing
 bracket contributes an index to the stack and its opener takes the index off it.
 
-Run `bin/i test compiler` for unit tests. The [comparison program](../tests/frontend) also runs the
-scanner on whole projects, including its own source. The command-line compiler still uses the C scanner.
+The [parser](src/parser.i) reads a whole module or the statements that a macro passes to
+`#Compiler.parse`. Its [tree](src/syntax.i) represents a set, a set pattern and a set type with the
+same fields for keys, defaults and spreads. It keeps the spelling and source position of each operator
+when it expands a pipe into a call.
+
+Run `bin/i test compiler` for unit tests. The [comparison program](../tests/frontend) exercises
+both front ends on whole projects, including its own source. The command line still uses the C front end.
 
 ## Layout
 

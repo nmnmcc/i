@@ -27,9 +27,22 @@ def files(directory):
         '"\\u{110000}"', '"\\u{01zz}"', '"\\u{0000000}"', '"\\t\\x"', "x = \"\t",
         "v = \"a\" // unfinished  ", "1.0e-1000", "1.0e9999", "x = \"\\\n",
         "a =\n" + "(" * 4096 + "x" + ")" * 4096,
+        "a = " + "`" * 4096 + "x",
+        "T = { [A] A }[_]", "T = [A, A] A", "value = -000001",
+        "f = [A](x : A ? ok(x)) <- (clock : #Clock) -> A { x } & (0) { 1 }",
+        "(alias = (add, #T) = tools/math, pkg/lib)\n(#T(..), f)\nf = 1",
+        "F = { [A, N] (x : A = _, y = A) <- (..N) -> A }[Int, (#One, #Two)]",
+        "f = (..xs, y) { xs }", "T = () -> Int & String",
     )):
         path = directory / f"input{index}.i"
         path.write_text(text)
+        yield path
+    for index, data in enumerate((
+        b'x = "a\0b"', b'\xef\xbb\xbf// \xff', b'x = "ab\xc0\x80"', b'//\xed\xa0\x80',
+        b"// \xef\xbf\xbd\xef\xbf", b"// \xf4\x90\x80\x80", '// 🙂\r\n// 🙂 '.encode() + b'\xf0\x90',
+    )):
+        path = directory / f"bytes{index}.i"
+        path.write_bytes(data)
         yield path
 
 
@@ -62,7 +75,7 @@ with TemporaryDirectory(prefix="i-front-") as work:
     root = Path(work)
     subprocess.run([compiler, "publish", "tests/frontend", "-o", root], check=True, timeout=180)
     paths = list(files(root))
-    for mode in ("scan", "layout", "partial"):
+    for mode in ("scan", "layout", "partial", "parse", "statements"):
         for index in range(0, len(paths), 80):
             compare(root / "frontend", mode, paths[index:index + 80])
-    print(f"Compared tokens, positions, brackets and diagnostics for {len(paths)} inputs in three modes")
+    print(f"Compared tokens, trees and diagnostics for {len(paths)} inputs in five modes")

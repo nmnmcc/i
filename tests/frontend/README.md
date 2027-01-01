@@ -7,5 +7,10 @@ smallest failing input in it.
 
 The `scan` mode inserts statement separators, `layout` keeps comments, and `partial` accepts unfinished
 brackets. Each row includes the token kind, line, column, matching bracket index and original spelling.
-For rejected input, the row contains the rule, position and message. Use `count` to time scanning
-without printing the tokens.
+Use `count` to time scanning without printing the tokens.
+
+The `parse` mode prints the imports, the exports and a preorder traversal of the module. Each node
+gives the number of parts, needs and type arguments and the presence of an annotation, guard or
+default. The `statements` mode reads a fragment as a macro would. In every mode, a rejected input
+produces the rule, position and message of the first error. The comparison includes files with
+invalid bytes and expressions that exceed the nesting limit.

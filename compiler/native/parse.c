@@ -335,7 +335,10 @@ static Node *primary(Parser *p) {
     }
     if (t.text[0] == 96) {
         next(p);
-        return unary(QUOTE, t, primary(p));
+        enter(p);
+        Node *quoted = unary(QUOTE, t, primary(p));
+        p->depth--;
+        return quoted;
     }
     if (take(p, "~")) return unary(INSERT, t, postfix(p));
     t = name(p, true, true);

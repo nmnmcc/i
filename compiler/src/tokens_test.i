@@ -5,6 +5,7 @@
 (
 	(#Place) = compiler/core,
 	compiler/literals,
+	compiler/source,
 	compiler/tokens,
 )
 
@@ -14,6 +15,7 @@
 	comments_and_explicit_separators,
 	names_and_numbers,
 	escaped_strings,
+	source_bytes,
 	bad_input,
 	unfinished_input,
 	long_input,
@@ -59,6 +61,19 @@ escaped_strings = () {
 	text = "\"\\n\\t\\r\\\\\\\"\\u{0}\\u{d800}\\u{1F600}\""
 	testing.equal(literals.unescape(text, at), "\n\t\r\\\"\u{0}\u{d800}😀")
 	testing.equal(arrays.at(tokens.scan(0, text), 0).text, text)
+}
+
+source_bytes = () {
+	sample = "x = \"\u{fffd}\""
+	testing.equal(source.decode(0, encoding.to_utf8(sample)), sample)
+	prefix = encoding.to_utf8("\u{feff}// π\r\n// 🙂 ")
+	data = bytes.concat(arrays.of(prefix, bytes.from_array(arrays.of(239, 191))))
+	catch(() { source.decode(7, data) })
+	|> (#Error(fault)) {
+		testing.equal(fault.rule, "3.1")
+		testing.equal(fault.at, #Some(#Place(file = 7, line = 2, column = 7)))
+	}
+	 & (#Ok(_)) { panic("Expected a decoding error.") }
 }
 
 bad_input = () {

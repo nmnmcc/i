@@ -204,7 +204,7 @@ bin/assertions bin/style bin/relations: bin/%: tests/%.c $(filter-out bin/compil
 	$(CC) $(FLAGS) $(LDFLAGS) -Icompiler/native $< $(filter-out bin/compiler/main.o,$(COMPILER)) bin/toml.o $(CRYPTO) -lm -o $@.tmp
 	mv -f $@.tmp $@
 
-bin/reference: tests/frontend.c bin/compiler/scan.o bin/compiler/memory.o
+bin/reference: tests/frontend.c bin/compiler/scan.o bin/compiler/memory.o bin/compiler/parse.o bin/compiler/substitution.o
 	$(CC) $(FLAGS) $(LDFLAGS) -Icompiler/native $^ -o $@.tmp
 	mv -f $@.tmp $@
 
