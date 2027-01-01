@@ -39,7 +39,7 @@ translate = (tc : #Toolchain, o : #Options) <- (
 	points = @if(o.coverage, #Some(coverage.create()), #None())
 	(_, errors) = faults.run(() {
 		faults.attempt(() {
-			analysis.analyze(o.input, all, test, expansion.evaluator(tc, points), points)
+			scopes.run(() { analysis.analyze(o.input, all, test, expansion.evaluator(tc, points), points) })
 		}, () { () })
 	})
 	@if(arrays.is_empty(errors), {

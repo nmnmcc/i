@@ -66,6 +66,48 @@ main = () { print(reader.title <> ": " <> greeting <> " " <> show(pages)) }
     assert command("run", "shop", I_CACHE="off")[0] == changed
 
 
+def evaluators():
+    # The same closed syntax layout needs one evaluator per compilation,
+    # even without a disk cache. Calls still have distinct arguments and reads.
+    write("words/i.toml", 'name = "words"\n')
+    write("words/src/parts.i", """(pair)
+pair = (first : #Syntax, second : #Syntax) <- (files : #Files) -> #Syntax {
+    name = syntax.name_of(first)
+    prefix = @if(name == "read", files.read("prefix"), "")
+    syntax.text(prefix <> name <> syntax.name_of(second))
+}
+""")
+    source = """(words/parts)
+main = () {
+    print(@parts.pair(one, two))
+    print(@parts.pair(read, file))
+    print(@parts.pair(three, four))
+    print(@parts.pair(second = two, first = one))
+}
+"""
+    write("words/src/main.i", source)
+    write("words/prefix", "A ")
+    log = root / "evaluators"
+    cc = "/usr/bin/clang" if os.uname().sysname == "Darwin" else "clang"
+    wrapper = write("count-cc", f"""#!/bin/sh
+for arg in "$@"; do
+    case "$arg" in */libexpand.a) echo evaluator >> evaluators ;; esac
+done
+exec {cc} "$@"
+""")
+    wrapper.chmod(0o700)
+    opts = dict(CC=str(wrapper))
+    expected = "onetwo\nA readfile\nthreefour\nonetwo\n"
+    assert command("run", "words", I_CACHE="off", **opts)[0] == expected
+    assert log.read_text().splitlines() == ["evaluator", "evaluator"]
+    assert command("run", "words", **opts)[0] == expected
+    write("words/prefix", "B ")
+    assert command("run", "words", **opts)[0] == expected.replace("A ", "B ")
+    write("words/src/main.i", source.replace("three, four", "three, other = four"))
+    _, error = command("check", "words", status=1, **opts)
+    assert "other" in error, error
+
+
 def external_functions():
     # The library list belongs to the module. Only the used binding needs
     # a prototype and an implementation.
@@ -186,6 +228,7 @@ with TemporaryDirectory(prefix="i native ") as temp:
     assert command("--version") == (Path("VERSION").read_text(), "")
     signals()
     inputs()
+    evaluators()
     external_functions()
     together()
     eviction()

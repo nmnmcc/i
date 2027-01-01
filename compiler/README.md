@@ -80,6 +80,8 @@ A structural proof can establish inclusion directly. The [witness search](src/ty
 asks whether there is a finite value in the first type but outside the second. For a closed family
 of recursive constructors, [membership tests](src/types/finite.i) can share a table of all answers
 that a finite tree can give. If the table would grow too large, the general search still applies.
+For a named type without arguments, one search per definition determines whether it has a finite
+value. This includes the check for a common provider when two calls need the same service.
 [Normalization](src/types/normalize.i) narrows products without losing the relationships between
 their fields. [Placement](src/types/placements.i) assigns named arguments before positional ones.
 
@@ -127,9 +129,11 @@ It [constructs the command](src/driver/build.i) from the target platform, build 
 functions that the program uses. The compiler and its children report leaks separately. Set
 `I_COMPILER_LEAKS=1` to check the compiler.
 
-[Expansion](src/expansion.i) checks each call with a fresh type checker and shared, immutable
-definitions. The compiler builds a native evaluator with only the code that the call needs.
-[Closed syntax arguments](src/expansion/stream.i) travel separately from the executable.
+[Expansion](src/expansion.i) builds a native evaluator with only the code that the call needs.
+[Closed syntax arguments](src/expansion/stream.i) travel separately from the executable. Within
+one compilation, calls to a resolved function with only those arguments share the checked evaluator
+when the argument labels match in order. Explicit type arguments and coverage require separate
+evaluators. Each execution gets its own inputs, working directory and record of file reads.
 The [compiler service](bridge.i) uses the same parser as the command line. Make builds it from
 a copy of the compiler sources with a different entry point and no package dependencies, so the
 package manager can use macros during its own build. Only evaluators link `libexpand.a`.
@@ -173,7 +177,8 @@ decision to reuse a result. Tests that ask for live external services can run ag
 
 The [build cache](src/driver/cache.i) separately keeps binaries for `run` and compile-time calls and expansion
 results with no observed file reads. A program with C companions, external libraries or coverage instrumentation
-bypasses binary reuse. `I_CACHE` selects an absolute directory. Set `I_CACHE=off` to disable the build cache.
+bypasses the disk cache. `I_CACHE` selects an absolute directory. Set `I_CACHE=off` to disable the
+disk cache. This setting does not affect how many evaluators the compiler builds for one program.
 
 ### Coverage
 

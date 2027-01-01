@@ -6,19 +6,33 @@
 (
 	(#Bindings) = compiler/bindings,
 	(#Coverage) = compiler/coverage,
-	compiler/driver/build,
+	(#Build) = compiler/driver/build,
 	compiler/driver/cache,
 	(#Toolchain) = compiler/driver/toolchain,
 	(#Output) = compiler/emission,
 	(#Fault, fail_here) = compiler/faults,
 	(#Module, #Modules) = compiler/modules,
 	(file) = compiler/packages,
+	compiler/tables,
 	(#Command, #Commands) = std/system/commands,
 )
 
 (
+	#Program,
+	prepare,
 	run,
 )
+
+// A #Program holds the executable for one argument layout. The first
+// result can be in the disk cache before this build needs an executable.
+#Program = (job = #Build, binary = String, ready = #State[Bool])
+
+// prepare writes the source once. The scope owns the build directory.
+prepare = (output : #Output, coverage : Bool) <- (_ : #Scope, _ : #Bindings, _ : #Modules, _ : #Fail[#Fault]) -> #Program {
+	dir = scopes.acquire(() { toolchain.work() }, toolchain.remove)
+	job = build.prepare(output, dir, "development", expansion = #True())
+	#Program(job = job, binary = cache.program(job, coverage), ready = tables.cell(#False()))
+}
 
 hits = (text : String, points : #Coverage) <- (_ : #Fail[#Fault]) -> () {
 	count = arrays.length(coverage.points(points))
@@ -29,28 +43,29 @@ hits = (text : String, points : #Coverage) <- (_ : #Fail[#Fault]) -> () {
 	})
 }
 
-evaluate = (m : #Module, job : build.#Build, binary : String, inputs : String, tc : #Toolchain) <- (
+evaluate = (m : #Module, p : #Program, dir : String, inputs : String, tc : #Toolchain) <- (
 	files   : #Files,
 	_       : #Modules,
 	_       : #Commands,
 	console : #Console,
 	_       : #Fail[#Fault],
 ) -> String {
-	dir = paths.directory(job.source)
 	value = paths.join(dir, "value.i")
 	reads = paths.join(dir, "inputs")
 	args = paths.join(dir, "arguments")
 	(folder, cached) = packages.package(modules.layout(), m.path)
 		|> (#Some(pkg)) { (pkg.root, pkg.cached) }
 		 & (#None()) { (paths.directory(m.file), #False()) }
-	key = cache.expansion(binary, inputs)
+	key = cache.expansion(p.binary, inputs)
 	hit = cache.reuse(key, value)
 	ended = @if(hit, commands.#Finished(status = 0, output = "", errors = ""), {
 		@if(inputs == "", (), file(() { files.write(args, inputs) }))
-		status = cache.compile(tc, job, binary)
-		@if(status == 0, (), fail_here("", "Cannot build the compile-time call."))
+		@if(p.ready.get(), (), {
+			status = cache.compile(tc, p.job, p.binary)
+			@if(status == 0, p.ready.put(#True()), fail_here("", "Cannot build the compile-time call."))
+		})
 		cmd = #Command(
-			program   = job.executable,
+			program   = p.job.executable,
 			arguments = @if(cached, arrays.of(value, reads, args, "cached"), arrays.of(value, reads, args)),
 			directory = @if(folder == "", #None(), #Some(folder)),
 			variables = arrays.of(("I_LEAKS", "0")),
@@ -77,23 +92,12 @@ evaluate = (m : #Module, job : build.#Build, binary : String, inputs : String, t
 	text
 }
 
-// run builds and executes an evaluator. Combine coverage hits before
-// emitting another call or the main program.
-run = (tc : #Toolchain, m : #Module, output : #Output, inputs : String, points : Option[#Coverage]) <- (
-	_ : #Bindings,
-	_ : #Modules,
-	_ : #Files,
-	_ : #Commands,
-	_ : #Console,
-	_ : #Process,
-	_ : #Foreign,
-	_ : #Fail[#Fault],
-) -> String {
+// run uses a fresh result directory and a fresh process for each miss.
+// A previous invocation cannot leave arguments, file reads or a result.
+run = (tc : #Toolchain, m : #Module, p : #Program, inputs : String, points : Option[#Coverage]) <- (_ : #Modules, _ : #Fail[#Fault]) -> String {
 	dir = toolchain.work()
 	ensure(() {
-		job = build.prepare(output, dir, "development", expansion = #True())
-		binary = cache.program(job, options.is_some(points))
-		text = evaluate(m, job, binary, inputs, tc)
+		text = evaluate(m, p, dir, inputs, tc)
 		options.each(points, (c) { hits(text, c) })
 		text
 	}, () { toolchain.remove(dir) })

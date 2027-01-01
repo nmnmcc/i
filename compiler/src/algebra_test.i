@@ -4,13 +4,13 @@
 // direction of the callback's input and output and any required services.
 
 (
-	(fits, instantiate, solve) = compiler/algebra,
+	(empty, fits, instantiate, overlaps, solve) = compiler/algebra,
 	(#Bindings, create) = compiler/bindings,
 	(#Fault) = compiler/faults,
 	compiler/parser,
 	(#Node, part) = compiler/syntax,
-	(substitute) = compiler/syntax/changes,
-	(describe, named) = compiler/types,
+	(numbered, substitute) = compiler/syntax/changes,
+	(describe, named, reference) = compiler/types,
 	compiler/types/normalize,
 )
 
@@ -20,6 +20,8 @@
 	type_arguments,
 	ambiguous_parameter,
 	service_rows,
+	same_reference,
+	equal_structure,
 	handles,
 	narrowing,
 	literal_values,
@@ -97,4 +99,37 @@ literal_values = () {
 	testing.equal(accepts("1.0", "1.00"), #True())
 	testing.equal(accepts("\"\\u{61}\"", "\"a\""), #True())
 	testing.equal(accepts("\"1\"", "1"), #False())
+}
+
+// Two requests for the same service still need a possible provider.
+// Only a type without arguments has a single answer for its definition.
+same_reference = () {
+	run = () <- (defs : #Bindings) {
+		declare = (text : String) {
+			target = part(numbered(parser.statements(1, text), defs.fresh), 0)
+			_ = bindings.declare(bindings.empty(), target, target.id)
+			reference(target)
+		}
+		live = declare("#Service = ()")
+		absent = declare("#Service = (Never)")
+		testing.equal(overlaps(live, live), #True())
+		testing.equal(overlaps(absent, absent), #False())
+		testing.equal(empty(live), #False())
+		testing.equal(empty(absent), #True())
+		box = declare("#Box = [A](A)")
+		with = (name : String) { #Node(..box, arguments = arrays.of(named(name))) }
+		testing.equal(empty(with("Never")), #True())
+		testing.equal(empty(with("Int")), #False())
+		testing.equal(overlaps(with("Int"), with("String")), #False())
+	}
+	run() <- (create())
+}
+
+equal_structure = () {
+	same = (a : String, b : String) { types.equal(type(a), type(b)) }
+	testing.equal(same("Array[(a = String)]", "Array[ (a = String) ]"), #True())
+	testing.equal(same("(a = String)", "(other = String)"), #False())
+	testing.equal(same("(String)", "(String, Int)"), #False())
+	testing.equal(same("(Int) -> ()", "(Int) <- (#Clock) -> ()"), #False())
+	testing.equal(same("(Int = _) -> ()", "(Int) -> ()"), #False())
 }

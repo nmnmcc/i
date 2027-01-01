@@ -52,7 +52,7 @@ relation = (a : #Node, b : #Node, p : #Proof, overlap : Bool) <- (_ : #Bindings,
 	pair = a.form == "named" && b.form == "named"
 	a.form
 	|> (_ ? a.form == "hole" || b.form == "hole" || atom(a, "?") || atom(b, "?")) { #True() }
-	 & (_ ? pair && a.binding != 0 && a.binding == b.binding && arrays.is_empty(a.arguments) && arrays.is_empty(b.arguments)) { #True() }
+	 & (_ ? a.binding == b.binding && plain_reference(a) && plain_reference(b)) { #True() }
 	 & (_ ? atom(a, "Never")) { not(overlap) }
 	 & (_ ? atom(b, "Never")) { #False() }
 	 & (_ ? atom(b, "Any") || { overlap && atom(a, "Any") }) { #True() }
@@ -247,11 +247,27 @@ prove = (left : #Node, right : #Node, p : #Proof, overlap : Bool) <- (_ : #Bindi
 
 simple = (a : #Node, b : #Node, overlap : Bool) <- (_ : #Bindings, _ : #Fail[#Fault]) -> Bool { relation(a, b, proof(), overlap) }
 
-// empty is true if the type has no finite value.
-empty = (t : #Node) <- (_ : #Bindings, _ : #Fail[#Fault]) -> Bool {
+// A reference without type arguments denotes the same set at every
+// use of the definition, including a repeated request for a service.
+plain_reference = (t : #Node) -> Bool { t.form == "named" && t.binding != 0 && arrays.is_empty(t.arguments) }
+
+search_empty = (t : #Node) <- (_ : #Bindings, _ : #Fail[#Fault]) -> Bool {
 	finite.decide(t, named("Never"), #False())
 	|> (#Some(value)) { value }
 	 & (#None()) { not(witnesses.witness(#Cons(t, #Nil()), #Nil(), simple)) }
+}
+
+// empty is true if the type has no finite value.
+empty = (t : #Node) <- (defs : #Bindings, _ : #Fail[#Fault]) -> Bool {
+	@if(not(plain_reference(t)), search_empty(t), {
+		defs.empty_types.find(t.binding)
+		|> (#Some(value)) { value }
+		 & (#None()) {
+			value = search_empty(t)
+			defs.empty_types.put(t.binding, value)
+			value
+		 }
+	})
 }
 
 // subset decides inclusion by searching for a counterexample.
@@ -285,6 +301,7 @@ overlaps = (a : #Node, b : #Node) <- (_ : #Bindings, _ : #Fail[#Fault]) -> Bool 
 	a.form
 	|> (_ ? a.form == "hole" || b.form == "hole" || atom(a, "?") || atom(b, "?")) { #True() }
 	 & (_ ? atom(a, "Never") || atom(b, "Never")) { #False() }
+	 & (_ ? a.binding == b.binding && plain_reference(a) && plain_reference(b)) { not(empty(a)) }
 	 & (_ ? { atom(a, "Bool") && boolean(b) } || { atom(b, "Bool") && boolean(a) }) { #True() }
 	 & (_) {
 		finite.decide(a, b, #True())

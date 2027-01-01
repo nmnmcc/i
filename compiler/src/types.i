@@ -202,21 +202,26 @@ literal_equal = (a : #Node, b : #Node) <- (_ : #Fail[#Fault]) -> Bool {
 	}
 }
 
-same = (left : Array[#Node], right : Array[#Node], fields : Bool) -> Bool {
-	arrays.length(left) == arrays.length(right) && arrays.all(arrays.zip(left, right), ((a, b)) {
-		{
-			not(fields) || {
-				a.rest == b.rest && a.label == b.label && a.parameter == b.parameter && options.is_some(a.fallback) == options.is_some(b.fallback)
-			}
-		} && equal(a, b)
-	})
+// Stop at the first difference. Empty arguments and needs are common,
+// and an answer never requires a temporary array of pairs.
+same = (left : Array[#Node], right : Array[#Node], fields : Bool, i : Int) -> Bool {
+	i == arrays.length(left) || {
+		a = arrays.at(left, i)
+		b = arrays.at(right, i)
+		keys = not(fields) || {
+			a.rest == b.rest && a.label == b.label && a.parameter == b.parameter && options.is_some(a.fallback) == options.is_some(b.fallback)
+		}
+		keys && equal(a, b) && same(left, right, fields, i + 1)
+	}
 }
 
 // equal compares the structure of two types without looking through names or comparing
 // positions in source files. A key matters only as a part of its enclosing type.
 equal = (a : #Node, b : #Node) -> Bool {
-	a.form == b.form && a.binding == b.binding && a.name == b.name && same(a.arguments, b.arguments, #False())
-		&& same(a.parts, b.parts, #True()) && same(a.needs, b.needs, #False())
+	a.form == b.form && a.binding == b.binding && a.name == b.name &&
+		arrays.length(a.arguments) == arrays.length(b.arguments) && arrays.length(a.parts) == arrays.length(b.parts) &&
+		arrays.length(a.needs) == arrays.length(b.needs) && same(a.arguments, b.arguments, #False(), 0) &&
+		same(a.parts, b.parts, #True(), 0) && same(a.needs, b.needs, #False(), 0)
 }
 
 items = (values : Array[#Node], open : String, close : String) <- (_ : #Bindings, _ : #Fail[#Fault]) -> String {

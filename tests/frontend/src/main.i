@@ -224,7 +224,7 @@ main = () <- (process : #Process, files : #Files) {
 		catch(() {
 			mode
 			|> (_ : "load" | "all" | "runner" | "resolve" | "types" | "details" | "core" | "emit" | "coverage") {
-				graph(mode, path) <- (bindings.create(), typing.create())
+				scopes.run(() { graph(mode, path) <- (bindings.create(), typing.create()) })
 			}
 			 & (_) {
 				data = packages.file(() { files.read_bytes(path) })
