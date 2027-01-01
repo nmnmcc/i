@@ -9,7 +9,8 @@
 	(#Bindings, binding, defined, lookup) = compiler/bindings,
 	(#Fault, #Faults, fail) = compiler/faults,
 	compiler/inference,
-	(#Modules) = compiler/modules,
+	(#Store) = compiler/interfaces,
+	(#Module, #Modules) = compiler/modules,
 	(#Node, part) = compiler/syntax,
 	(atom, combine, describe, expand, keys, named) = compiler/types,
 	(#Typing, context, inferred, none) = compiler/typing,
@@ -18,6 +19,7 @@
 
 (
 	check,
+	complete,
 	top,
 	call,
 	types_of,
@@ -78,17 +80,46 @@ top = (file : Int, s : #Node) <- (_ : #Bindings, _ : #Modules, _ : #Typing, _ : 
 	})
 }
 
-// check records types and lowering decisions for all resolved modules.
-check = () <- (defs : #Bindings, _ : #Modules, pass : #Typing, _ : #Faults, _ : #Fail[#Fault]) -> () {
+unit = (m : #Module) <- (defs : #Bindings, _ : #Modules, _ : #Typing, _ : #Faults, _ : #Fail[#Fault]) -> () {
+	u = defs.units.get(m.id)
+	validation.unit(m.id, u)
+	arrays.each(u.body.parts, (s) {
+		@if(faults.count() != 0 && bindings.invalid(s.id), bindings.invalidate(s.id), {
+			faults.attempt(() { top(m.id, s) }, () { bindings.invalidate(s.id) })
+		})
+	})
+}
+
+// A fault in any module keeps the later ones out of the store: it could be theirs.
+reuse = (store : #Store, m : #Module) <- (_ : #Bindings, _ : #Modules, pass : #Typing, _ : #Faults, _ : #Fail[#Fault]) -> () {
+	key = interfaces.key(m)
+	@if(key == "", #None(), store.find(key))
+	|> (#Some(record)) {
+		interfaces.load(record, m)
+		pass.recorded.put(m.id, ())
+	}
+	 & (#None()) {
+		unit(m)
+		sound = key != "" && faults.count() == 0 && options.is_none(pass.unused.get())
+		@if(sound, interfaces.save(store, key, m), ())
+	 }
+}
+
+// complete checks the bodies of a module if only the types of its definitions are known.
+complete = (m : #Module) <- (_ : #Bindings, _ : #Modules, pass : #Typing) -> () {
+	@if(pass.recorded.has(m.id), {
+		pass.recorded.remove(m.id)
+		_ = faults.run(() { catch(() { unit(m) }) })
+		()
+	}, ())
+}
+
+// check records types and lowering decisions for all resolved modules. With a store, it skips the bodies of the modules
+// that it knows to be valid. The emitter needs them, so only a caller that emits nothing can supply a store.
+check = (store : Option[#Store] = #None()) <- (defs : #Bindings, _ : #Modules, pass : #Typing, _ : #Faults, _ : #Fail[#Fault]) -> () {
 	arrays.each(modules.order(), (m) {
-		u = defs.units.get(m.id)
-		@if(u.state != "declared", {
-			validation.unit(m.id, u)
-			arrays.each(u.body.parts, (s) {
-				@if(faults.count() != 0 && bindings.invalid(s.id), bindings.invalidate(s.id), {
-					faults.attempt(() { top(m.id, s) }, () { bindings.invalidate(s.id) })
-				})
-			})
+		@if(defs.units.get(m.id).state != "declared", {
+			store |> (#Some(known)) { reuse(known, m) } & (#None()) { unit(m) }
 		}, ())
 	})
 	@if(faults.count() == 0, {

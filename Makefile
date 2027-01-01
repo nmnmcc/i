@@ -308,6 +308,7 @@ endif
 	python3 tests/cases.py
 	python3 tests/diagnostics.py
 	python3 tests/mistakes.py
+	python3 tests/reuse.py
 	sh tests/native.sh
 	python3 tests/build.py
 	python3 tests/core.py

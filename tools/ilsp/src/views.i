@@ -6,6 +6,7 @@
 (
 	compiler/analysis,
 	(#Bindings) = compiler/bindings,
+	compiler/checking,
 	(#Place) = compiler/core,
 	compiler/driver/cache,
 	(#Toolchain) = compiler/driver/toolchain,
@@ -61,7 +62,7 @@ open = (tc : #Toolchain, root : String, watch : Option[#Watch] = #None()) -> #Vi
 				loaded |> (#Error(error)) { raise(error) } & (#Ok(_)) { () }
 				scopes.run(() {
 					call = expansion.evaluator(tc, #None()) <- (defs, entries)
-					analysis.analyze(root, #True(), #False(), call) <- (defs, pass)
+					analysis.analyze(root, #True(), #False(), call, store = cache.store() <- (entries)) <- (defs, pass)
 				})
 			}) |> (#Ok(_)) { () } & (#Error(fault)) { faults.add(fault) }
 		})
@@ -90,6 +91,7 @@ index_of = (f : #File) <- (view : #View, _ : #Bindings, _ : #Modules, _ : #Typin
 	view.indexes.find(f.module.id)
 	|> (#Some(found)) { found }
 	 & (#None()) {
+		checking.complete(f.module)
 		result = index.collect(f, view.mentions)
 		view.indexes.put(f.module.id, result)
 		result

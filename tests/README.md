@@ -34,7 +34,9 @@ Both builds of the reference program run against the same finite models.
   overloads, numeric operations, exhaustiveness, diagnostics, coverage points and core programs.
 - [relations.py](relations.py) checks both implementations of the type algebra against finite models. [diagnostics.py](diagnostics.py) checks
   diagnostic messages. [mistakes.py](mistakes.py) makes reproducible edits to projects. Set
-  `I_MISTAKES` to change the sample size.
+  `I_MISTAKES` to change the sample size. [reuse.py](reuse.py) edits projects in steps and compares the
+  diagnostics of a check that knows the unchanged modules with those of one that does not. Set `I_EDITS`
+  to change its sample size and `I_SEED` to try other edits.
 - [format.py](format.py) checks layout, idempotence, malformed input and file permissions. It also
   scrambles the spacing of all sources and checks that formatting restores each original file.
   [style.py](style.py) checks examples from
@@ -64,6 +66,9 @@ Both builds of the reference program run against the same finite models.
 After a build, run an individual Python file directly. Set `I_COMPILER` to the absolute path of an
 installed compiler to test it. For example, use `python3 tests/editor.py`. The specification checks
 also need `make bin/inspection`. Run `bin/i test pkgs/std --fresh` to force the standard library tests.
+
+`python3 tests/latency.py` measures the time from an edit to its diagnostics in the language server. It is
+not a part of the suite, because its results depend on the computer.
 
 To include live database checks, set `I_POSTGRESQL`, `I_MYSQL` and `I_MARIADB` to connection URLs for
 disposable test databases. See the [PostgreSQL](../pkgs/postgresql) and [MySQL](../pkgs/mysql)

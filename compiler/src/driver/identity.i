@@ -66,6 +66,6 @@ base = (tc : #Toolchain) <- (_ : #Process, _ : #Foreign) -> String {
 folder = (tc : #Toolchain) <- (_ : #Process, _ : #Foreign) -> String {
 	dir = variable("I_CACHE") |> ("") { base(tc) } & (custom) { custom }
 	ok = paths.is_absolute(dir) && storage.folder(dir)
-		&& storage.folder(paths.join(dir, "expansions")) && storage.folder(paths.join(dir, "programs"))
+		&& storage.folder(paths.join(dir, "expansions")) && storage.folder(paths.join(dir, "programs")) && storage.folder(paths.join(dir, "facts"))
 	@if(ok, dir, "")
 }

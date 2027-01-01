@@ -9,6 +9,7 @@
 	(#Fault, #Faults, fail) = compiler/faults,
 	(#Module, #Modules) = compiler/modules,
 	(#Import, #Node, node, part) = compiler/syntax,
+	(#Table) = compiler/tables,
 	(#Token) = compiler/tokens,
 )
 
@@ -170,11 +171,12 @@ missing = (site : #Node, alias : String, m : #Module, name : String) <- (_ : #Bi
 }
 
 // Mark from roots instead of counting incoming edges. A cycle of unused functions has no root.
-mark = (id : Int, seen : #Set[Int]) <- (defs : #Bindings) -> #Set[Int] {
-	@if(id == 0 || sets.contains(seen, id), seen, {
-		lists.fold(bindings.references(id), sets.add(seen, id), (before, target) {
+mark = (id : Int, seen : #Table[Int, ()]) <- (defs : #Bindings) -> () {
+	@if(id == 0 || seen.has(id), (), {
+		seen.put(id, ())
+		lists.each(bindings.references(id), (target) {
 			defs.roots.put(target, ())
-			mark(binding(target).statement, before)
+			mark(binding(target).statement, seen)
 		})
 	})
 }
@@ -194,15 +196,16 @@ unused = (m : #Module) <- (defs : #Bindings, _ : #Modules, _ : #Fail[#Fault]) ->
 		unit = defs.units.get(m.id)
 		items = defined(unit.scope)
 		entry = options.map(modules.main(), (main) { main.id }) == #Some(m.id)
-		seen = arrays.fold(items, sets.empty[Int](), (before, id) {
+		seen = tables.dense[()]()
+		arrays.each(items, (id) {
 			b = binding(id)
 			name = b.target.name
 			@if(defs.roots.has(id) || { entry && name == "main" } || name == "to_source" || foreign(b), {
 				defs.roots.put(id, ())
-				mark(b.statement, before)
-			}, before)
+				mark(b.statement, seen)
+			}, ())
 		})
-		_ = arrays.fold(unit.body.parts, seen, (before, s) { @if(defs.binds.has(s.id), before, mark(s.id, before)) })
+		arrays.each(unit.body.parts, (s) { @if(defs.binds.has(s.id), (), mark(s.id, seen)) })
 		arrays.each(items, (id) {
 			x = binding(id).target
 			@if(defs.roots.has(id) || x.generated, (), fail("3.14", x.token.at, "'" <> x.name <> "' is neither exported nor used."))

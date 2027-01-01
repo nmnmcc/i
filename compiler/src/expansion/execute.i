@@ -43,7 +43,7 @@ hits = (text : String, points : #Coverage) <- (_ : #Fail[#Fault]) -> () {
 	})
 }
 
-evaluate = (m : #Module, p : #Program, dir : String, inputs : String, tc : #Toolchain) <- (
+evaluate = (m : #Module, p : #Program, dir : String, inputs : String, tc : #Toolchain, name : String) <- (
 	files   : #Files,
 	_       : #Modules,
 	_       : #Commands,
@@ -95,15 +95,18 @@ evaluate = (m : #Module, p : #Program, dir : String, inputs : String, tc : #Tool
 		_ = cache.reuse(value, key)
 		()
 	})
+	// The name covers the sources of the program only. A call that reads files or links other code always runs again.
+	@if(name == "" || key == "" || read, (), options.each(cache.store(), (store) { store.keep(name, text) }))
 	text
 }
 
 // run uses a fresh result directory and a fresh process for each miss.
 // A previous invocation cannot leave arguments, file reads or a result.
-run = (tc : #Toolchain, m : #Module, p : #Program, inputs : String, points : Option[#Coverage]) <- (_ : #Modules, _ : #Fail[#Fault]) -> String {
+// The store can keep the result under 'name'.
+run = (tc : #Toolchain, m : #Module, p : #Program, inputs : String, points : Option[#Coverage], name : String) <- (_ : #Modules, _ : #Fail[#Fault]) -> String {
 	dir = toolchain.work()
 	ensure(() {
-		text = evaluate(m, p, dir, inputs, tc)
+		text = evaluate(m, p, dir, inputs, tc, name)
 		options.each(points, (c) { hits(text, c) })
 		text
 	}, () { toolchain.remove(dir) })

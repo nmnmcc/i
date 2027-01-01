@@ -106,8 +106,9 @@ format its examples, and check the doc comments of the modules.
 
 ## Next
 
-**Large projects.** The command line caches native programs and macro expansions. It could also keep checked
-interfaces across invocations, so a change to the body of one function would require less work.
+**Large projects.** `i check` and the editor keep the types of valid modules, so a change to the body of one
+function leads to a check of one module. `i run`, `i build` and `i test` still check every module, because the
+emitter needs the types inside the bodies. Names are resolved and sources are parsed each time.
 
 ## Known limits
 

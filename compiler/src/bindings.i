@@ -71,6 +71,9 @@
 	imports          = #Table[#Place, ()],
 	items            = #Table[(#Place, String), ()],
 	invalid          = #Table[Int, ()],
+	// By file: the files of the definitions that it refers to, and digests of the results of its compile-time calls.
+	mentions = #Table[Int, #Set[Int]],
+	expanded = #Table[Int, List[String]],
 )
 
 // create allocates independent definition tables and counters for a program.
@@ -94,6 +97,8 @@ create = (observe : Option[(#Place, String, Int) -> ()] = #None()) -> #Bindings 
 		imports          = table(),
 		items            = table(),
 		invalid          = dense(),
+		mentions         = table(),
+		expanded         = table(),
 	)
 }
 
@@ -174,6 +179,9 @@ update = (target : #Node, value : Option[#Node]) <- (defs : #Bindings) -> () {
 mention = (file : Int, statement : Int, target : #Binding) <- (defs : #Bindings) -> () {
 	id = target.target.id
 	defs.used.put(id, ())
+	files = options.default_value(defs.mentions.find(file), sets.empty())
+	other = target.target.token.at.file
+	@if(sets.contains(files, other), (), defs.mentions.put(file, sets.add(files, other)))
 	@if(target.statement != 0 && statement != 0, defs.edges.put(statement, #Cons(id, references(statement))), ())
 	@if(target.statement != 0 && statement == 0 && target.target.token.at.file == file, defs.roots.put(id, ()), ())
 }

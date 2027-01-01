@@ -9,6 +9,7 @@
 	compiler/checking,
 	(#Coverage) = compiler/coverage,
 	(#Fault, #Faults) = compiler/faults,
+	(#Store) = compiler/interfaces,
 	(Evaluate) = compiler/invocations,
 	(#Modules) = compiler/modules,
 	compiler/resolution,
@@ -44,8 +45,9 @@ prune = () <- (defs : #Bindings, _ : #Modules) -> () {
 }
 
 // analyze loads the requested modules, resolves names and checks the program.
-// The caller supplies a fresh set of bindings and type decisions.
-analyze = (path : String, all : Bool, testing : Bool, evaluate : Evaluate, points : Option[#Coverage] = #None()) <- (
+// The caller supplies a fresh set of bindings and type decisions. With a store, a module
+// that was checked before can keep just the types of its definitions.
+analyze = (path : String, all : Bool, testing : Bool, evaluate : Evaluate, points : Option[#Coverage] = #None(), store : Option[#Store] = #None()) <- (
 	_ : #Bindings,
 	_ : #Modules,
 	_ : #Typing,
@@ -62,5 +64,5 @@ analyze = (path : String, all : Bool, testing : Bool, evaluate : Evaluate, point
 	}, ())
 	resolution.resolve(evaluate)
 	@if(faults.count() == 0, (), prune())
-	checking.check()
+	checking.check(store)
 }

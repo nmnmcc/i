@@ -295,6 +295,14 @@ format source with the same code. The parser preserves the spelling of labels an
 The resolver can report each reference before expansion discards it. The editor uses these positions
 to build its index. Only the editor keeps the index and the open documents.
 
+**A module is checked again only when its meaning can have changed.** The standard library and most of a project
+stay the same between two edits. Checks are recorded on disk, so the command line and each new process of the
+editor use the same mechanism, and a process never has to repair its state after an edit. What counts for the
+users of a module is its interface with the inferred types, because a body can add a service to the type of a
+function. Decided against: requiring a written type for each exported function, which would make the interface
+visible in the source, and an editor process that lives on and updates its tables, which the command line
+could not use.
+
 **The editor waits ten seconds for a macro**, and cancels it at once when the text that it reads changes, so that a macro
 that does not end cannot stop the language server. The compiler of the command line waits as long as it takes, because a
 slow machine is no reason to fail a build, and Ctrl+C ends it.

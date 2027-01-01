@@ -10,7 +10,7 @@
 	(#Fault) = compiler/faults,
 	(#Modules) = compiler/modules,
 	(#Node, part, synthetic) = compiler/syntax,
-	(#Table, cell, dense) = compiler/tables,
+	(#Table, cell, dense, table) = compiler/tables,
 	compiler/types,
 )
 
@@ -42,6 +42,9 @@
 	checking   = #Table[Int, ()],
 	estimated  = #Table[Int, ()],
 	unused     = #State[Option[#Node]],
+	// By file: the interface of a module, and whether only the types of its definitions are known, from an earlier check.
+	interfaces = #Table[Int, String],
+	recorded   = #Table[Int, ()],
 )
 
 // A #Context collects the needs of the innermost function or provision. The inputs
@@ -53,7 +56,7 @@ Infer = (#Context, #Node, #Node) <- (#Bindings, #Modules, #Typing, #Fail[#Fault]
 
 // create starts a pass with no answers.
 create = () -> #Typing {
-	#Typing(types = dense(), branches = dense(), numeric = dense(), exhaustive = dense(), checking = dense(), estimated = dense(), unused = cell(#None()))
+	#Typing(types = dense(), branches = dense(), numeric = dense(), exhaustive = dense(), checking = dense(), estimated = dense(), interfaces = table(), recorded = table(), unused = cell(#None()))
 }
 
 // context starts a top-level statement.

@@ -10,6 +10,7 @@
 	(#Toolchain) = compiler/driver/toolchain,
 	(#Watch) = compiler/driver/watch,
 	(#Fault) = compiler/faults,
+	(#Store) = compiler/interfaces,
 	(#Table, cell, table) = compiler/tables,
 	(#Commands) = std/system/commands,
 )
@@ -21,6 +22,7 @@
 	program,
 	expansion,
 	reuse,
+	store,
 	compile,
 	record,
 )
@@ -31,6 +33,7 @@
 	toolchain = #Toolchain,
 	folder    = #State[Option[String]],
 	identity  = #State[Option[String]],
+	trimmed   = #State[Bool],
 	testing   = Bool,
 	watch     = Option[#Watch],
 	reads     = #Table[Int, List[String]],
@@ -38,7 +41,7 @@
 
 // create defers file access until a command first needs a key.
 create = (tc : #Toolchain, testing : Bool = #False(), watch : Option[#Watch] = #None()) -> #Cache {
-	#Cache(toolchain = tc, folder = cell(#None()), identity = cell(#None()), testing = testing, watch = watch, reads = table())
+	#Cache(toolchain = tc, folder = cell(#None()), identity = cell(#None()), trimmed = cell(#False()), testing = testing, watch = watch, reads = table())
 }
 
 once = [N](slot : #State[Option[String]], read : () <- (..N) -> String) -> String {
@@ -107,6 +110,38 @@ trim = (dir : String) <- (files : #Files, _ : #Foreign) -> () {
 			 & (_) { () }
 		}
 		remove(lists.from_array(sorted), total)
+	})
+}
+
+// One compilation can write hundreds of facts. Look for old ones only once.
+write = (path : String, text : String) <- (cache : #Cache, files : #Files, _ : #Process, _ : #Foreign) -> () {
+	_ = catch(() {
+		work = toolchain.work()
+		ensure(() {
+			file = paths.join(work, "fact")
+			files.write(file, text)
+			@if(not(reuse(file, path)) || cache.trimmed.get(), (), {
+				cache.trimmed.put(#True())
+				trim(paths.directory(path))
+			})
+		}, () { toolchain.remove(work) })
+	})
+	()
+}
+
+// store keeps what is known about sources: the results of compile-time calls and the types of checked modules. The
+// toolchain is a part of every name.
+store = () <- (cache : #Cache, files : #Files, process : #Process, native : #Foreign) -> Option[#Store] {
+	folder = once(cache.folder, () { identity.folder(cache.toolchain) })
+	version = @if(folder == "", "", fingerprint())
+	@if(version == "", #None(), {
+		dir = paths.join(folder, "facts")
+		place = (name : String) { paths.join(dir, storage.digest(arrays.of(version, name))) }
+		#Some(#Store(
+			find = (name) { results.to_option(catch(() { files.read(place(name)) })) },
+			// Without space for a new fact, the next compilation finds it again.
+			keep = (name, text) { write(place(name), text) <- (cache, files, process, native) },
+		))
 	})
 }
 

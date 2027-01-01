@@ -92,6 +92,14 @@ same expression in two overloads can use different numeric instructions. The [re
 also record which last patterns cover all remaining inputs. After a name error, the
 [analysis](src/analysis.i) skips dependent statements and still checks unrelated definitions.
 
+`i check` and the editor do not check a module again if nothing that its check depends on has changed.
+An [interface](src/interfaces.i) is a digest of what other modules can observe: the exports, the type
+definitions and the type of each value, including an inferred one. The key of a module covers its source,
+the results of its compile-time calls and the interfaces of the modules that it refers to. A change to
+the body of a function therefore leads to a new check of that module alone, unless it changes a type. A
+module that was valid under the same key gets the recorded types of its definitions. Names are resolved
+every time. A module with an error is never recorded.
+
 [Reachability](src/reachability.i) starts at the host, the entry point and statements that have to
 run during initialization. It distinguishes a direct call from a use of a function as a value. The
 [core printer](src/core/write.i) uses the resulting selection to number symbols and write a portable
@@ -104,8 +112,7 @@ their captures, and transfers ownership of arguments before [tail calls](src/emi
 The output includes the list of external declarations for Clang to check.
 
 Run `make -j8` to build the compiler and package manager, then `bin/i test compiler` for unit tests.
-The [comparison program](../tests/frontend) compares both compilers on whole projects. It includes
-the emitter itself, so it can reproduce its own C translation unit.
+The [comparison program](../tests/frontend) compares the front ends of both compilers on whole projects.
 
 ## Building the compiler with itself
 
@@ -204,8 +211,9 @@ The default project result file is `obj/test/results.json`. Use `--results file`
 `--fresh` to run tests again. The compiler includes code, dependencies and compile-time inputs in the
 decision to reuse a result. Tests that ask for live external services can run again even when code is unchanged.
 
-The [build cache](src/driver/cache.i) separately keeps binaries for `run` and compile-time calls and expansion
-results with no observed file reads. A program with C companions, external libraries or coverage instrumentation
+The [build cache](src/driver/cache.i) separately keeps binaries for `run` and compile-time calls, expansion
+results with no observed file reads, and the types of valid modules. A result of a compile-time call is found
+by the sources that the call can run, without compiling them. If these have changed, the generated C decides. A program with C companions, external libraries or coverage instrumentation
 bypasses the disk cache. `I_CACHE` selects an absolute directory. Set `I_CACHE=off` to disable the
 disk cache. This setting does not affect how many evaluators the compiler builds for one program.
 
