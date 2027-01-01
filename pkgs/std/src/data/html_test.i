@@ -7,18 +7,19 @@
 )
 
 (
-	a_page_is_the_text_of_its_region,
-	a_page_can_have_no_region,
+	a_page_preserves_its_lines,
+	a_page_can_fit_on_one_line,
 )
 
---- html page
-<p title="a">
-	{{ "b" }}
-</p>
---- i
+@html(
+	"page",
+	"<p title=\"a\">",
+	"\t{{ \"b\" }}",
+	"</p>",
+)
 
-a_page_is_the_text_of_its_region = () { testing.equal(page, "<p title=\"a\">\n\t{{ \"b\" }}\n</p>") }
+a_page_preserves_its_lines = () { testing.equal(page, "<p title=\"a\">\n\t{{ \"b\" }}\n</p>") }
 
 @html("short", "<br>")
 
-a_page_can_have_no_region = () { testing.equal(short, "<br>") }
+a_page_can_fit_on_one_line = () { testing.equal(short, "<br>") }

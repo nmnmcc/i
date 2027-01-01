@@ -22,12 +22,10 @@ environment_value = (name : String) -> Option[String] {
 	environment(name) |> arrays.first
 }
 
---- c pure
-command_line : () <- (#Foreign) -> Array[String] = i_p_arguments
-environment : (String) -> Array[String] = i_p_environment
-terminate : (Int) <- (#Foreign) -> Never = i_p_exit
+command_line : () <- (#Foreign) -> Array[String] = @extern("i_p_arguments", pure = #True())
+environment : (String) -> Array[String] = @extern("i_p_environment", pure = #True())
+terminate : (Int) <- (#Foreign) -> Never = @extern("i_p_exit", pure = #True())
 
---- i
 // A #Process is the process of a program: what it was started with, and how it ends.
 #Process = (
 	// The arguments of the program after its name. 'i run' passes those that follow '--'.

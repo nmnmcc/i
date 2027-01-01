@@ -35,11 +35,13 @@ Failure = (Int, String) <- (#Fail[SqlError]) -> Never
 
 Rows = Array[Array[sql.Value]]
 
---- c pure
-connect : (String, Failure) <- (#Foreign, #Fail[SqlError]) -> Any = i_p_sqlite_open
-connect_memory : (Failure) <- (#Fail[SqlError]) -> Any = i_p_sqlite_memory
-disconnect : (Any) -> () = i_p_sqlite_close
-run_on : (Any, String, Array[sql.Value], #Null, Failure) <- (#Fail[SqlError]) -> (Array[String], Rows, Int, Int) = i_p_sqlite_run
+connect : (String, Failure) <- (#Foreign, #Fail[SqlError]) -> Any = @extern("i_p_sqlite_open", pure = #True())
+connect_memory : (Failure) <- (#Fail[SqlError]) -> Any = @extern("i_p_sqlite_memory", pure = #True())
+disconnect : (Any) -> () = @extern("i_p_sqlite_close", pure = #True())
+
+run_on : (Any, String, Array[sql.Value], #Null, Failure) <- (#Fail[SqlError]) -> (Array[String], Rows, Int, Int) =
+	@extern("i_p_sqlite_run", pure = #True())
+
 stream_on : [N](
 	Any,
 	String,
@@ -47,10 +49,10 @@ stream_on : [N](
 	#Null,
 	(Array[String], Rows) <- (..N) -> (),
 	Failure,
-) <- (..N, #Fail[SqlError]) -> () = i_p_sqlite_stream
-script_on : (Any, String, Failure) <- (#Fail[SqlError]) -> () = i_p_sqlite_script
+) <- (..N, #Fail[SqlError]) -> () = @extern("i_p_sqlite_stream", pure = #True())
 
---- i
+script_on : (Any, String, Failure) <- (#Fail[SqlError]) -> () = @extern("i_p_sqlite_script", pure = #True())
+
 // open opens the database in the file at 'path', which is created if it is not there, and calls 'body' with it. At most
 // 'connections' statements run at once, and while a transaction writes, others can still read.
 open = [A, N](path : String, body : () <- (..N, #Sql) -> A, connections : Int = 8) <- (foreign : #Foreign) -> A {
@@ -69,7 +71,7 @@ open_with = [A, N](link : () <- (#Fail[SqlError]) -> Any, body : () <- (..N, #Sq
 	sql.open(driver, body, connections = connections)
 }
 
-// The connection of 'std/sql' for a handle of the region.
+// The connection of 'std/sql' for a SQLite handle.
 connection = (handle : Any) -> sql.#Connection {
 	sql.#Connection(
 		run = (statement, values) {

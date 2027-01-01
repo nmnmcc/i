@@ -55,7 +55,7 @@ run = [E](
 
 // expand supplies only the read-only file service and a handler for failures.
 expand = [A, E](call : () <- (#Files, #Fail[E], #Compiler) -> A) <- (_ : #Foreign) -> A {
-	compiler = #Compiler(parse = parse, at = at, compile = compile)
+	compiler = #Compiler(parse = parse, at = at)
 	catch(() <- (fail : #Fail[E]) { call() <- (read_only(files.live(), ".", note_read), fail, compiler) })
 	|> (#Ok(value)) { value }
 	 & (#Error(failure)) { panic(describe(failure)) }
@@ -91,8 +91,6 @@ read_only = (files : #Files, directory : String, note : (String) -> ()) -> #File
 	)
 }
 
---- c pure
-note_read : (String) -> () = i_compiler_note
-parse : (text : String, line : Int, column : Int) -> #Syntax = i_compiler_parse
-at : (syntax : #Syntax, line : Int, column : Int) -> #Syntax = i_compiler_at
-compile : (language : String, options : String, text : String) -> #Syntax = i_compiler_compile
+note_read : (String) -> () = @extern("i_compiler_note", pure = #True())
+parse : (text : String, line : Int, column : Int) -> #Syntax = @extern("i_compiler_parse", pure = #True())
+at : (syntax : #Syntax, line : Int, column : Int) -> #Syntax = @extern("i_compiler_at", pure = #True())

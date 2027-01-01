@@ -32,11 +32,15 @@ always ends, and computation while a program compiles belongs to `@`.
 that are written for it, so what a program means does not depend on what the compiler infers later. Decided against: a
 separate kind of definition for macros.
 
-**A language is a function.** The compiler expands a user-defined region by calling
-`@name("argument", "text")`. The result is i syntax, with locations that the editor can follow.
-The two built-in dividers delimit i definitions and C signatures. A language can generate a C signature through
-`#Compiler.compile`. This keeps the parser for the C implementation in Clang and the compiler independent of
-plug-ins, a registry of languages, and their runtimes.
+**Declare a C function where it is used.** The built-in macro `@extern` binds a typed name to a literal C
+symbol before the compiler evaluates user macros. This also lets the predefined `panic` and the macro evaluator
+use the same interface as any package. The signature and the promise about effects belong to one binding.
+Clang checks the implementation against a generated prototype. A macro can produce the same definition through
+`#Compiler.parse`.
+
+**Keep one source grammar.** A function can interpret strings and return syntax. Call it with `@` and pass its
+arguments explicitly. The lexer, formatter, and editor then see ordinary i code, and the compiler can point from
+generated syntax back into string arguments. This removes the need for delimiters that switch languages.
 
 **A provided service answers only what its type says.** `..N` can hold another `#Fail` than the listed one, so a
 function cannot provide `#Fail`, or another service with type arguments, around a call that needs both. It states that
@@ -193,8 +197,7 @@ builds retain the original computations so they can report every statement.
 
 **The target is C.** Clang provides machine code, object formats, debugging information and guaranteed tail
 calls. The implementation uses C and i. An application needs no managed runtime, intermediate language,
-reflection, C++ runtime or runtime code generator. This decision also removes the old managed foreign regions
-and their package ecosystem. A package can provide the same C declarations as the standard library.
+reflection, C++ runtime or runtime code generator. A package can use the same C interface as the standard library.
 
 **Use the same representation on both sides.** An i value fits in a word. Small integers fit directly and a
 pointer names a reference-counted object. A C function takes ownership of its arguments, borrows the service

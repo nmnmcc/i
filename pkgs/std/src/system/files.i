@@ -81,24 +81,22 @@ Change = #Created | #Changed | #Removed
 Stream = Handle[#Stream]
 Fail = (Int, String, String) <- (#Fail[FileError]) -> Never
 
---- c
-open : (String, Int, Fail) <- (#Fail[FileError]) -> Stream = i_p_file_open
-commit : (Stream, Fail) <- (#Fail[FileError]) -> () = i_p_file_commit
-close : (Stream, Fail) <- (#Fail[FileError]) -> () = i_p_file_close
-read : (Stream, Fail) <- (#Fail[FileError]) -> Bytes = i_p_file_read
-write : (Stream, Bytes, Fail) <- (#Fail[FileError]) -> () = i_p_file_write
-each : [A, N](Stream, Bool, (A) <- (..N) -> (), Fail) <- (..N, #Fail[FileError]) -> () = i_p_file_each
-remove : (String, Bool, Fail) <- (#Fail[FileError]) -> () = i_p_file_remove
-read_directory : (String, Fail) <- (#Fail[FileError]) -> Array[String] = i_p_file_list
-is_file : (String) -> Bool = i_p_is_file
-mkdir : (String, Fail) <- (#Fail[FileError]) -> () = i_p_mkdir
-transfer : (String, String, Bool, Fail) <- (#Fail[FileError]) -> () = i_p_file_transfer
-status : (String, Fail) <- (#Fail[FileError]) -> (Bool, Int, Int) = i_p_file_stat
-temporary : (String, Fail) <- (#Fail[FileError]) -> String = i_p_temp_dir
-observe : (String, Fail) <- (#Fail[FileError]) -> Handle[#DirectoryWatch] = i_p_watch
-events : (Handle[#DirectoryWatch]) -> Array[(Int, String)] = i_p_changes
+open : (String, Int, Fail) <- (#Fail[FileError]) -> Stream = @extern("i_p_file_open")
+commit : (Stream, Fail) <- (#Fail[FileError]) -> () = @extern("i_p_file_commit")
+close : (Stream, Fail) <- (#Fail[FileError]) -> () = @extern("i_p_file_close")
+read : (Stream, Fail) <- (#Fail[FileError]) -> Bytes = @extern("i_p_file_read")
+write : (Stream, Bytes, Fail) <- (#Fail[FileError]) -> () = @extern("i_p_file_write")
+each : [A, N](Stream, Bool, (A) <- (..N) -> (), Fail) <- (..N, #Fail[FileError]) -> () = @extern("i_p_file_each")
+remove : (String, Bool, Fail) <- (#Fail[FileError]) -> () = @extern("i_p_file_remove")
+read_directory : (String, Fail) <- (#Fail[FileError]) -> Array[String] = @extern("i_p_file_list")
+is_file : (String) -> Bool = @extern("i_p_is_file")
+mkdir : (String, Fail) <- (#Fail[FileError]) -> () = @extern("i_p_mkdir")
+transfer : (String, String, Bool, Fail) <- (#Fail[FileError]) -> () = @extern("i_p_file_transfer")
+status : (String, Fail) <- (#Fail[FileError]) -> (Bool, Int, Int) = @extern("i_p_file_stat")
+temporary : (String, Fail) <- (#Fail[FileError]) -> String = @extern("i_p_temp_dir")
+observe : (String, Fail) <- (#Fail[FileError]) -> Handle[#DirectoryWatch] = @extern("i_p_watch")
+events : (Handle[#DirectoryWatch]) -> Array[(Int, String)] = @extern("i_p_changes")
 
---- i
 failure : Fail =
 	  (1, path, _) { raise(#NotFound(path = path)) }
 	& (2, path, _) { raise(#Denied(path = path)) }

@@ -40,13 +40,10 @@ elsewhere = [N](body : (() -> ()) <- (..N, #Fail[Never]) -> ()) <- (_ : scopes.#
 	()
 }
 
---- c pure
-twice : [N]((Int) <- (..N) -> Int) <- (..N) -> Int = clock_twice
+twice : [N]((Int) <- (..N) -> Int) <- (..N) -> Int = @extern("clock_twice", pure = #True())
 
---- c
-work : () -> () = clock_work
+work : () -> () = @extern("clock_work")
 
---- i
 say = (text : String) <- (clock : #Clock, _ : console.#Console) -> () {
 	console.print(show(clock.now()) <> " " <> text)
 }

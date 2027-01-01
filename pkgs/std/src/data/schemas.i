@@ -119,10 +119,8 @@
 	of,
 )
 
---- c pure
-characters : (String) -> Int = i_p_characters
+characters : (String) -> Int = @extern("i_p_characters", pure = #True())
 
---- i
 // ---- Shapes: what a schema describes, as data ----
 
 // Shape is the shape of the data that a schema describes, from which documents and tables follow. A '#Noted' is a shape

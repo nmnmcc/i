@@ -10,12 +10,14 @@
 // A #Message is what a visitor has written, under their name.
 #Message = (author = String, text = String)
 
---- html message_forms
-<form method=post action=/messages><input name=text required><button>Write</button></form>
-<form method=post action=/sign-out><button>Sign out</button></form>
---- html sign_in_form
-<form method=post action=/sign-in><input name=name required><button>Sign in</button></form>
---- i
+@html(
+	"message_forms",
+	"<form method=post action=/messages><input name=text required><button>Write</button></form>",
+	"<form method=post action=/sign-out><button>Sign out</button></form>",
+)
+
+@html("sign_in_form", "<form method=post action=/sign-in><input name=name required><button>Sign in</button></form>")
+
 // page returns the page with the messages. A visitor who is signed in gets the forms that write a message and sign out,
 // and anyone else the form that signs in.
 page = (visitor : Option[String], messages : Array[#Message]) -> String {

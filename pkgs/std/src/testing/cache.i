@@ -40,10 +40,8 @@
 	store,
 )
 
---- c pure
-digest : [N](((Bytes) -> ()) <- (..N) -> ()) <- (..N) -> String = i_p_digest
+digest : [N](((Bytes) -> ()) <- (..N) -> ()) <- (..N) -> String = @extern("i_p_digest", pure = #True())
 
---- i
 // What a file of the project holds, whether there is one, which names a directory has, and what is known of a path.
 #Content = (String)
 #Presence = (String)

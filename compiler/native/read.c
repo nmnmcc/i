@@ -49,33 +49,70 @@ static Token string_line(Text *cursor, Place place) {
     return (Token) {.text = copy(start, end - start), .kind = STRING, .at = place};
 }
 
-static Syntax *tree(Text *cursor, Place place, Token origin, int depth) {
+// A macro can report a position in its string arguments [7.1]. Build the
+// map only for an expansion that supplies positions. Both sides count UTF-16
+// code units, but an escape in the source can occupy several columns.
+typedef VECTOR(Place) Columns;
+
+typedef struct {
+    Node *macro;
+    VECTOR(Columns) lines;
+} Positions;
+
+static void locate_arguments(Positions *map) {
+    Node *args = part(map->macro, 0);
+    each (i, args->parts) {
+        Node *arg = part(args, i);
+        Columns line = {0};
+        if (arg->form == LITERAL && arg->token.kind == STRING) {
+            Place p = at(arg);
+            p.column++;
+            Text text = arg->token.text + 1;
+            while (*text && *text != '"') {
+                Text start = text;
+                uint32_t c = string_point(&text, p);
+                push(line, p);
+                if (c == '\n') {
+                    push(map->lines, line);
+                    line = (Columns) {0};
+                } else if (c > 65535)
+                    push(line, p);
+                p.column += *start == '\\' ? (int) (text - start) : 1 + (c > 65535);
+            }
+            push(line, p);
+        }
+        push(map->lines, line);
+    }
+}
+
+static Syntax *tree(Text *cursor, Place place, Positions *map, int depth) {
     if (depth > 1024) error(place, "7.1", "Syntax nested too deeply.");
     int line = number(cursor, place, ' '), column = number(cursor, place, ' '), count = number(cursor, place, '\n');
     if (count < 0 || column < 0) error(place, "7.1", "Invalid syntax value.");
-    if (line >= 0 && origin.external < 0) {
-        if (line > INT_MAX - origin.at.line || (!line && column > INT_MAX - origin.at.column))
-            error(place, "7.1", "Invalid position in a syntax tree.");
-        place = origin.at;
-        place.line += line;
-        place.column = line ? column : origin.at.column + column - 1;
+    if (map && line >= 0) {
+        place = at(map->macro);
+        if (line && !map->lines.len) locate_arguments(map);
+        if (line && line <= map->lines.len) {
+            Columns positions = map->lines.items[line - 1];
+            if (column && column <= positions.len) place = positions.items[column - 1];
+        }
     }
     Syntax *s = alloc(sizeof *s);
     s->place = place;
     s->kind = contents(string_line(cursor, place));
     s->literal = string_line(cursor, place);
     s->text = contents(s->literal);
-    if (origin.at.file && same(s->kind, "Error")) {
+    if (map && same(s->kind, "Error")) {
         int section = 0, part = 0;
         if (sscanf(s->text, "I%2d%2d: ", &section, &part) == 2 && strlen(s->text) >= 7)
             error(place, fmt("%d.%d", section, part), "%s", s->text + 7);
-        error(place, origin.external < 0 ? "7.4" : "7.1", "%s", s->text);
+        error(place, "7.1", "%s", s->text);
     }
-    for (int i = 0; i < count; i++) push(s->children, tree(cursor, place, origin, depth + 1));
+    for (int i = 0; i < count; i++) push(s->children, tree(cursor, place, map, depth + 1));
     return s;
 }
 
-Syntax *read_argument(Text *cursor) { return tree(cursor, (Place) {0}, (Token) {0}, 0); }
+Syntax *read_argument(Text *cursor) { return tree(cursor, (Place) {0}, NULL, 0); }
 
 typedef struct {
     int serial;
@@ -387,15 +424,7 @@ static Node *expression(Reader r, Syntax *s) {
 static Node *statement(Reader r, Syntax *s) {
     if (is(s, "Let")) {
         Node *target = pattern(r, child(s, 0));
-        Syntax *value = child(s, 1);
-        if (is(value, "External")) {
-            Text symbol = name(r, value);
-            if (target->form != VAR || !target->annotation || target->annotation->form != ARROW ||
-                strspn(symbol, "abcdefghijklmnopqrstuvwxyz0123456789_") != strlen(symbol))
-                error(s->place, "6.1", "Invalid C declaration.");
-            return binary(BIND, mark(s), target, node(FOREIGN, token(s, symbol, NAME), symbol));
-        }
-        return binary(BIND, mark(s), target, expression(r, value));
+        return binary(BIND, mark(s), target, expression(r, child(s, 1)));
     }
     if (is(s, "Do")) return expression(r, child(s, 0));
     if (is(s, "TypeDef")) {
@@ -406,11 +435,12 @@ static Node *statement(Reader r, Syntax *s) {
     error(s->place, "7.1", "'%s' is not the syntax of a statement.", s->kind);
 }
 
-Node *read_syntax(Text data, Token t, int serial, bool definitions) {
+Node *read_syntax(Text data, Node *macro, int serial) {
+    Token t = macro->token;
     Reader r = {serial};
-    Syntax *s = tree(&data, t.at, t, 0);
+    Syntax *s = tree(&data, t.at, &(Positions) {.macro = macro}, 0);
     if (*data && strncmp(data, "\n// ", 4)) error(t.at, "7.1", "Unexpected text after a syntax tree.");
-    if (!definitions) return expression(r, s);
+    if (!macro->definitions) return expression(r, s);
     expect(s, "List", -1);
     Node *b = node(BLOCK, t, NULL);
     each (i, s->children) {

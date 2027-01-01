@@ -83,12 +83,10 @@
 	record_of,
 )
 
---- c pure
-local : (Any) -> Any = i_p_scoped
-value_of : (Any) -> Any = i_p_value_of
-bind : [A, N](Any, Any, () <- (..N) -> A) <- (..N) -> A = i_p_run_with_value
+local : (Any) -> Any = @extern("i_p_scoped", pure = #True())
+value_of : (Any) -> Any = @extern("i_p_value_of", pure = #True())
+bind : [A, N](Any, Any, () <- (..N) -> A) <- (..N) -> A = @extern("i_p_run_with_value", pure = #True())
 
---- i
 // Value is what a column holds, and what a parameter of a statement can be. What a database has beyond these is a text:
 // a time is one of ISO 8601, a boolean is 0 or 1, and a decimal number is a text of its digits. An instant and a
 // decimal can be parameters, and each database receives them in the way in which it compares times and numbers.

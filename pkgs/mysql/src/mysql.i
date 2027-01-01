@@ -19,11 +19,15 @@ Failure = (Int, String) <- (#Fail[SqlError]) -> Never
 
 Rows = Array[Array[sql.Value]]
 
---- c pure libmariadb
-connect : (String, Bool, Failure) <- (#Network, #Fail[SqlError]) -> Any = i_my_open
-disconnect : (Any) -> () = i_my_close
-works : (Any, Int) -> Bool = i_my_works
-run_on : (Any, String, Array[Any], json.#Null, Failure) <- (#Fail[SqlError]) -> (Array[String], Rows, Int, Int) = i_my_run
+connect : (String, Bool, Failure) <- (#Network, #Fail[SqlError]) -> Any =
+	@extern("i_my_open", "libmariadb", pure = #True())
+
+disconnect : (Any) -> () = @extern("i_my_close", pure = #True())
+works : (Any, Int) -> Bool = @extern("i_my_works", pure = #True())
+
+run_on : (Any, String, Array[Any], json.#Null, Failure) <- (#Fail[SqlError]) -> (Array[String], Rows, Int, Int) =
+	@extern("i_my_run", pure = #True())
+
 stream_on : [N](
 	Any,
 	String,
@@ -31,10 +35,10 @@ stream_on : [N](
 	json.#Null,
 	(Array[String], Rows) <- (..N) -> (),
 	Failure,
-) <- (..N, #Fail[SqlError]) -> () = i_my_stream
-script_on : (Any, String, Failure) <- (#Fail[SqlError]) -> () = i_my_script
+) <- (..N, #Fail[SqlError]) -> () = @extern("i_my_stream", pure = #True())
 
---- i
+script_on : (Any, String, Failure) <- (#Fail[SqlError]) -> () = @extern("i_my_script", pure = #True())
+
 // open calls 'body' with the database of 'url', "mysql://user:password@host:port/database", which can end with the
 // parameters that the programs of MySQL have for encryption and other settings, such as "?ssl-mode=VERIFY_IDENTITY". At
 // most 'connections' statements run at once. It raises 'sql.#Unreachable' before 'body' runs where the database cannot

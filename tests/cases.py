@@ -46,7 +46,7 @@ def sources(directory, program, accepted):
         if accepted and not re.search(r"^main\s*[:=]", program, re.M):
             # A script without an entry point still evaluates its definitions.
             body, marker, companion = program.partition("//companion\n")
-            program = body + "\n--- i\nmain = () { () }\n" + marker + companion
+            program = body + "\nmain = () { () }\n" + marker + companion
         file = directory / "example.i"
         write(file, program)
         return file, "run"

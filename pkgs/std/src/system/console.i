@@ -28,13 +28,11 @@
 
 line = () <- (_ : #Foreign) -> Option[String] { read_line() |> arrays.first }
 
---- c pure
-write : (String) <- (#Foreign) -> () = i_p_write
-write_error : (String) <- (#Foreign) -> () = i_p_write_error
-read_line : () <- (#Foreign) -> Array[String] = i_p_read_line
-read_to_end : () <- (#Foreign) -> String = i_p_read_to_end
+write : (String) <- (#Foreign) -> () = @extern("i_p_write", pure = #True())
+write_error : (String) <- (#Foreign) -> () = @extern("i_p_write_error", pure = #True())
+read_line : () <- (#Foreign) -> Array[String] = @extern("i_p_read_line", pure = #True())
+read_to_end : () <- (#Foreign) -> String = @extern("i_p_read_to_end", pure = #True())
 
---- i
 // A #Console is standard input, output, and error.
 #Console = (
 	// Writes to standard output, without a line break.

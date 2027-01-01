@@ -34,20 +34,18 @@
 	from_gzip,
 )
 
---- c pure
-utf8 : (text : String) -> Bytes = i_p_utf8_encode
-lossy_text : (data : Bytes) -> String = i_p_utf8_decode
-base64 : (Bytes) -> String = i_p_base64
-hex : (Bytes) -> String = i_p_hex
-read_hex : (String) -> Array[Bytes] = i_p_from_hex
-read_base64 : (String) -> Array[Bytes] = i_p_from_base64
+utf8 : (text : String) -> Bytes = @extern("i_p_utf8_encode", pure = #True())
+lossy_text : (data : Bytes) -> String = @extern("i_p_utf8_decode", pure = #True())
+base64 : (Bytes) -> String = @extern("i_p_base64", pure = #True())
+hex : (Bytes) -> String = @extern("i_p_hex", pure = #True())
+read_hex : (String) -> Array[Bytes] = @extern("i_p_from_hex", pure = #True())
+read_base64 : (String) -> Array[Bytes] = @extern("i_p_from_base64", pure = #True())
 // to_url escapes the text for use as a part of a URL.
-to_url : (text : String) -> String = i_p_to_url
-url_bytes : (String) -> Array[Bytes] = i_p_from_url
-gzip : (Bytes) -> Bytes = i_p_gzip
-gunzip : (Bytes, Int) -> Array[Bytes] = i_p_gunzip
+to_url : (text : String) -> String = @extern("i_p_to_url", pure = #True())
+url_bytes : (String) -> Array[Bytes] = @extern("i_p_from_url", pure = #True())
+gzip : (Bytes) -> Bytes = @extern("i_p_gzip", pure = #True())
+gunzip : (Bytes, Int) -> Array[Bytes] = @extern("i_p_gunzip", pure = #True())
 
---- i
 // from_utf8 returns the text of the bytes, or '#None' for invalid UTF-8.
 from_utf8 = (data : Bytes) -> Option[String] {
 	text = from_utf8_lossy(data)

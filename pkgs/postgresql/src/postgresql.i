@@ -22,11 +22,13 @@ Failure = (String, String) <- (#Fail[SqlError]) -> Never
 
 Rows = Array[Array[sql.Value]]
 
---- c pure libpq
-connect : (String, Bool, Failure) <- (#Network, #Fail[SqlError]) -> Any = i_pg_open
-disconnect : (Any) -> () = i_pg_close
-works : (Any, Int) -> Bool = i_pg_works
-run_on : (Any, String, Array[Any], json.#Null, Failure) <- (#Fail[SqlError]) -> (Array[String], Rows, Int, Int) = i_pg_run
+connect : (String, Bool, Failure) <- (#Network, #Fail[SqlError]) -> Any = @extern("i_pg_open", "libpq", pure = #True())
+disconnect : (Any) -> () = @extern("i_pg_close", pure = #True())
+works : (Any, Int) -> Bool = @extern("i_pg_works", pure = #True())
+
+run_on : (Any, String, Array[Any], json.#Null, Failure) <- (#Fail[SqlError]) -> (Array[String], Rows, Int, Int) =
+	@extern("i_pg_run", pure = #True())
+
 stream_on : [N](
 	Any,
 	String,
@@ -34,10 +36,10 @@ stream_on : [N](
 	json.#Null,
 	(Array[String], Rows) <- (..N) -> (),
 	Failure,
-) <- (..N, #Fail[SqlError]) -> () = i_pg_stream
-script_on : (Any, String, Failure) <- (#Fail[SqlError]) -> () = i_pg_script
+) <- (..N, #Fail[SqlError]) -> () = @extern("i_pg_stream", pure = #True())
 
---- i
+script_on : (Any, String, Failure) <- (#Fail[SqlError]) -> () = @extern("i_pg_script", pure = #True())
+
 // open calls 'body' with the database of 'url', "postgresql://user:password@host:port/database", which can end with the
 // parameters of 'libpq' for encryption and other settings, such as "?sslmode=verify-full". At most 'connections'
 // statements run at once. It raises 'sql.#Unreachable' before 'body' runs where the database cannot be reached.

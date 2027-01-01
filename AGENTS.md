@@ -53,8 +53,8 @@ If the change makes or reverses a decision, change `DESIGN.md` as well.
   extraction rules, installed licenses and third-party notices together. Verify changes with `nix flake check`.
 - Use an established C library for a standard protocol or file format. Prefer static archives. A program should
   link only the runtime objects it uses. Check the dependencies of the final executable.
-- The compiler reads C declarations. Clang checks the definitions in the adjacent C file. A user-defined
-  language of a region is an i function. Every package uses the same interface, including [std](pkgs/std).
+- Use `@extern` on a typed binding to declare a C function. Clang checks the definition in the adjacent C file.
+  Every package uses the same interface, including [std](pkgs/std). Pass text to macros as ordinary arguments.
 - C functions called from i own their arguments and borrow services. Follow the [runtime guide](runtime/README.md).
 - Every directory in `examples/` is a project that a newcomer can learn from: an `i.toml` file, a `README.md`, modules
   under `src` that each have one responsibility, and its output in `expected.out`. A test program in `tests/run/` is

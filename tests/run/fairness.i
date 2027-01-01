@@ -1,16 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // A task that computes or waits in a C callback gives other tasks a turn.
---- c
-pass : () -> Int = gate_pass
-open : () -> () = gate_open
-stopped : () -> Int = gate_stopped
-stop : () -> () = gate_stop
 
---- c pure
-apply : [N]((Int) <- (..N) -> Int, Int) <- (..N) -> Int = gate_apply
+pass : () -> Int = @extern("gate_pass")
+open : () -> () = @extern("gate_open")
+stopped : () -> Int = @extern("gate_stopped")
+stop : () -> () = @extern("gate_stop")
 
---- i
+apply : [N]((Int) <- (..N) -> Int, Int) <- (..N) -> Int = @extern("gate_apply", pure = #True())
+
 // Enough tasks that every processor of any computer has some to do.
 task_count = 100
 

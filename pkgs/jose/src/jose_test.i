@@ -41,10 +41,8 @@ external_token =
 // The same claims in a token without a signature.
 unsigned = "eyJhbGciOiJub25lIiwidHlwIjoiSldUIn0.eyJuYW1lIjoiQWRhIiwiZXhwIjo5NDY2ODg0MDB9."
 
---- c
-generate : (String) -> (String, String, Bytes, Bytes) = jose_generate
+generate : (String) -> (String, String, Bytes, Bytes) = @extern("jose_generate")
 
---- i
 rsa_keys = () {
 	(secret_pem, public_pem, modulus, exponent) = generate("RSA")
 	key = json.object(

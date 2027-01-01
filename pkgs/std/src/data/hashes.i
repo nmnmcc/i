@@ -172,10 +172,9 @@ is_same = (first : bytes.Bytes, second : bytes.Bytes) -> Bool {
 // ---- PBKDF2 [RFC 8018] ----
 
 // The first 'size' bytes of what the password and the salt give after so many iterations.
---- c pure
-derive_bytes : (bytes.Bytes, bytes.Bytes, Int, Int) -> bytes.Bytes = i_p_pbkdf2
 
---- i
+derive_bytes : (bytes.Bytes, bytes.Bytes, Int, Int) -> bytes.Bytes = @extern("i_p_pbkdf2", pure = #True())
+
 derive = (password : String, salt : bytes.Bytes, iterations : Int, size : Int) -> bytes.Bytes {
 	derive_bytes(encoding.to_utf8(password), salt, iterations, size)
 }

@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// A language for state machines. A line such as 'Closed open Open' says that 'open' leads from the state 'Closed' to
-// the state 'Open'. '--- machine Door' defines a nominal type for each state, their union 'Door', and a function for
-// each event, which takes only the states that have the event. So the type checker knows what a machine can do.
+// A state machine. Each line gives the source state, the event, and the next state. For example, "Closed open Open"
+// lets a program call 'open' on a closed door. The type checker rejects a call on a locked door.
 
 (
 	machine,
@@ -10,12 +9,12 @@
 
 #Transition = (from = #Word, event = #Word, to = #Word)
 
-// #Word is a word of the region, and where it is.
+// #Word is a word and its position in the arguments of the macro.
 #Word = (text = String, line = Int, column = Int)
 
-// machine is the language of the region: it defines a type for each state of the machine 'name', their union, and a
-// function for each event. 'text' holds one transition on each line, and a line that holds none is an error there.
-machine = (name : String, text : String) <- (compiler : #Compiler) -> #Syntax {
+// machine defines a nominal type for each state, the union 'name', and a function for each event.
+machine = (name : String, ..lines : String) <- (compiler : #Compiler) -> #Syntax {
+	text = strings.join(arrays.of(..lines), "\n")
 	(transitions, errors) = parse(text)
 	state_names = arrays.distinct(arrays.flat_map(transitions, (transition) {
 		arrays.of(transition.from.text, transition.to.text)
@@ -29,7 +28,7 @@ machine = (name : String, text : String) <- (compiler : #Compiler) -> #Syntax {
 	functions = arrays.map(events, (event) -> #Syntax {
 		event_function(arrays.filter(transitions, (transition) { transition.event.text == event }))
 	})
-	union = compiler.parse(name <> " = " <> members, line = 0, column = 1)
+	union = compiler.parse(name <> " = " <> members, line = 1, column = 1)
 	syntax.combine(arrays.concat(arrays.of(errors, types, arrays.of(union), functions)))
 }
 
@@ -59,7 +58,7 @@ first_mention = (transitions : Array[#Transition], state : String) -> #Word {
 parse = (text : String) <- (_ : #Compiler) -> (Array[#Transition], Array[#Syntax]) {
 	lines = arrays.map_indexed(strings.lines(text), (index, line) -> Array[#Word] {
 		arrays.map(regex.find_all(line, "\\S+"), (match) {
-			#Word(text = match.text, line = index + 1, column = match.index + 1)
+			#Word(text = match.text, line = index + 2, column = match.index + 1)
 		})
 	})
 	|> arrays.filter((words) { not(arrays.is_empty(words)) })

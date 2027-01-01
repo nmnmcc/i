@@ -13,10 +13,8 @@
 	run,
 )
 
---- c
-live_values : () -> Int = otel_values
+live_values : () -> Int = @extern("otel_values")
 
---- i
 Signal = "traces" | "logs" | "metrics"
 
 // Report queues a record of one signal.

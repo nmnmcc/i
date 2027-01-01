@@ -61,19 +61,16 @@ Rounding = #HalfUp | #HalfEven | #Down | #Floor | #Ceiling
 
 Parts = (Int, Int, String)
 
---- c pure
-parsed : (String) -> Array[Parts] = i_p_decimal_parse
-whole : (Parts) -> Array[Int] = i_p_decimal_int
-nearest_float : (Parts) -> Float = i_p_decimal_float
-plain_text : (Parts) -> String = i_p_decimal_text
-fixed_text : (Parts, Int, Int) -> String = i_p_decimal_format
-sum_of : (Parts, Parts) -> Parts = i_p_decimal_add
-difference : (Parts, Parts) -> Parts = i_p_decimal_subtract
-product : (Parts, Parts) -> Parts = i_p_decimal_multiply
-quotient : (Parts, Parts, Int, Int) -> Parts = i_p_decimal_divide
-rounded : (Parts, Int, Int) -> Parts = i_p_decimal_round
-
---- i
+parsed : (String) -> Array[Parts] = @extern("i_p_decimal_parse", pure = #True())
+whole : (Parts) -> Array[Int] = @extern("i_p_decimal_int", pure = #True())
+nearest_float : (Parts) -> Float = @extern("i_p_decimal_float", pure = #True())
+plain_text : (Parts) -> String = @extern("i_p_decimal_text", pure = #True())
+fixed_text : (Parts, Int, Int) -> String = @extern("i_p_decimal_format", pure = #True())
+sum_of : (Parts, Parts) -> Parts = @extern("i_p_decimal_add", pure = #True())
+difference : (Parts, Parts) -> Parts = @extern("i_p_decimal_subtract", pure = #True())
+product : (Parts, Parts) -> Parts = @extern("i_p_decimal_multiply", pure = #True())
+quotient : (Parts, Parts, Int, Int) -> Parts = @extern("i_p_decimal_divide", pure = #True())
+rounded : (Parts, Int, Int) -> Parts = @extern("i_p_decimal_round", pure = #True())
 
 // parse returns the number that a text writes, such as "12.50", "-3", or "1.5e3", or '#None' if it writes none. Spaces
 // and separators of thousands are not a part of a number, and a number with more than 200,000 digits, or with an

@@ -40,20 +40,21 @@
 
 RawField = (Int, Bytes, Array[Int], Array[Bytes], Int)
 
---- c pure
-is_zero : (Bytes) -> Bool = i_p_zero_bytes
-zigzag : (Int) -> Int = i_p_zigzag
-unzigzag : (Int) -> Int = i_p_unzigzag
-signed : (Int) -> Int = i_p_as_i32
-unsigned : (Int) -> Int = i_p_as_u32
-real_of : (Int) -> Float = i_p_from_bits
-small_bits_of : (Float) -> Int = i_p_small_bits
-small_real_of : (Int) -> Float = i_p_from_small_bits
-fields_of : (Bytes, Array[Int], Array[Int], Array[Bool]) -> (String, Array[RawField]) = i_p_find_fields
-moment_parts : (String) -> Array[(Int, Int)] = i_p_moment
-moment_text : (Int, Int) -> Array[String] = i_p_moment_text
+is_zero : (Bytes) -> Bool = @extern("i_p_zero_bytes", pure = #True())
+zigzag : (Int) -> Int = @extern("i_p_zigzag", pure = #True())
+unzigzag : (Int) -> Int = @extern("i_p_unzigzag", pure = #True())
+signed : (Int) -> Int = @extern("i_p_as_i32", pure = #True())
+unsigned : (Int) -> Int = @extern("i_p_as_u32", pure = #True())
+real_of : (Int) -> Float = @extern("i_p_from_bits", pure = #True())
+small_bits_of : (Float) -> Int = @extern("i_p_small_bits", pure = #True())
+small_real_of : (Int) -> Float = @extern("i_p_from_small_bits", pure = #True())
 
---- i
+fields_of : (Bytes, Array[Int], Array[Int], Array[Bool]) -> (String, Array[RawField]) =
+	@extern("i_p_find_fields", pure = #True())
+
+moment_parts : (String) -> Array[(Int, Int)] = @extern("i_p_moment", pure = #True())
+moment_text : (Int, Int) -> Array[String] = @extern("i_p_moment_text", pure = #True())
+
 moment = (text : String) -> Option[(Int, Int)] { arrays.first(moment_parts(text)) }
 
 text_of_moment = (seconds : Int, nanos : Int) -> Option[String] { arrays.first(moment_text(seconds, nanos)) }

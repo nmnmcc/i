@@ -38,13 +38,11 @@ to_source = (_ : #Key) -> String { "jose.#Key(..)" }
 // #Refused says why a token is not accepted.
 #Refused = (message = String)
 
---- c pure
-read_pem : (String, Bool) -> (Array[Any], String) = jose_read_pem
-read_public : (String, Bytes, Bytes) -> Array[Any] = jose_read_public
-signature : (Any, String, Bytes) -> Bytes = jose_signature
-accepts : (Any, String, Bytes, Bytes) -> Bool = jose_accepts
+read_pem : (String, Bool) -> (Array[Any], String) = @extern("jose_read_pem", pure = #True())
+read_public : (String, Bytes, Bytes) -> Array[Any] = @extern("jose_read_public", pure = #True())
+signature : (Any, String, Bytes) -> Bytes = @extern("jose_signature", pure = #True())
+accepts : (Any, String, Bytes, Bytes) -> Bool = @extern("jose_accepts", pure = #True())
 
---- i
 invalid = (message : String) <- (_ : #Fail[#InvalidKey]) -> Never { raise(#InvalidKey(message = message)) }
 
 one = (handle : Any, algorithm : String, signs : Bool) -> #Key {

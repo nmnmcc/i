@@ -22,7 +22,7 @@ language name `std` [SPEC 3.14, 5.1]: every package depends on it and imports wh
 
 These packages follow the [style guide](../style/README.md), as all i code of this repository does. For a package of
 the toolchain, see in particular its decisions about [services](../style/decisions.md#modules-with-a-service),
-[failures](../style/decisions.md#failures-and-panics), and [foreign regions](../style/decisions.md#foreign-regions).
+[failures](../style/decisions.md#failures-and-panics), and [external functions](../style/decisions.md#external-functions).
 
 ## Checking
 

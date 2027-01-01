@@ -245,17 +245,24 @@ Headers = Array[(String, String)]
 Payload = String | Bytes | { ((Bytes) -> ()) -> Headers }
 Reader = ((Bytes) -> ()) -> String
 
---- c pure
-to_location : (String) -> String = i_p_http_location
-truncated : (String) -> String = i_p_ws_truncated
-read_lines : (source : ((Bytes) -> ()) -> (), accepts_bare_returns : Bool, action : (String) -> ()) -> () = i_p_http_lines
-decoded_text : (Bytes, String) -> Bytes | String = i_p_http_text
-client_of : (String) -> Any = i_p_http_client
-exchange : [A, N](Any, String, String, Headers, Payload, (String) -> Never, (Int, Headers, Reader, () -> Headers) <- (..N) -> A) <- (..N, #Network) -> A = i_p_http_request
-dial : [A](Any, String, Headers, (String) -> Never, (Any) -> A) <- (#Network) -> A = i_p_http_dial
-wrap : (Any, Int) -> ((Message) -> (), () -> Array[Message], () -> Bool, (Int, String) -> (), () -> Array[(Int, String)]) = i_p_http_wrap
+to_location : (String) -> String = @extern("i_p_http_location", pure = #True())
+truncated : (String) -> String = @extern("i_p_ws_truncated", pure = #True())
 
---- i
+read_lines : (source : ((Bytes) -> ()) -> (), accepts_bare_returns : Bool, action : (String) -> ()) -> () =
+	@extern("i_p_http_lines", pure = #True())
+
+decoded_text : (Bytes, String) -> Bytes | String = @extern("i_p_http_text", pure = #True())
+client_of : (String) -> Any = @extern("i_p_http_client", pure = #True())
+
+exchange : [A, N](Any, String, String, Headers, Payload, (String) -> Never, (Int, Headers, Reader, () -> Headers) <- (..N) -> A) <- (..N, #Network) -> A =
+	@extern("i_p_http_request", pure = #True())
+
+dial : [A](Any, String, Headers, (String) -> Never, (Any) -> A) <- (#Network) -> A =
+	@extern("i_p_http_dial", pure = #True())
+
+wrap : (Any, Int) -> ((Message) -> (), () -> Array[Message], () -> Bool, (Int, String) -> (), () -> Array[(Int, String)]) =
+	@extern("i_p_http_wrap", pure = #True())
+
 // A token is made up of visible ASCII characters other than the HTTP separators.
 token = (value : String) -> Bool {
 	value != "" && not(regex.is_match(value, "[^!#$%&'*+.^_|~0-9A-Za-z\u{60}-]"))

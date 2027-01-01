@@ -2,11 +2,9 @@
 
 // A signal delivered on another thread must wake the sleeping scheduler.
 
---- c
-interrupt : () -> () = test_interrupt
-finish : () -> () = test_finish_interrupt
+interrupt : () -> () = @extern("test_interrupt")
+finish : () -> () = @extern("test_finish_interrupt")
 
---- i
 main = () <- (clock : #Clock) {
 	ensure(() {
 		interrupt()

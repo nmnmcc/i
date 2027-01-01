@@ -42,10 +42,8 @@
 // The commit of each tag of a repository.
 TagIndex = #Map[String, String]
 
---- c
-protect : (String) -> Bool = pm_protect
+protect : (String) -> Bool = @extern("pm_protect")
 
---- i
 // live runs 'body' with the repositories that git reaches, with the packages in the directory 'cache'. A package that
 // 'locked' records and the cache has is read from there, without the repository. What was asked for once is kept, so
 // that a search that goes back does not fetch it again.

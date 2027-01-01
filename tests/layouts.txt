@@ -226,21 +226,15 @@ f = () {
 	a
 	// B.
 }
-== foreign regions are kept
+== macro arguments and external signatures follow ordinary spacing
 a=1
---- markup
-  <p>  Leave   this. </p>
-
-
---- i
+@markup( "page","  <p>  Leave   this. </p>")
+f:(n:Int)->Int=@extern( "sample_f",pure=#True())
 b=2
 =>
 a = 1
---- markup
-  <p>  Leave   this. </p>
-
-
---- i
+@markup("page", "  <p>  Leave   this. </p>")
+f : (n : Int) -> Int = @extern("sample_f", pure = #True())
 b = 2
 == a ',' that an import gains or loses moves nothing after it
 ((#None,

@@ -177,7 +177,7 @@ static Node *find(Resolver r, Scope *scope, Node *x, Text name, bool construct) 
         }
     }
     if (target && target->invalid) longjmp(*recovery, 1);
-    if (!target && x->form == MACRO) error(at(x), x->token.external < 0 ? "7.4" : "7.1", "Undefined macro '%s'.", name);
+    if (!target && x->form == MACRO) error(at(x), "7.1", "Undefined macro '%s'.", name);
     if (construct && target && target->module == r.p->foundation && r.m != r.p->foundation && r.m != r.p->host &&
         (same(target->name, "#Compiler") || same(target->name, "#Foreign")))
         error(at(x), same(target->name, "#Compiler") ? "3.10" : "5.1", "Only the host can make %s.", target->name);
@@ -388,8 +388,7 @@ static void static_type(Scope *scope, Node *type) {
 static void earlier(Node *call, Node *target) {
     if (call->definitions && target->module && same(at(target).file, at(call).file) && target->value &&
         (at(target).line > at(call).line || (at(target).line == at(call).line && at(target).column >= at(call).column)))
-        error(at(call), call->token.external < 0 ? "7.4" : "7.1", "'%s' is defined after the compile-time call.",
-              target->name);
+        error(at(call), "7.1", "'%s' is defined after the compile-time call.", target->name);
 }
 
 static void macro_arguments(Resolver r, Scope *scope, Node *x) {
@@ -449,6 +448,8 @@ static void macro_arguments(Resolver r, Scope *scope, Node *x) {
 }
 
 static void expression(Resolver r, Scope *scope, Node *x) {
+    if (x->form == MACRO && same(x->name, "extern"))
+        error(at(x), "6.1", "Use @extern as the value of a typed top-level definition.");
     each (i, x->arguments) resolve_type(r, scope, x->arguments.items[i]);
     switch (x->form) {
     case VAR:
@@ -524,6 +525,60 @@ static void expression(Resolver r, Scope *scope, Node *x) {
 
 static void resolve_call(Resolver r, Pending call);
 
+// These names go into a C prototype or a pkg-config argument. Check the
+// decoded literal before converting any code unit to a byte [6.1].
+static Text external_name(Node *x, bool library) {
+    if (x->form != LITERAL || x->token.kind != STRING || x->arguments.len)
+        error(at(x), "6.1", "Expected a string literal for the %s.", library ? "library" : "C symbol");
+    Units units = unescape(x->token);
+    if (!units.len) error(at(x), "6.1", "A %s cannot be empty.", library ? "library name" : "C symbol");
+    char *name = alloc(units.len + 1);
+    each (i, units) {
+        unsigned c = units.items[i];
+        bool letter = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_';
+        bool digit = c >= '0' && c <= '9';
+        if (library ? !(letter || digit || c == '+' || (i && (c == '.' || c == '-'))) : !(letter || (i && digit)))
+            error(at(x), "6.1", "Invalid %s.", library ? "library name" : "C symbol");
+        name[i] = (char) c;
+    }
+    return name;
+}
+
+// Expand before checking bodies so a macro can call an external function.
+// Source and definitions produced by macros both pass through here.
+static void external(Module *m, Node *target, Node *call) {
+    Node *type = target->annotation, *args = part(call, 0);
+    if (target->form != VAR || target->token.kind != NAME || !type || type->form != ARROW)
+        error(at(target), "6.1", "An external declaration needs a name and a function type.");
+    if (call->arguments.len) error(at(call), "6.1", "Declare type parameters in the function type.");
+    if (!args->parts.len || part(args, 0)->label) error(at(call), "6.1", "Expected a C symbol as the first argument.");
+    bool pure = false, specified = false;
+    each (i, args->parts) {
+        Node *arg = part(args, i);
+        if (arg->rest != SINGLE) error(at(arg), "6.1", "An argument to @extern cannot be spread.");
+        if (!i)
+            call->name = external_name(arg, false);
+        else if (!arg->label) {
+            Text library = external_name(arg, true);
+            if (index_of(m->libraries, library) < 0) push(m->libraries, library);
+        } else {
+            if (!same(arg->label, "pure") || specified) error(at(arg), "6.1", "Expected a single 'pure' argument.");
+            Node *fn = arg->form == CALL ? part(arg, 0) : NULL;
+            if (!fn || fn->form != VAR || fn->arguments.len || arg->arguments.len || part(arg, 1)->parts.len ||
+                (!same(fn->name, "#True") && !same(fn->name, "#False")))
+                error(at(arg), "6.1", "Expected #True() or #False() for 'pure'.");
+            pure = same(fn->name, "#True");
+            specified = true;
+        }
+    }
+    call->form = FOREIGN;
+    if (!pure) {
+        each (i, type->needs)
+            if (atom(type->needs.items[i], "#Foreign")) return;
+        push(type->needs, node(NAMED, call->token, "#Foreign"));
+    }
+}
+
 static void declarations(Resolver r, Scope *scope, Node *b) {
     each (i, b->parts) {
         Node *s = part(b, i);
@@ -531,6 +586,8 @@ static void declarations(Resolver r, Scope *scope, Node *b) {
         if (s->form == DEFINE) declare(r, scope, s, NULL);
         if (s->form == BIND) {
             Node *target = part(s, 0), *value = part(s, 1);
+            if (scope == &r.m->scope && value->form == MACRO && same(value->name, "extern"))
+                external(r.m, target, value);
             declare(r, scope, target, target->form == VAR ? value : NULL);
             if (target->form == VAR && (value->form == FUNCTION || value->form == FOREIGN)) value->binding = target;
         }

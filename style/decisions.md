@@ -16,7 +16,7 @@ governs it, and it governs the [best practices](best-practices.md).
 - [Failures and panics](#failures-and-panics)
 - [Needs and services](#needs-and-services)
 - [Concurrency](#concurrency)
-- [Macros and foreign regions](#macros-and-foreign-regions)
+- [Macros and external functions](#macros-and-external-functions)
 - [Tests](#tests)
 
 ## Naming
@@ -267,7 +267,7 @@ width = (range : #Range) -> Int { range.1 - range.0 }
 ### Parameters
 
 The names of parameters are a part of a function's interface: a caller can give an argument by its name (SPEC 4.16),
-also to a function that a region exports (SPEC 6.4). In a function with branches, a position that two branches name
+including an external function (SPEC 6.1). In a function with branches, a position that two branches name
 differently has no name, so give it one name.
 
 Put the subject first, so that a call can be written with `|>`. Then come the other arguments, then the function that
@@ -807,8 +807,8 @@ Export only what other modules use. List types first, and then the other names i
 list is the index of the module, and `i test` reports tests in the order of the exports. Export a constructor, `#T(..)`,
 only if the keys of the type are part of its interface. A module that keeps the keys of a type of data to itself
 defines `to_source`, so that `show` writes something that others can read [[SPEC 5.8](../SPEC.md#58--values-as-source)];
-for a secret, such as a key, it writes only the name of the type. The names that a region defines count as defined
-where the region stands. Keep names that belong together, such as a conversion and its inverse, next to each other.
+for a secret, such as a key, it writes only the name of the type. A macro defines names at the place
+of its invocation. Keep names that belong together, such as a conversion and its inverse, next to each other.
 
 Good:
 
@@ -1595,7 +1595,7 @@ main = () {
 
 A function raises its failures. It returns a `Result`, or a union of its own, only where the outcome is data that the
 caller keeps or combines, such as the problems that a check collects. With one way to fail, callers treat all functions
-alike, and a caller that wants a `Result` calls `catch`. A foreign region returns its failures as a `Result`, and
+alike, and a caller that wants a `Result` calls `catch`. An external function can return failures as a `Result`, and
 the i function that wraps it raises them with `or_raise`.
 
 Good:
@@ -2333,7 +2333,7 @@ count_line = (lines : queues.#Queue[String]) <- (total : #State[Int]) -> () {
 Release what you acquire on every path, as [Cleanup](#cleanup) says. Cancellation does not end a cleanup; keep other
 steps together with `scopes.uncancellable`, around those steps only.
 
-## Macros and foreign regions
+## Macros and external functions
 
 ### Functions before macros
 
@@ -2355,9 +2355,9 @@ Bad:
 print_if = (verbose : #Syntax, message : #Syntax) { `{ @if(~verbose, print(~message), ()) } }
 ```
 
-### Foreign regions
+### External functions
 
-Use a C region to call a system library or to speed up a path that you have measured. Keep the rest in i. The
+Use `@extern` to call a system library or to speed up a path that you have measured. Keep the rest in i. The
 compiler checks the declaration and the C prototype. The C code must honor the declared i type, the ownership of
 each argument, and the cancellation of a task (SPEC 6). Keep declarations in the module that uses them. Give
 their definitions in the C file with the same name.
@@ -2366,9 +2366,8 @@ The following examples give the i side of the interface. A C definition of `proc
 processors available to the program. The caller then provides a service that tests can replace.
 
 ```i
---- c
-processors : () -> Int = process_count
---- i
+processors : () -> Int = @extern("process_count")
+
 #Machine = (processors = () -> Int)
 
 live = () <- (foreign : #Foreign) -> #Machine {
@@ -2381,14 +2380,13 @@ main = () <- (foreign : #Foreign) {
 }
 ```
 
-Use `pure` only for functions whose results depend entirely on their arguments and the services they declare. An
+Use `pure = #True()` only for functions whose results depend entirely on their arguments and the services they declare. An
 external definition that reads the clock, the machine or its environment without such a service needs `#Foreign`.
 The following interface promises more than the implementation can guarantee.
 
 ```i
---- c pure
-processors : () -> Int = process_count
---- i
+processors : () -> Int = @extern("process_count", pure = #True())
+
 main = () { print(show(processors())) }
 ```
 

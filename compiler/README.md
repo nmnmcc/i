@@ -38,7 +38,7 @@ can build without network access once the toolchain is installed.
 1. [Project loading](native/project.c) finds the modules of a package, its dependencies and the
    [predefined declarations](foundation.i). [Scanning](native/scan.c) and [parsing](native/parse.c) keep
    source positions for errors, formatting and editor queries.
-2. [Resolution](native/resolve.c) binds names. [Type checking](native/check.c) uses
+2. [Resolution](native/resolve.c) binds names and expands `@extern` declarations. [Type checking](native/check.c) uses
    [set operations](native/algebra.c) and [type relations](native/emptiness.c) to infer results and needs,
    check calls and determine which cases of a match remain possible.
 3. [Expansion](native/macro.c) runs a compile-time call in a separate native process. The
@@ -94,4 +94,4 @@ Queries use a checked snapshot. A speculative edit cannot modify the graph used 
 editor expansion has ten seconds to run. The command-line compiler imposes no such limit.
 
 The [Visual Studio Code extension](../editors/vscode) supplies highlighting and starts the server in
-trusted workspaces. C regions contain typed external declarations. A C editor handles the adjacent `.c` file.
+trusted workspaces. The server checks `@extern` declarations. Clang checks the adjacent `.c` file during a build.

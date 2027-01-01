@@ -48,14 +48,18 @@ run_within = [A, N](wait : () -> (), body : () <- (..N) -> A) -> Option[A] {
 	}, () { #Some(body()) }))
 }
 
---- c pure
-run_all : [A, N](Int, Int, (Int) <- (..N) -> A) <- (..N) -> Array[A] = i_p_run_all
-run_both : [A, B, N, M](() <- (..N) -> A, () <- (..M) -> B) <- (..N, ..M) -> (A, B) = i_p_run_both
-run_race : [A, N](count : Int, needs_result : Bool, task : (Int, () -> ()) <- (..N) -> A) <- (..N) -> A = i_p_run_race
-launch : [A, N](() <- (..N) -> A, () -> A, (A) -> String, (() -> (), () -> ()) -> (Bool) -> ()) <- (..N) -> (() -> A, () -> ()) = i_p_launch
-leave : [A]() -> A = i_p_leave
+run_all : [A, N](Int, Int, (Int) <- (..N) -> A) <- (..N) -> Array[A] = @extern("i_p_run_all", pure = #True())
 
---- i
+run_both : [A, B, N, M](() <- (..N) -> A, () <- (..M) -> B) <- (..N, ..M) -> (A, B) =
+	@extern("i_p_run_both", pure = #True())
+
+run_race : [A, N](count : Int, needs_result : Bool, task : (Int, () -> ()) <- (..N) -> A) <- (..N) -> A =
+	@extern("i_p_run_race", pure = #True())
+
+launch : [A, N](() <- (..N) -> A, () -> A, (A) -> String, (() -> (), () -> ()) -> (Bool) -> ()) <- (..N) -> (() -> A, () -> ()) =
+	@extern("i_p_launch", pure = #True())
+
+leave : [A]() -> A = @extern("i_p_leave", pure = #True())
 
 // A #Task is a task that runs beside the code that started it.
 #Task = [A, E](

@@ -37,7 +37,7 @@ the change. Rules do not replace good judgment.
 
 ## Scope
 
-These documents cover i code, including the i names and types that a foreign region declares. C definitions follow
+These documents cover i code, including the names and types in `@extern` declarations. C definitions follow
 the C conventions of the compiler and runtime. Other source files in the toolchain follow the conventions of their
 languages and [`AGENTS.md`](../AGENTS.md).
 

@@ -23,12 +23,10 @@
 	modify,
 )
 
---- c pure
 // cell calls 'body' with functions to read, replace and update a shared value that starts as 'initial'.
 // It returns the result of 'body'.
-cell : [S, A, N](initial : S, body : (() -> S, (S) -> (), ((S) -> S) -> S) <- (..N) -> A) <- (..N) -> A = i_p_cell
-
---- i
+cell : [S, A, N](initial : S, body : (() -> S, (S) -> (), ((S) -> S) -> S) <- (..N) -> A) <- (..N) -> A =
+	@extern("i_p_cell", pure = #True())
 
 // A #State is a value that functions read and change. 'run' provides one.
 #State = [S](

@@ -1551,9 +1551,7 @@ main = () <- (clock : #Clock, log : #Log) {
 #Timer = (now = () -> Int)
 main = () <- (c : #Timer) { _ = c.now(); () }
 == 5.1 ok The host gives the permission to call any foreign function
---- c
-processors : () -> Int = sample_processors
---- i
+processors : () -> Int = @extern("sample_processors")
 main = () <- (foreign : #Foreign) {
 	count = () -> Int { processors() <- (foreign) }
 	count() > 0 |> (#True()) { () } & (#False()) { panic("processors") }
@@ -1857,8 +1855,7 @@ serves = () { server.listen((_ : #Request) { http.empty() }, 0) }
 	counts,
 )
 counts = () { testing.check(processors() > 0, "There is no processor.") }
---- c
-processors : () -> Int = sample_processors
+processors : () -> Int = @extern("sample_processors")
 //companion
 #include <unistd.h>
 I sample_processors(Services *s) { return i_int(sysconf(_SC_NPROCESSORS_ONLN)); }
@@ -2433,65 +2430,83 @@ constant = (name : String) -> #Syntax { syntax.definitions(arrays.of((syntax.var
 == 7.1 err=3.12 An expression at the top level is no call of the compiler
 print("a")
 == 6.1 ok An external definition names a C function
---- c pure
-seven : () -> Int = sample_seven
---- i
+seven : () -> Int = @extern("Sample_Seven", pure = #True())
+main = () { seven() == 7 |> (#True()) { () } & (#False()) { panic("seven") } }
+//companion
+I Sample_Seven(Services *s) { return i_int(7); }
+== 6.1 ok Symbol names are checked after reading escapes
+seven : () -> Int = @extern("sample\u{5f}seven")
 main = () { seven() == 7 |> (#True()) { () } & (#False()) { panic("seven") } }
 //companion
 I sample_seven(Services *s) { return i_int(7); }
 == 6.1 err A declaration requires a type
---- c pure
-seven = sample_seven
+seven = @extern("sample_seven")
 == 6.1 err A declaration requires a function type
---- c pure
-seven : Int = sample_seven
+seven : Int = @extern("sample_seven")
+== 6.1 err A declaration binds a name
+_ : () -> Int = @extern("sample_seven")
 == 6.1 err A declaration requires a symbol
---- c pure
-seven : () -> Int = "sample_seven"
-== 6.1 err A declaration cannot call a function
---- c pure
-seven : () -> Int = make(7)
-== 6.1 err A region contains only external definitions
---- c
-#Temperature = (Float)
-== 6.1 err A C region must be at the top level
+seven : () -> Int = @extern()
+== 6.1 err A symbol cannot be empty
+seven : () -> Int = @extern("")
+== 6.1 err A symbol cannot start with a digit
+seven : () -> Int = @extern("7seven")
+== 6.1 err A symbol has no dots
+size : [A](Array[A]) -> Int = @extern("i.length")
+== 6.1 err A symbol cannot include a zero code unit
+seven : () -> Int = @extern("sample\u{0}seven")
+== 6.1 err A symbol uses ASCII characters
+seven : () -> Int = @extern("s\u{171}ven")
+== 6.1 err A symbol must be a string literal
+symbol = "sample_seven"
+seven : () -> Int = @extern(symbol)
+== 6.1 err A declaration cannot evaluate a call
+seven : () -> Int = @extern("sample_" <> "seven")
+== 6.1 err The declaration gives the type parameters
+seven : () -> Int = @extern[Int]("sample_seven")
+== 6.1 err A symbol is a positional argument
+seven : () -> Int = @extern(symbol = "sample_seven")
+== 6.1 err A declaration cannot spread its arguments
+seven : () -> Int = @extern(..("sample_seven"))
+== 6.1 err Only a Boolean literal can assert purity
+seven : () -> Int = @extern("sample_seven", pure = "yes")
+== 6.1 err A promise about effects must be explicit
+claim = #True()
+seven : () -> Int = @extern("sample_seven", pure = claim)
+== 6.1 err An external declaration must be at the top level
 main = () {
---- c
-seven : () -> Int = sample_seven
---- i
+	seven : () -> Int = @extern("sample_seven")
 	print(show(seven()))
 }
+== 6.1 err The invocation must be the entire right side
+n : Int = @extern("sample_seven")()
+== 6.1 err An invocation alone cannot declare an external function
+@extern("sample_seven")
 == 6.1 err A library name cannot be an option
---- c pure -lm
-root : (Float) -> Float = sample_root
+root : (Float) -> Float = @extern("sample_root", "-lm")
 == 6.1 err A library name is not a file path
---- c /tmp/lib
-root : (Float) -> Float = sample_root
+root : (Float) -> Float = @extern("sample_root", "/tmp/lib")
+== 6.1 err A library name cannot start with a dot
+root : (Float) -> Float = @extern("sample_root", ".local")
+== 6.1 err A library name cannot be empty
+root : (Float) -> Float = @extern("sample_root", "")
+== 6.1 err A library name must be a literal
+root : (Float) -> Float = @extern("sample_root", 12)
 == 6.1 err=3.10 A declaration cannot repeat a name
---- c pure
-seven : () -> Int = sample_seven
-seven : () -> Int = other_seven
-== 6.1 err=7.1 No macro names a runtime primitive
-size : [A](Array[A]) -> Int = @extern("i.length")
-== 6.1 err=3.11 A value is used above its region
+seven : () -> Int = @extern("sample_seven")
+seven : () -> Int = @extern("other_seven")
+== 6.1 err=3.11 A value cannot call a later declaration
 answer = number()
---- c pure
-number : () -> Int = sample_number
-== 6.1 ok Separate regions can use the same symbol
---- c pure
-integer : (Int) -> Int = sample_identity
---- i
+number : () -> Int = @extern("sample_number", pure = #True())
+== 6.1 ok Two declarations can refer to the same symbol
+integer : (Int) -> Int = @extern("sample_identity", pure = #True())
 answer = integer(42)
---- c pure
-string : (String) -> String = sample_identity
---- i
+string : (String) -> String = @extern("sample_identity", pure = #True())
 main = () { (answer, string("a")) == (42, "a") |> (#True()) { () } & (#False()) { panic("identity") } }
 //companion
 I sample_identity(I value,Services *s) { return value; }
 == 6.2 ok A generic identity takes and returns the same value
---- c pure
-identity : [A](A) -> A = sample_identity
---- i
+identity : [A](A) -> A = @extern("sample_identity", pure = #True())
 #Person = (name = String, age = Int)
 List = #None | #Item
 #Item = (Int, List)
@@ -2512,9 +2527,7 @@ main = () {
 //companion
 I sample_identity(I value,Services *s) { return value; }
 == 6.2 ok A native function returns a reference to part of its input
---- c pure
-first : [A](Array[A]) -> A = sample_first
---- i
+first : [A](Array[A]) -> A = @extern("sample_first", pure = #True())
 main = () {
 	items = arrays.of(("a", "b"), ("c", "d"))
 	first(items) == arrays.at(items, 0) |> (#True()) { () } & (#False()) { panic("first") }
@@ -2526,9 +2539,7 @@ I sample_first(I items,Services *s) {
     return item;
 }
 == 6.2 ok Positions, labels and further keys have a fixed argument order
---- c pure
-take : (Int, z = String, a = Int, ..Int, .. = String) -> String = sample_take
---- i
+take : (Int, z = String, a = Int, ..Int, .. = String) -> String = @extern("sample_take", pure = #True())
 main = () {
 	result = take(1, 2, 3, a = 4, other = "word", z = "last")
 	result == "last" |> (#True()) { () } & (#False()) { panic("order") }
@@ -2546,40 +2557,28 @@ I sample_take(I first,I a,I z,I rest,I labels,Services *s) {
     return i_panic("wrong arguments");
 }
 == 6.2 ok Named positions take labels in a call to C
---- c pure
-pick : (one : Int, two : Int) -> Int = sample_first
---- i
+pick : (one : Int, two : Int) -> Int = @extern("sample_first", pure = #True())
 main = () { pick(two = 9, one = 3) == 3 |> (#True()) { () } & (#False()) { panic("order") } }
 //companion
 I sample_first(I first,I second,Services *s) { i_drop(second); return first; }
 == 6.2 err=4.5 Each further argument must have the stated type
---- c pure
-add : (..Int) -> Int = sample_add
---- i
+add : (..Int) -> Int = @extern("sample_add", pure = #True())
 bad = add(1, 2, "3")
 == 6.2 err=4.12 A declaration gives the type of the result
---- c pure
-answer : () -> Int = sample_integer
---- i
+answer : () -> Int = @extern("sample_integer", pure = #True())
 bad : String = answer()
 == 6.2 err=4.12 The signature checks an argument that contains a function
---- c pure
-invoke : ((Int) -> String) -> String = sample_invoke
---- i
+invoke : ((Int) -> String) -> String = @extern("sample_invoke", pure = #True())
 bad = invoke((n : Int) { n })
 == 6.2 stop=returned A zero result without a failure is an error
---- c pure
-invalid : () -> Int = sample_nothing
---- i
+invalid : () -> Int = @extern("sample_nothing", pure = #True())
 main = () { invalid() }
 //companion
 I sample_nothing(Services *s) { return 0; }
 == 6.3 ok A handle owns its storage until the last reference is dropped
 #Buffer = ()
---- c pure
-store : (String) -> Handle[#Buffer] = sample_store
-read : (Handle[#Buffer]) -> String = sample_read
---- i
+store : (String) -> Handle[#Buffer] = @extern("sample_store", pure = #True())
+read : (Handle[#Buffer]) -> String = @extern("sample_read", pure = #True())
 main = () {
 	buffer = store("shared")
 	(read(buffer), read(buffer)) == ("shared", "shared") |> (#True()) { () } & (#False()) { panic("buffer") }
@@ -2597,10 +2596,8 @@ bad = (_ : Handle) { () }
 == 6.3 err=4.5 Two different handles are not interchangeable
 #Input = ()
 #Output = ()
---- c pure
-open : () -> Handle[#Output] = sample_open
-read : (Handle[#Input]) -> String = sample_read
---- i
+open : () -> Handle[#Output] = @extern("sample_open", pure = #True())
+read : (Handle[#Input]) -> String = @extern("sample_read", pure = #True())
 bad = read(open())
 == 6.3 err=4.12 A handle is not data
 bad = (h : Handle[Int]) -> Data { h }
@@ -2608,46 +2605,34 @@ bad = (h : Handle[Int]) -> Data { h }
 bad = (h : Handle[1]) -> Handle[Int] { h }
 == 6.3 err=4.8 A handle cannot be identified by its argument at run time
 bad = (x : Any) { x |> (_h : Handle[Int]) { 1 } & (_) { 0 } }
-== 6.4 ok A pure region requires only the services in the declaration
---- c pure
-number : () -> Int = sample_number
-require : () <- (#Foreign) -> Int = sample_number
---- i
+== 6.4 ok A pure external function needs only the services in its type
+number : () -> Int = @extern("sample_number", pure = #True())
+require : () <- (#Foreign) -> Int = @extern("sample_number", pure = #True())
 n = number()
 //: n : Int
 //: require : () <- (#Foreign) -> Int
 //companion
 I sample_number(Services *s) { return i_int(6); }
 == 6.4 err=4.14 A top-level value cannot call an impure function
---- c
-number : () -> Int = sample_number
---- i
+number : () -> Int = @extern("sample_number")
 n = number()
 == 6.4 err=4.12 A pure function cannot call an impure function
---- c
-number : () -> Int = sample_number
---- i
+number : () -> Int = @extern("sample_number")
 n : () -> Int = () { number() }
 == 6.4 ok An impure declaration needs Foreign once
---- c
-number : () <- (#Foreign) -> Int = sample_number
---- i
+number : () <- (#Foreign) -> Int = @extern("sample_number")
 main = () { print(show(number())) }
 //: number : () <- (#Foreign) -> Int
 //companion
 I sample_number(Services *s) { return i_int(7); }
 == 6.4 ok A macro can call a pure C function
---- c pure
-number : () -> Int = sample_number
---- i
+number : () -> Int = @extern("sample_number", pure = #True())
 value = () { number() }
 main = () { @value() == 42 |> (#True()) { () } & (#False()) { panic("wrong") } }
 //companion
 I sample_number(Services *s) { return i_int(42); }
 == 6.4 ok A callback receives the services of the call and can fail
---- c pure
-call : [A, B, N]((A) <- (..N) -> B, A) <- (..N) -> B = sample_call
---- i
+call : [A, B, N]((A) <- (..N) -> B, A) <- (..N) -> B = @extern("sample_call", pure = #True())
 now = (x : Int) <- (timer : #Timer) { x + timer.now() }
 main = () {
 	n = call(now, 2) <- (#Timer(now = () { 3 }))
@@ -2657,16 +2642,12 @@ main = () {
 //companion
 I sample_call(I fn,I arg,Services *s) { return i_apply1(fn,arg,i_keep_services(s)); }
 == 6.4 stop=callback A panic passes through a C function
---- c pure
-call : [A](() -> A) -> A = sample_call
---- i
+call : [A](() -> A) -> A = @extern("sample_call", pure = #True())
 main = () { call(() { panic("callback") }) }
 //companion
 I sample_call(I fn,Services *s) { return i_apply0(fn,i_keep_services(s)); }
 == 6.4 err=4.14 A callback needs a service that its caller has not provided
---- c pure
-call : [A, N](() <- (..N) -> A) <- (..N) -> A = sample_call
---- i
+call : [A, N](() <- (..N) -> A) <- (..N) -> A = @extern("sample_call", pure = #True())
 missing = call(() <- (timer : #Timer) { timer.now() })
 
 == 7.1 ok The compiler parses a text
@@ -2683,79 +2664,80 @@ main = () { @calculated("n * ") }
 == 7.1 err A macro reports an error
 even = (n : Int) -> #Syntax { n % 2 == 0 |> (#True()) { syntax.number(n) } & (#False()) { syntax.error("The number is odd.") } }
 main = () { print(show(@even(3))) }
-== 7.1 ok A macro creates a C declaration from a name
+== 7.1 ok A macro creates an external declaration from a name
 constant = (name : String) <- (compiler : #Compiler) -> #Syntax {
-	compiler.compile("C", "pure", name <> " : () -> Int = sample_" <> name)
+	compiler.parse(name <> " : () -> Int = @extern(\"sample_" <> name <> "\", pure = #True())", 0, 1)
 }
 @constant("seven")
 main = () { seven() == 7 |> (#True()) { () } & (#False()) { panic("wrong") } }
 //companion
 I sample_seven(Services *s) { return i_int(7); }
-== 7.1 err Only a call at the top level introduces a C declaration
-seven = () <- (compiler : #Compiler) -> #Syntax { compiler.compile("C", "", "seven : () -> Int = sample_seven") }
+== 7.1 err Only a call at the top level introduces a declaration
+seven = () <- (compiler : #Compiler) -> #Syntax { compiler.parse("seven : () -> Int = @extern(\"sample_seven\")", 0, 1) }
 main = () { print(show(@seven())) }
+== 6.1 err A macro cannot introduce an invalid symbol
+declare = (text : String) <- (compiler : #Compiler) -> #Syntax { compiler.parse(text, 1, 1) }
+@declare("seven : () -> Int = @extern(\"a.b\")")
+== 6.4 err=4.14 An external declaration made by a macro also requires Foreign
+declare = (text : String) <- (compiler : #Compiler) -> #Syntax { compiler.parse(text, 1, 1) }
+@declare("seven : () -> Int = @extern(\"sample_seven\")")
+n = seven()
+== 6.4 err=4.14 An explicit false preserves Foreign
+number : () -> Int = @extern("sample_number", pure = #False())
+n = number()
 == 7.1 err=5.1 A program that runs has no compiler
 main = () <- (compiler : #Compiler) { print(show(compiler.parse("1", 1, 1))) }
 == 4.15 err=3.10 Only the compiler makes the service of the compiler
 f = (syntax : #Syntax, _ : Int, _ : Int) -> #Syntax { syntax }
-c = #Compiler(at = f, parse = (_, _, _) { panic("") }, compile = (_, _, _) { panic("") })
+c = #Compiler(at = f, parse = (_, _, _) { panic("") })
 == 7.3 ok A name that a macro makes from a text is visible
 counter = (name : String) -> #Syntax { syntax.definitions(arrays.of((syntax.var(name), `{ (n : Int) { n + step } }))) }
 step = 2
 @counter("next")
 main = () { next(1) == 3 |> (#True()) { () } & (#False()) { panic("wrong") } }
-== 7.4 ok A function is a language
+== 7.1 ok A macro creates a definition from two strings
 shout = (name : String, text : String) -> #Syntax {
 	syntax.definitions(arrays.of((syntax.var(name), syntax.text(strings.to_upper(text)))))
 }
---- shout greeting
-hello,
-you
---- i
+@shout("greeting", "hello,\nyou")
 main = () { greeting == "HELLO,\nYOU" |> (#True()) { () } & (#False()) { panic(greeting) } }
-== 7.4 ok A divider without an argument
-pairs = (argument : String, text : String) <- (compiler : #Compiler) -> #Syntax { compiler.parse("size" <> argument <> " = " <> text, 1, 1) }
---- pairs
-40 + 2
---- pairs   _2   
-43
---- i
+== 7.1 ok A macro parses several calls
+pairs = (argument : String, text : String) <- (compiler : #Compiler) -> #Syntax { compiler.parse("size" <> argument <> " = " <> text, 0, 1) }
+@pairs("", "40 + 2")
+@pairs("_2", "43")
 main = () { (size, size_2) == (42, 43) |> (#True()) { () } & (#False()) { panic("wrong") } }
-== 7.4 err The language is not known
-x = 1
---- COBOL
-MOVE 1 TO X.
-== 7.4 err The language is defined below its region
---- shout greeting
-hello
---- i
+== 7.1 err A macro is defined below its invocation
+@shout("greeting", "hello")
 shout = (name : String, text : String) -> #Syntax { syntax.definitions(arrays.of((syntax.var(name), syntax.text(text)))) }
-== 7.4 err=4.5 The function does not take what a region gives
+== 7.1 err=4.5 The argument of a macro has the wrong type
 one = (n : Int) -> #Syntax { syntax.definitions(arrays.of((syntax.var("one"), syntax.number(n)))) }
---- one
-1
-== 7.4 err A language reports an error
-nothing = (_ : String, text : String) <- (compiler : #Compiler) -> #Syntax { compiler.at(syntax.error("Not '" <> text <> "'."), 1, 1) }
---- nothing
-this
-== 7.4 err=4.5 The code in a region has a type error
-code = (_ : String, text : String) <- (compiler : #Compiler) -> #Syntax { compiler.parse(text, 1, 1) }
---- code
-n = 1 + "a"
-== 7.4 ok The language is a function of a module
+@one("1")
+== 7.1 err A macro reports an error in its input
+nothing = (text : String) <- (compiler : #Compiler) -> #Syntax { compiler.at(syntax.error("Unexpected '" <> text <> "'."), 1, 1) }
+@nothing("this")
+== 7.1 err=4.5 The code that a macro parses has a type error
+code = (text : String) <- (compiler : #Compiler) -> #Syntax { compiler.parse(text, 1, 1) }
+@code("n = 1 + \"a\"")
+== 7.1 ok A macro is a function of a module
 (
 	page = std/data/html,
 )
---- page.html start
-<p></p>
---- i
+@page.html("start", "<p></p>")
 main = () { start == "<p></p>" |> (#True()) { () } & (#False()) { panic(start) } }
-== 7.4 err=3.14 The module does not have the language
+== 7.1 err=3.14 The module does not have the macro
 (
 	page = std/data/html,
 )
---- page.htm start
-<p></p>
-== 7.4 err A page needs a name
---- html
-<p></p>
+@page.htm("start", "<p></p>")
+== 7.1 err A page needs a name
+@html("", "<p></p>")
+== 3.12 err A file cannot start with a C delimiter
+--- c
+== 3.12 err A file cannot start with an i delimiter
+--- i
+a = 7
+== 3.12 err Text on a line cannot invoke a macro
+--- html page
+== 3.3 ok Dashes in a string are text
+text = "--- c\n--- i"
+main = () { text == "--- c\n--- i" |> (#True()) { () } & (#False()) { panic(text) } }

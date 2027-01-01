@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The source of a comment is the module, including for definitions in regions.
+// The source of a comment is the module.
 #include "compiler.h"
 
 Text source_line(Module *m, int line) {
@@ -62,7 +62,7 @@ Node *definition_of(Module *m, Text name) {
             Node *declared = binding(part(x, 0), name);
             if (declared) return declared;
         }
-        if (x->form == MACRO && x->token.external < 0 && x->parts.len && part(x, 0)->parts.len &&
+        if (x->form == MACRO && x->parts.len && part(x, 0)->parts.len &&
             same(part(part(x, 0), 0)->token.text, fmt("\"%s\"", name)))
             return x;
     }

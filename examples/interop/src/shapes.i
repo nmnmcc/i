@@ -18,13 +18,11 @@
 // Shape is a shape whose size 'area' can measure.
 Shape = #Circle | #Square
 
---- c pure
 // area returns the area of a shape.
-area : (Shape) -> Float = sample_area
+area : (Shape) -> Float = @extern("sample_area", pure = #True())
 // scaled returns the shape with its size multiplied by the factor.
-scaled : (Shape, Float) -> Shape = sample_scaled
+scaled : (Shape, Float) -> Shape = @extern("sample_scaled", pure = #True())
 
---- i
 // measure returns the number at the start of a text such as "2.5 cm", and its unit.
 measure = (text : String) -> Option[(Float, String)] {
 	strings.index_of(text, " ")

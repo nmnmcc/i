@@ -1,8 +1,8 @@
 # i for Visual Studio Code
 
-The extension starts the native language server with `i lsp`. It checks i code, including the signatures in
-`--- c` regions. Clang checks the C implementations in the adjacent `.c` file when you build or run the program.
-For HTML regions, the extension asks the HTML service in Visual Studio Code for completions.
+The extension starts the native language server with `i lsp`. It checks i code, including the signatures
+of `@extern` declarations. Clang checks the implementations in the adjacent `.c` file when you build or run
+the program.
 
 ## Editing i programs
 
@@ -21,8 +21,6 @@ For HTML regions, the extension asks the HTML service in Visual Studio Code for 
 
 The extension formats a `.i` file when you save it, in the [one layout](../../compiler/README.md#layout) of `i fmt`,
 and indents with tabs.
-
-Refactoring and code fixes in regions, analyzers, and debugging are not provided.
 
 The extension turns off color decorators in `.i` files. Visual Studio Code otherwise takes a name such as `#Add` or
 `#Face` for a color.
@@ -44,9 +42,8 @@ In the development environment, `i` is the compiler of the repository, so the de
 direnv extension loads the environment. Without it, set `i.server.command` to
 `["<repository>/bin/i", "lsp"]`.
 
-A language that is written in i needs nothing for the editor: it says where its syntax comes from, with `parse` and `at` of
-`#Compiler` (Section 7.1 of the [specification](../../SPEC.md)). Completion offers the names of i, and not the words of the
-language itself. The extension does not color these words either.
+A macro can tell the editor where generated syntax comes from with `#Compiler.parse` and `#Compiler.at`
+([Section 7.1](../../SPEC.md#71--invocation)). Macro arguments use the same highlighting as other i expressions.
 
-The server checks the program on every change. Macros and languages run when it does, so the server does not
-start in an untrusted workspace.
+The server checks the program on every change. Each check can run macros, so the server starts only in a trusted
+workspace.

@@ -6,6 +6,13 @@ Json *hover(Use *use) {
     if (!use) return NULL;
     Json *out = object();
     Node *target = use->target;
+    if (use->expression && use->expression->form == FOREIGN) {
+        Node *fn = use->expression;
+        Text binding = fmt("%s : %s", fn->binding->name, detail(fn->binding));
+        put(out, "contents", markdown(binding, fmt("Binds the C function `%s` at compile time.", fn->name)));
+        put(out, "range", range(use->where));
+        return out;
+    }
     Text shown = detail(target);
     if (use->kind == PROPERTY && use->expression && use->expression->inferred)
         shown = describe(use->expression->inferred);

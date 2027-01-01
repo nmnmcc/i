@@ -44,11 +44,8 @@
 // The map is a treap: a search tree whose nodes are also heap-ordered by the hashes of their keys. Its shape depends
 // only on its keys, so '==' compares maps by their contents.
 
---- c pure
-labels : (Any) -> Array[String] = i_p_set_labels
-labeled_values : [V](Any) -> Array[V] = i_p_set_values
-
---- i
+labels : (Any) -> Array[String] = @extern("i_p_set_labels", pure = #True())
+labeled_values : [V](Any) -> Array[V] = @extern("i_p_set_values", pure = #True())
 
 // A #Map maps keys to values. Its constructor is not exported: only this module looks inside one.
 #Map = [K, V](root = Tree[K, V])

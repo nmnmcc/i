@@ -46,29 +46,27 @@ index_of = (data : Bytes, part : Bytes, from : Int) -> Option[Int] {
 // starts_with reports whether the bytes begin with 'prefix'.
 starts_with = (data : Bytes, prefix : Bytes) -> Bool { take(data, length(prefix)) == prefix }
 
---- c pure
 // from_array returns the bytes whose values are the integers, which are each from 0 to 255. It stops the program for
 // another integer.
-from_array : (values : Array[Int]) -> Bytes = i_p_bytes_of
+from_array : (values : Array[Int]) -> Bytes = @extern("i_p_bytes_of", pure = #True())
 
 // to_array returns the values of the bytes, each from 0 to 255.
-to_array : (data : Bytes) -> Array[Int] = i_p_bytes_to_array
+to_array : (data : Bytes) -> Array[Int] = @extern("i_p_bytes_to_array", pure = #True())
 
 // length returns the number of bytes.
-length : (data : Bytes) -> Int = i_p_bytes_length
+length : (data : Bytes) -> Int = @extern("i_p_bytes_length", pure = #True())
 
 // at returns the byte at 'index'. It stops the program if there is none.
-at : (data : Bytes, index : Int) -> Int = i_p_bytes_at
+at : (data : Bytes, index : Int) -> Int = @extern("i_p_bytes_at", pure = #True())
 
 // slice returns up to 'count' bytes from the index 'start'. Parts outside the sequence are left out, as for arrays.
-slice : (data : Bytes, start : Int, count : Int) -> Bytes = i_p_bytes_slice
+slice : (data : Bytes, start : Int, count : Int) -> Bytes = @extern("i_p_bytes_slice", pure = #True())
 
 // concat returns the bytes of the parts, one after the other. It stops the program if they are more than a sequence can
 // hold.
-concat : (parts : Array[Bytes]) -> Bytes = i_p_bytes_join
-find : (Bytes, Bytes, Int) -> Int = i_p_bytes_find
+concat : (parts : Array[Bytes]) -> Bytes = @extern("i_p_bytes_join", pure = #True())
+find : (Bytes, Bytes, Int) -> Int = @extern("i_p_bytes_find", pure = #True())
 
---- i
 // Bytes is an immutable sequence of bytes. '==' compares the bytes, and 'compare' orders them as arrays are ordered.
 Bytes = ByteSequence
 

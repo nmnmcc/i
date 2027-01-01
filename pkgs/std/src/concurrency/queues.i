@@ -38,12 +38,9 @@
 	drain,
 )
 
---- c pure
-open : [A](Int, String) -> ((A) -> (), () -> Array[A], () -> ()) = i_p_open_queue
-rotation : (Int) -> Int = i_p_rotation
-run_option : [A, N](() -> (), () <- (..N) -> A) <- (..N) -> A = i_p_run_option
-
---- i
+open : [A](Int, String) -> ((A) -> (), () -> Array[A], () -> ()) = @extern("i_p_open_queue", pure = #True())
+rotation : (Int) -> Int = @extern("i_p_rotation", pure = #True())
+run_option : [A, N](() -> (), () <- (..N) -> A) <- (..N) -> A = @extern("i_p_run_option", pure = #True())
 
 // What a queue does with a value that is offered to it while it is full.
 Surplus = "waits" | "replaces_the_oldest" | "is_dropped"

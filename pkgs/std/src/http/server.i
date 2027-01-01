@@ -62,11 +62,10 @@ Source = ((Bytes) -> ()) -> String
 Payload = String | Bytes | { ((Bytes) -> ()) -> Headers }
 Answer = [N](String, String, Headers, Array[Source]) <- (..N) -> (Int, Headers, Payload, Array[(Any) -> ()])
 
---- c pure
-serve_requests : [A, N](String, Int, String, String, Int, Int, Int, Int, Answer[(..N)], (String) -> A, (String) -> Never) <- (..N, #Network) -> A = i_p_http_serve
-wait_until_cancelled : () -> Never = i_p_http_wait
+serve_requests : [A, N](String, Int, String, String, Int, Int, Int, Int, Answer[(..N)], (String) -> A, (String) -> Never) <- (..N, #Network) -> A =
+	@extern("i_p_http_serve", pure = #True())
 
---- i
+wait_until_cancelled : () -> Never = @extern("i_p_http_wait", pure = #True())
 
 // serve answers requests with 'handler' while 'body' runs, which receives the address, such as
 // "http://127.0.0.1:51234". A port of 0 is any port that is free. 'host' is an IP address or "localhost"; "0.0.0.0" is

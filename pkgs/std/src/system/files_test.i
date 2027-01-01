@@ -229,10 +229,8 @@ until = (changes : queues.#Queue[files.Change], last : files.Change, seen : Arra
 	 & (#None()) { seen }
 }
 
---- c
-protect : (String) -> () = file_test_protect
+protect : (String) -> () = @extern("file_test_protect")
 
---- i
 // Deleting a read-only file must work for individual files and directories.
 a_read_only_file_is_removed = () <- (_ : #Foreign) {
 	testing.real(() <- (files : #Files, _ : #Clock) {

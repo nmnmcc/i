@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Values of a nominal type cross into a C region and back.
+// Values of a nominal type pass to C and back.
 (
 	describe,
 	older,
@@ -8,13 +8,11 @@
 
 #Person = (name = String, age = Int)
 
---- c pure
 // describe returns the name and age of the person.
-describe : (#Person) -> String = person_description
+describe : (#Person) -> String = @extern("person_description", pure = #True())
 // older returns the person a year later.
-older : (#Person) -> #Person = person_older
+older : (#Person) -> #Person = @extern("person_older", pure = #True())
 
---- i
 main = () {
 	ada = #Person(name = "Ada", age = 36)
 	print(describe(ada))

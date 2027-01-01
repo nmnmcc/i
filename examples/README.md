@@ -15,8 +15,8 @@ Read them in this order to learn the language:
 | [`packages`](packages) | a program of several packages |
 | [`coroutines`](coroutines) | a function that pauses and is resumed |
 | [`macros`](macros) | functions that run at compile time, on syntax and on values |
-| [`interop`](interop) | C declarations, callbacks and HTML regions |
-| [`languages`](languages) | two languages that are written in i: one for state machines, and one for texts with values in them |
+| [`interop`](interop) | typed C bindings, callbacks, and handles |
+| [`languages`](languages) | macros that generate state machines and text templates |
 
 Then some programs of a few hundred lines:
 

@@ -1,33 +1,22 @@
-# Languages of your own
+# State machines and text templates
 
-A region is a call: `--- machine Door` and the lines below it are `@machine("Door", "...")`. So a language is a function that
-takes the rest of the divider and a text, and returns the syntax of definitions. The compiler calls it during expansion. The standard library uses the same interface for `html`.
+Run `i run examples/languages` from the repository root. The program prints a letter about a door and the
+state of the door after it closes and locks.
 
-| Module | Contents |
-|---|---|
-| [`machines`](src/machines.i) | a language for state machines, whose states become types |
-| [`text`](src/text.i) | a language for texts with values in them |
-| [`main`](src/main.i) | a door and a letter about it |
+[The main module](src/main.i) calls two functions at compile time. Each takes strings and returns i syntax.
+For example, these two lines describe the transitions of a door that can open and close.
 
-A door that is locked has no `open`, and the type checker knows it, because `machine` gives each state a type and each event a
-function that takes only the states with this event. With `print(show(open(#Locked())))` in `main`, the program does not compile:
-
-```console
-main.i(36,25): error I0405: Argument 1 must be #Closed, but it is #Locked.
+```i
+@machine("Door", "Closed open Open", "Open close Closed")
 ```
 
-Both languages need the service `#Compiler`, which every function that the compiler calls can have:
+[The machine macro](src/machines.i) defines a type for each state, their union `Door`, and one function per event.
+The full example adds a lock. The type of `open` accepts `#Closed`, so `open(#Locked())` is a type error.
 
-- `parse` reads the i code in the text. The template language finds what is between `{{` and `}}`, and leaves the rest to i.
-- `at` says where in the text a piece of syntax comes from. An error is then reported there, and an editor shows the type of
-  `door` in the letter, completes its name, and renames it together with the parameter on the divider.
+[The template macro](src/text.i) takes a function signature followed by lines of text. It uses `#Compiler.parse`
+through `syntax.expression` to read the i expressions between `{{` and `}}`. The generated function inserts
+their values in the letter.
 
-A language reports mistakes in the same way, with `syntax.error` at a place. This is what a line `Locked kick` in the region gives:
-
-```console
-main.i(15,1): error I0704: A transition is a state, an event, and the next state, such as 'Closed open Open'.
-```
-
-```console
-$ i run examples/languages
-```
+Both macros use [`#Compiler`](../../SPEC.md#71--invocation) to associate generated syntax with the string
+arguments. Try replacing `"Locked unlock Closed"` with `"Locked kick"`. The compiler points to `Locked` and
+explains that a transition needs a state, an event, and the next state.

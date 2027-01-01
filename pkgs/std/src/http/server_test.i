@@ -76,14 +76,10 @@
 	writing_after_a_response_has_ended_is_a_mistake,
 )
 
---- c pure
-linger : (String, String) <- (#Network) -> Any = server_test_linger
-exchange : (String, String) <- (#Network) -> String = server_test_exchange
+linger : (String, String) <- (#Network) -> Any = @extern("server_test_linger", pure = #True())
+exchange : (String, String) <- (#Network) -> String = @extern("server_test_exchange", pure = #True())
 
---- c
-make_certificate : (Bool) -> (String, String) = server_test_certificate
-
---- i
+make_certificate : (Bool) -> (String, String) = @extern("server_test_certificate")
 
 // both_ways runs 'body' with the address of 'handler', in memory and over the network with HTTP/1.1 and with HTTP/2.
 both_ways = [E](

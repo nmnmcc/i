@@ -243,9 +243,6 @@ static Syntax *expression(Writing w, Node *x) {
     case VAR:
         s = leaf("Var", spelling(w, x));
         break;
-    case FOREIGN:
-        s = leaf("External", x->name);
-        break;
     case KEYS:
         s = make("Set", items(w, x));
         break;

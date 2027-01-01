@@ -106,21 +106,16 @@ void note(Place place, Text rule, Text format, ...) FORMAT(3, 4);
     } while (0)
 int index_of(Names names, Text name);
 
-typedef enum { SYMBOL, NAME, IGNORED, TYPE, INT, FLOAT, STRING, END, COMMENT, RAW } Kind;
+typedef enum { SYMBOL, NAME, IGNORED, TYPE, INT, FLOAT, STRING, END, COMMENT } Kind;
 
 typedef struct {
     Place at;
     Text text;
     Kind kind;
     int close;
-    int external;
 } Token;
 
-typedef struct {
-    Token *items;
-    int len, cap;
-    Names libraries;
-} Tokens;
+typedef VECTOR(Token) Tokens;
 
 Tokens scan(Text file, Text source);
 Tokens partial_tokens(Text file, Text source);
@@ -128,6 +123,7 @@ Tokens written(Text file, Text source);
 Text format_source(Text file, Text source);
 int format_files(int argc, char **argv);
 typedef VECTOR(uint16_t) Units;
+uint32_t string_point(Text *cursor, Place at);
 Units unescape(Token token);
 Text quoted(Text start, Text end);
 

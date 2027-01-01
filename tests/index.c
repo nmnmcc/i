@@ -9,25 +9,22 @@ static void check_names(File *file) {
     index_file(file);
     Tokens tokens = scan(m->file, m->source);
     int use = 0;
-    Tokens layout = written(file->path, file->source);
-    int current = 0;
+    Place end = {0};
     files++;
     each (i, tokens) {
         Token token = tokens.items[i];
         Place p = token.at;
-        if (token.external < 0 ||
-            (token.kind == SYMBOL && same(token.text, ";") && !strncmp(line_at(file, p.line), "---", 3)))
-            continue;
         while (use < file->uses.len && compare_places(file->uses.items[use].where.from, p) < 0) {
             Use *extra = &file->uses.items[use++];
             Place at = extra->where.from;
-            // A user-defined region supplies the positions of its embedded
-            // i code. Its text is opaque to the i lexer.
-            while (current < layout.len && layout.items[current].at.line < at.line) current++;
-            if (current < layout.len && layout.items[current].at.line == at.line && layout.items[current].kind == RAW)
-                continue;
+            // A macro can point into a string literal.
+            if (end.line == at.line && at.column < end.column) continue;
             printf("%s:%d:%d: extra %s\n", m->path, at.line, at.column, extra->name);
             errors++;
+        }
+        if (token.kind == STRING) {
+            end = p;
+            end.column += units(token.text) - 1;
         }
         if (token.kind != NAME && token.kind != TYPE && (token.kind != IGNORED || same(token.text, "_"))) continue;
         bool path = false;

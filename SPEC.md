@@ -264,7 +264,7 @@ the right denote the predefined ones of Section 4.15, regardless of definitions 
 | `a \|> f`, where `f` does not end with a call | `f(a)` |
 
 After expansion there are nine kinds of expression: literal, name, set, call, function, block, key access,
-provision (`e <- s`), and type arguments (`f[T]`). Section 6.1 adds the functions declared in C regions.
+provision (`e <- s`), and type arguments (`f[T]`). Section 6.1 adds external functions declared with `@extern`.
 
 ### 3.10.  Names
 
@@ -297,7 +297,7 @@ earlier statement. Therefore only functions can refer to themselves.
 ### 3.12.  Block Values
 
 The last statement of a block MUST be an expression, which is the value of the block. The top level of a file
-contains only definitions and invocations that give definitions (Section 7.1), such as the regions of the file (Section 7.4).
+contains only definitions and invocations that give definitions (Section 7.1).
 
 ### 3.13.  Modules
 
@@ -338,8 +338,8 @@ package itself uses, and `prices` exports from them only what is meant for other
 
 A module MUST use or export every name that it imports. A module of a package, unlike a program that is one file, MUST
 also use every name that it defines at the top level and does not export. A definition is used when it is reached from
-an export, from `main` in the module of the entry point, from a region, or from a definition that binds no name,
-such as `_ = expression`.
+an export, from `main` in the module of the entry point, from an external declaration (Section 6.1), or from a definition
+that binds no name, such as `_ = expression`.
 
 A top-level name that is not exported can only be used in its module. `#T` exports the nominal type, and `#T(..)` also
 its constructor. A module that does not export the constructor of a nominal type keeps the keys of its values to itself:
@@ -669,8 +669,8 @@ checked again by Section 4.11 fail with the literal type. Otherwise the literal 
 **Written type arguments.** `f[T, ...]` is the generic function `f` with `T, ...` for its type parameters, in the
 order in which they are declared. The function can be written in place. All declared parameters MUST be given, each
 as a type, or, for a parameter that is used in `..N`, like a list of needs, or as `_`, which leaves the parameter to
-be determined, as in `arrays.map[_, String](...)`. `_` is written only in the type arguments of a function. A function that a region exports can have
-a parameter that no code declares (Section 6.4); it stays generic.
+be determined, as in `arrays.map[_, String](...)`. `_` is written only in the type arguments of a function. An
+external function declares its type parameters in its signature (Section 6.1).
 
 **Order of checking arguments** (the evaluation order remains the written order): first the `..e` items, then the
 other items from left to right. When only one branch of the function matches the keys and is not separable from the
@@ -745,8 +745,7 @@ Bool = #True | #False
 #Syntax = (String, String, Array[#Syntax])                      see Section 7.2
 #Foreign = ()                                                   see Section 6.4
 #Compiler = (parse = (text : String, line : Int, column : Int) -> #Syntax,
-             at = (syntax : #Syntax, line : Int, column : Int) -> #Syntax,
-             compile = (language : String, options : String, text : String) -> #Syntax)    see Section 7.1
+             at = (syntax : #Syntax, line : Int, column : Int) -> #Syntax)    see Section 7.1
 
 + - * / %    : (Int, Int) -> Int & (Float, Float) -> Float
 negation     : (Int) -> Int & (Float) -> Float
@@ -765,7 +764,7 @@ A program MUST NOT use the constructor of `#Foreign` or `#Compiler`: only the ho
 compiler the other.
 
 Everything else is in the standard library
-(Section 3.14), which is written in i and in foreign regions.
+(Section 3.14), which is written in i and C.
 
 ### 4.16.  Names and Defaults
 
@@ -840,7 +839,7 @@ can be:
 | `#Log` | `std/system/log` | diagnostic messages, on standard error |
 | `#Telemetry` | `std/system/telemetry` | spans and measurements, for whatever listens |
 | `#Network` | `std/host` | other computers |
-| `#Foreign` | predefined | whatever a function of a foreign region does and its type does not say (Section 6.4) |
+| `#Foreign` | predefined | effects of an external function that its type does not describe (Section 6.4) |
 | `#Fail[E]` | predefined | a failure that nothing handled: it is written to standard error, and the status is 1 |
 
 Ctrl+C, or the signal to terminate, cancels the task of `main` (Section 5.6), so its cleanups run. The exit status is
@@ -1007,15 +1006,14 @@ export (Section 3.14) has a meaning only in the module itself.
 
 ### 6.1.  External Definitions
 
-A C region begins with `--- c` in the first column and ends at the next divider (Section 7.4) or the end of the file.
-It MUST be at the top level. It contains declarations, each of which binds an i name to a C function. A declaration
-MUST give one function type and a symbol spelled as an i name. It brings the name on the left into scope under
-the same rules as other bindings. The symbol on the right is the name of the function as the linker sees it.
+The built-in macro `@extern` binds an i name to a C function. The invocation MUST be the entire right side of a
+top-level definition of one name with an explicit function type. It takes no type arguments. The name on the left
+follows the same scope rules as other bindings. The first argument is the symbol that the C compiler sees. It MUST
+be a nonempty string literal containing only ASCII letters, digits and underscores, and MUST NOT start with a digit.
 
 ```
---- c pure
-twice : (n : Int) -> Int = example_twice
---- i
+twice : (n : Int) -> Int = @extern("example_twice", pure = #True())
+
 main = () { print(show(twice(21))) }
 ```
 
@@ -1031,10 +1029,14 @@ I example_twice(I n, Services *services) {
 }
 ```
 
-The divider can list the word `pure` (Section 6.4) and the names of libraries, separated by spaces or tabs. A library
-name consists of ASCII letters, digits, `_`, `.`, `+` and `-`, and MUST NOT begin with `-` or `.`. The implementation
-uses `pkg-config` to find the headers and link options of these libraries. For example, `--- c pure libpq` names the
-client library of PostgreSQL. A library applies to the module.
+After the symbol, each positional argument names a library. Each MUST be a nonempty string literal containing
+only ASCII letters, digits, `_`, `.`, `+` and `-`, and MUST NOT begin with `-` or `.`. The toolchain uses `pkg-config`
+to find the headers and link options for these libraries. A library applies to the module. For example,
+`@extern("i_pg_open", "libpq", pure = #True())` requests the PostgreSQL client library.
+
+The only optional labeled argument is `pure` (Section 6.4). Its value MUST be the literal call `#True()` or
+`#False()`. The macro accepts no spreads. A macro that produces an external definition uses the same syntax and
+follows the same rules.
 
 ### 6.2.  Values
 
@@ -1068,8 +1070,8 @@ MUST then make closing and releasing safe in that order.
 
 ### 6.4.  Calls and Services
 
-A function of a C region needs `#Foreign` in addition to the services in its declaration, unless the divider says
-`pure`. An explicit `#Foreign` in its type always stays. The word `pure` is a promise that the type states all
+An external function needs `#Foreign` in addition to the services in its declaration, unless the invocation says
+`pure = #True()`. An explicit `#Foreign` in its type always stays. Writing `pure = #True()` promises that the type states all
 effects of the function, including those of the functions that it calls. A top-level value can call a pure function
 with no needs (Section 4.14). The host provides `#Foreign` to the program and its tests (Sections 5.1 and 5.7).
 
@@ -1077,8 +1079,7 @@ A callback can have needs of its own. The C function passes on the services of t
 function passes its argument to a callback and returns what the callback returns.
 
 ```
---- c pure
-apply : [A, B, N]((A) <- (..N) -> B, A) <- (..N) -> B = example_apply
+apply : [A, B, N]((A) <- (..N) -> B, A) <- (..N) -> B = @extern("example_apply", pure = #True())
 ```
 
 ```c
@@ -1095,7 +1096,8 @@ an i value. Returning zero without a reason causes a panic.
 
 ### 7.1.  Invocation
 
-`@name(e, ...)` calls the function `name`, which MUST be defined at the top level, while the program compiles.
+Except for `@extern` (Section 6.1), `@name(e, ...)` calls the function `name` while the program compiles. The
+function MUST be defined at the top level.
 `@m.name(e, ...)` calls the function that the module `m` exports with that name [3.14]. The function is an ordinary one:
 `@` says only when it is called. What it takes and returns can be a value or syntax:
 
@@ -1155,14 +1157,16 @@ it runs:
 |---|---|
 | `parse(text, line, column)` | the statements of a text in i that starts at a place, as a list |
 | `at(syntax, line, column)` | the same syntax, at a place |
-| `compile(language, options, text)` | the declarations in a C region (Section 6.1) for a top-level invocation, with language `"C"` and options `""` or `"pure"` |
 
-A place is a line and a column of the text of a region (Section 7.4), which count from 1. Line 0 is the rest of the divider. An
-implementation reports what is wrong with a syntax at its place, and an editor finds there what a name means. In any other
-invocation, every place is that of the invocation.
+A place is a line and a column in the string literals of the invocation. Count lines and UTF-16 code units from 1,
+after interpreting escapes. For this purpose, join the arguments in written order with a line feed between them.
+An argument that is not a string literal counts as an empty string. For example, in `@f("name", "x + y")`, line 2,
+column 5 refers to `y`. Line 0, a place outside this text, or syntax without a place refers to the invocation itself.
+An implementation reports an error at the place of the syntax that caused it. An editor can use the same place to
+find a definition or reference.
 
 **Errors.** `#Syntax("Error", message, arrays.of())` is an error at the place of this syntax. It can stand where any syntax can,
-so one call can report several, and it is how `parse` and `compile` report theirs. A program with an error does not run.
+so one call can report several, and `parse` uses it to report errors. A program with an error does not run.
 
 ### 7.2.  Syntax and Templates
 
@@ -1205,47 +1209,16 @@ denotes a top-level or imported name of the module of the macro refers to that d
 template uses but does not bind refers to whatever that name denotes where the macro is invoked. The same holds for every name
 that is made from a text, as `parse` and `var` of `std/syntax` do, and code outside can refer to a definition with such a name.
 
-### 7.4.  Languages
-
-A line that starts with `---`, then spaces and the name of a function, is a **divider**. The text after it, up to the
-next divider or the end of the file, is a **region**. A region is an invocation at the top level of the file (Section 7.1):
-
-```
---- name argument
-text
-```
-
-is `@name("argument", "text")`. The argument is the rest of the divider without the spaces around it, and can be empty.
-The text has line feeds between its lines, and ends before the line break that precedes the next divider. The name is written as in an
-invocation, `name` or `m.name`, and MUST denote a function that is imported or stands above the region.
-
-A **language** is a function that can be called in this way, with two strings as arguments and a result of type
-`#Syntax`. Two names on a divider have a fixed meaning. The name `i` denotes the language of this document, in which
-every file starts. The name `c` introduces the declarations of Section 6.1. Other names are looked up like those of
-any macro. For example, the standard library defines `html`, which gives its text the name that the argument states.
-
-```
-shout = (name : String, text : String) -> #Syntax {
-	syntax.definitions(arrays.of((syntax.var(name), syntax.text(strings.to_upper(text)))))
-}
---- shout greeting
-hello
---- i
-main = () { print(greeting) } // HELLO
-```
-
-A divider is found before the tokens of Section 3.2, so a region can contain any line that is not a divider.
-
 ## 8.  Security Considerations
 
 **Compiling a program runs code.** A macro is executed by the compiler, with the permissions of the compiler, and
-can loop or exhaust memory. A call that the compiler makes can read any file that the compiler can (Section 7.1). A language is
-such a function (Section 7.4). A macro can call a C function, including one supplied by a dependency. Compiling
+can loop or exhaust memory. A call that the compiler makes can read any file that the compiler can (Section 7.1).
+A macro can call a C function, including one supplied by a dependency. Compiling
 untrusted source code is as dangerous as running it. The same applies to any tool that compiles, such as an editor service.
 
 **Programs are not sandboxed.** C code runs with the permissions of the process.
 Needs (Section 4.6) describe what a function requires from its caller. They are a means of composition, not a
-security boundary, because nothing checks what the author of a region promises with the word `pure`.
+security boundary, because the compiler cannot check the promise made by `pure = #True()`.
 
 **Resource exhaustion.** Neither type checking nor macro expansion bounds time or memory in general. A hostile
 source file can make compilation consume large amounts of either.
@@ -1293,7 +1266,7 @@ plain         = %x20-21 / %x23-5B / %x5D-10FFFF / HTAB
 escape        = "\" ( %x6E / %x74 / %x72 / DQUOTE / "\" / ( %x75 "{" 1*6HEXDIG "}" ) )
 
 ; statements
-file          = statements                       ; in which each region is an invocation, Section 7.4
+file          = statements
 statements    = *";" [ statement *( 1*";" statement ) *";" ]
 statement     = type-def / binding / expression
 type-def      = type-name "=" type

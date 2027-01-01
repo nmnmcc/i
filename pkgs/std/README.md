@@ -1004,8 +1004,7 @@ The values of every program, and what runs and tests it.
 | [`options`](src/options.i) | values that may be absent | `Option`, `#Some`, `#None`, `options.map` |
 | [`results`](src/results.i) | outcomes that succeed or fail | `Result`, `#Ok`, `#Error`, `results.collect` |
 | [`failures`](src/failures.i) | `raise`, `catch`, and `or_panic` | all |
-| [`syntax`](src/syntax.i) | syntax for macros and languages, and what a type consists of | `syntax.labeled`, `syntax.form_of` |
-| [`languages`](src/languages.i) | the languages of regions that the compiler of the toolchain reads | `--- c pure` |
+| [`syntax`](src/syntax.i) | syntax for macros and the structure of a type | `syntax.labeled`, `syntax.form_of` |
 | [`host`](src/host.i) | what runs `main`, and the calls of `@` that need services | |
 | [`testing`](src/testing.i) | tests, and what they say about values | `testing.equal`, `testing.step` |
 
@@ -1037,7 +1036,7 @@ Values and their formats.
 | [`regex`](src/data/regex.i) | regular expressions | `regex.find` |
 | [`encoding`](src/data/encoding.i) | Base64, hexadecimal, percent-encoding, HTML, UTF-8, gzip | `encoding.to_base64` |
 | [`hashes`](src/data/hashes.i) | digests, with and without a key, and hashes of passwords | `hashes.sha256`, `hashes.hash_password` |
-| [`html`](src/data/html.i) | HTML in a region, as a `String` | `--- html page` |
+| [`html`](src/data/html.i) | define a page from lines of HTML | `@html("page", "<p>Hello</p>")` |
 
 ### `system/`
 
@@ -1236,8 +1235,7 @@ could declare a function that counts UTF-16 code units.
 ```i
 (length)
 
---- c pure
-length : (String) -> Int = counts_length
+length : (String) -> Int = @extern("counts_length", pure = #True())
 ```
 
 Define the symbol in `counts.c`. The function owns the argument and borrows the services.

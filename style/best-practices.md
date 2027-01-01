@@ -399,25 +399,27 @@ main = () {
 }
 ```
 
-### Text in a language region
+### Text passed to a macro
 
-Keep longer text that has a syntax of its own, such as HTML, in a [language region](../SPEC.md#74--languages). A string
-cannot cross a line, so such text in strings needs escapes and `<>`.
+Pass short text directly to a macro. A string fits on one line. If a macro accepts several lines, give each line
+its own argument. This keeps line breaks visible and lets the compiler locate errors in the text (SPEC 7.1).
 
 Good:
 
 ```i
---- html page
-<h1>Guestbook</h1>
-<p>Nobody has written yet.</p>
---- i
+@html(
+	"page",
+	"<h1>Guestbook</h1>",
+	"<p>Nobody has written yet.</p>",
+)
+
 main = () { print(page) }
 ```
 
 Bad:
 
 ```i
-page = "<h1>Guestbook</h1>\n<p>Nobody has written yet.</p>"
+@html("page", "<h1>Guestbook</h1>\n<p>Nobody has written yet.</p>")
 
 main = () { print(page) }
 ```

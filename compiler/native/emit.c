@@ -463,18 +463,16 @@ static Text foreign(Generator *g, Node *target, Node *value) {
     }
     writef(&prototype, "Services *);\n");
     writef(&g->declarations, "%s", prototype.data);
+    Program *p = g->program;
+    each (i, target->module->libraries) {
+        Text name = target->module->libraries.items[i];
+        if (index_of(p->libraries, name) < 0) push(p->libraries, name);
+    }
     Text file = target->module->file;
     if (ends(file, ".i")) {
         Text companion = fmt("%sc", copy(file, strlen(file) - 1));
         if (exists(companion)) {
-            Program *p = g->program;
-            if (index_of(p->companions, companion) < 0) {
-                push(p->companions, companion);
-                each (i, target->module->libraries) {
-                    Text name = target->module->libraries.items[i];
-                    if (index_of(p->libraries, name) < 0) push(p->libraries, name);
-                }
-            }
+            if (index_of(p->companions, companion) < 0) push(p->companions, companion);
             writef(&p->prototypes, "%s", prototype.data);
         }
     }

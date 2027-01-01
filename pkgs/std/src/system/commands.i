@@ -134,19 +134,17 @@ start = (command : #Command) <- (runner : #Commands, _ : #Scope, _ : #Fail[#NotS
 	runner.start(command)
 }
 
---- c
-spawn : (String, Array[String], String, Array[(String, String)], Bool) -> Any = i_p_spawn
-finish : (Any, Bytes) -> (Int, String, String) = i_p_finish_process
-close_input : (Any) -> () = i_p_close_input
-write_input : (Any, Bytes) -> Bool = i_p_write_input
-read_output : (Any) -> Array[Bytes] = i_p_read_output
-read_output_line : (Any) -> Array[String] = i_p_read_output_line
-error_output : (Any) -> String = i_p_error_output
-wait_for : (Any) -> Int = i_p_wait_process
-kill_program : (Any) -> () = i_p_kill_process
-end : (Any) -> () = i_p_end_process
+spawn : (String, Array[String], String, Array[(String, String)], Bool) -> Any = @extern("i_p_spawn")
+finish : (Any, Bytes) -> (Int, String, String) = @extern("i_p_finish_process")
+close_input : (Any) -> () = @extern("i_p_close_input")
+write_input : (Any, Bytes) -> Bool = @extern("i_p_write_input")
+read_output : (Any) -> Array[Bytes] = @extern("i_p_read_output")
+read_output_line : (Any) -> Array[String] = @extern("i_p_read_output_line")
+error_output : (Any) -> String = @extern("i_p_error_output")
+wait_for : (Any) -> Int = @extern("i_p_wait_process")
+kill_program : (Any) -> () = @extern("i_p_kill_process")
+end : (Any) -> () = @extern("i_p_end_process")
 
---- i
 launch = (command : #Command, console : Bool) <- (_ : #Foreign, _ : #Fail[#NotStarted]) -> Any {
 	directory = options.default_value(command.directory, "")
 	spawn(command.program, command.arguments, directory, command.variables, console)

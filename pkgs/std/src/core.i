@@ -23,25 +23,24 @@ if = (condition : #Syntax, yes : #Syntax, no : #Syntax) -> #Syntax {
 // not returns the other Boolean.
 not : (Bool) -> Bool = (#True()) { #False() } & (#False()) { #True() }
 
---- c pure
 // compare returns -1, 0, or 1, as 'first' orders before, equal to, or after 'second'. Numbers order by value and
 // strings by their UTF-16 code units. A set orders by constructor, in the order of definition, and then element by
 // element. Values of different kinds order as numbers, strings, bytes, sets, and arrays.
-compare : (Data, Data) -> Int = i_p_order
+compare : (Data, Data) -> Int = @extern("i_p_order", pure = #True())
 
 // hash returns a number that equal values share. It is the same in every run.
-hash : (Data) -> Int = i_p_hash
+hash : (Data) -> Int = @extern("i_p_hash", pure = #True())
 
 // show returns 'value' written as i source text, such as '#Some("a")'. The module of a nominal type can say what is
 // written for its values, with a function 'to_source'.
-show : [A](A) -> String = i_p_show
+show : [A](A) -> String = @extern("i_p_show", pure = #True())
 
 // to_float returns the Float that is nearest to 'value'.
-to_float : (Int) -> Float = i_p_to_float
+to_float : (Int) -> Float = @extern("i_p_to_float", pure = #True())
 
 // to_int returns the integer part of 'value', rounded toward zero. A value that is not in the range of Int stops the
 // program.
-to_int : (Float) -> Int = i_p_truncate
+to_int : (Float) -> Int = @extern("i_p_truncate", pure = #True())
 
 // bound captures the services that a function needs. Calling the result supplies those services.
-bound : [A, B, N]((A) <- (..N) -> B) <- (..N) -> (A) -> B = i_p_bound
+bound : [A, B, N]((A) <- (..N) -> B) <- (..N) -> (A) -> B = @extern("i_p_bound", pure = #True())

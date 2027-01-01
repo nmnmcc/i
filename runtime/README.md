@@ -13,7 +13,7 @@ expressions, compression, SQLite, HTTP/2 and TLS. The build inputs and licenses 
 
 | Target | Default link |
 |---|---|
-| Linux with musl | Static, including libc and libucontext, unless a C region requests an external library. |
+| Linux with musl | Static, including libc and libucontext, unless an `@extern` declaration requests an external library. |
 | Linux with glibc | Static when the build has a static libc and the program uses neither the resolver nor companion C files. The system resolver can load host-specific name service modules. |
 | macOS on Apple silicon | System libraries from macOS, including libSystem. The toolchain's own libraries are static. |
 
@@ -21,9 +21,10 @@ The build detects the availability of `libc.a` on Linux. Set `STATIC_LIBC=no` wh
 toolchain that requires a shared libc. Rebuild with `make clean` when changing compilers or link settings.
 Use `readelf -d` on Linux or `otool -L` on macOS to inspect the result. Nix builds can retain store references.
 
-A project can request a C library by its pkg-config name on a region divider. The PostgreSQL package uses
-`libpq`. MySQL and MariaDB use `libmariadb`. These drivers use the system's client libraries, which can
-introduce additional shared dependencies. A program using only SQLite needs neither client.
+Supply pkg-config names after the C symbol in `@extern`. The PostgreSQL module uses
+`@extern("i_pg_open", "libpq", pure = #True())`. MySQL and MariaDB use `libmariadb`. The compiler requests
+these libraries when the program uses an external function of that module. The system's clients can introduce
+additional shared dependencies. A program using only SQLite needs neither client.
 
 Some services read operating system data even in a fully static executable. Named time zones require
 the zoneinfo database, usually supplied by `tzdata`. `TZDIR` selects another directory. HTTPS verification

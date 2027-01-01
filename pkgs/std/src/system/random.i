@@ -27,16 +27,14 @@
 	seeded,
 )
 
---- c pure
-advance : (Int) -> Int = i_p_advance
-mix : (Int) -> Int = i_p_mix
-scaled : (Int, Int) -> Int = i_p_scaled
-distance : (Int, Int) -> Int = i_p_distance
-moved : (Int, Int) -> Int = i_p_wrapping_add
-drawn : (Int) <- (#Foreign) -> Int = i_p_drawn
-shuffled : [A](Array[A], (Int) -> Int) -> Array[A] = i_p_shuffled
+advance : (Int) -> Int = @extern("i_p_advance", pure = #True())
+mix : (Int) -> Int = @extern("i_p_mix", pure = #True())
+scaled : (Int, Int) -> Int = @extern("i_p_scaled", pure = #True())
+distance : (Int, Int) -> Int = @extern("i_p_distance", pure = #True())
+moved : (Int, Int) -> Int = @extern("i_p_wrapping_add", pure = #True())
+drawn : (Int) <- (#Foreign) -> Int = @extern("i_p_drawn", pure = #True())
+shuffled : [A](Array[A], (Int) -> Int) -> Array[A] = @extern("i_p_shuffled", pure = #True())
 
---- i
 // A #Random is a source of random choices, of which everything else here is made.
 #Random = (
 	// An integer from 0 up to, but not including, the argument, which has 64 bits without a sign. 0 stands for 2 to the

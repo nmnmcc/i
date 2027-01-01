@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Functions that ask the computer. The region does not promise anything, so each of them needs '#Foreign', and so does
-// whoever calls it, up to 'main'.
+// The C functions read the state of the computer. Each needs '#Foreign', which 'main' supplies to 'live'.
 
 (
 	#Machine(..),
@@ -17,11 +16,9 @@
 	has_directory = (String) -> Bool,
 )
 
---- c
-processors : () -> Int = sample_processors
-has_directory : (String) -> Bool = sample_directory
+processors : () -> Int = @extern("sample_processors")
+has_directory : (String) -> Bool = @extern("sample_directory")
 
---- i
 // live returns a service that asks this computer. Only who makes it needs the permission, not who uses it.
 live = () <- (foreign : #Foreign) -> #Machine {
 	#Machine(

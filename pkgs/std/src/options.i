@@ -78,10 +78,7 @@ each = [A, N](option : Option[A], action : (A) <- (..N) -> ()) -> () {
 	option |> (#Some(value)) { action(value) } & (#None()) { () }
 }
 
---- c pure
-items : [A](..A) -> Array[A] = i_p_set_values
-
---- i
+items : [A](..A) -> Array[A] = @extern("i_p_set_values", pure = #True())
 
 // to_array returns an array with the value, or an empty array.
 to_array : [A](Option[A]) -> Array[A] = (#Some(value)) { items(value) } & (#None()) { items() }

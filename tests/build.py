@@ -66,6 +66,27 @@ main = () { print(reader.title <> ": " <> greeting <> " " <> show(pages)) }
     assert command("run", "shop", I_CACHE="off")[0] == changed
 
 
+def external_functions():
+    # The library list belongs to the module. Only the used binding needs
+    # a prototype and an implementation.
+    write("native.i", '''unused : () -> Int = @extern("unused_entry", "test-1.0")
+echo : (Int) -> Int = @extern("sample_echo", "test-1.0", "test+2", pure = #True())
+main = () { print(show(echo(42))) }
+''')
+    code, _ = command("emit", "native.i")
+    assert "extern I sample_echo(I,Services *);" in code and "sample_echo(a0,s)" in code
+    assert "unused_entry" not in code
+    pkg = write("pkg-config", '#!/bin/sh\nprintf "%s\\n" "$@" > requested\n')
+    pkg.chmod(0o700)
+    path = f"{root}:{env['PATH']}"
+    write("native.c", 'I sample_echo(I value, Services *s) { return value; }\n')
+    assert command("run", "native.i", PATH=path)[0] == "42\n"
+    assert (root / "requested").read_text().splitlines() == ["--cflags", "--libs", "test-1.0", "test+2"]
+    write("native.c", 'I sample_echo(Services *s) { return i_int(0); }\n')
+    _, error = command("build", "native.i", PATH=path, status=1)
+    assert "conflicting types" in error and "sample_echo" in error, error
+
+
 def together():
     write("hello.i", 'main = () { print("built") }\n')
     with ThreadPoolExecutor(max_workers=4) as group:
@@ -149,6 +170,7 @@ with TemporaryDirectory(prefix="i native ") as temp:
     assert command("--version") == (Path("VERSION").read_text(), "")
     signals()
     inputs()
+    external_functions()
     together()
     eviction()
     replace_compiler()

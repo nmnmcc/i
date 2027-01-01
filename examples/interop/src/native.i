@@ -24,23 +24,20 @@
 // Builder is a handle to the buffer that holds the text.
 Builder = Handle[#Buffer]
 
---- c pure
 // sqrt returns the square root of a number.
-sqrt : (Float) -> Float = sample_root
+sqrt : (Float) -> Float = @extern("sample_root", pure = #True())
 // max returns the greater integer.
-max : (Int, Int) -> Int = sample_greater
+max : (Int, Int) -> Int = @extern("sample_greater", pure = #True())
 // pi returns the ratio of circumference to diameter.
-pi : () -> Float = sample_pi
+pi : () -> Float = @extern("sample_pi", pure = #True())
 
---- c
 // builder returns an empty buffer.
-builder : () -> Builder = sample_buffer
+builder : () -> Builder = @extern("sample_buffer")
 // append adds text and returns the same buffer.
-append : (Builder, String) -> Builder = sample_append
+append : (Builder, String) -> Builder = @extern("sample_append")
 // contents returns a snapshot of the buffer.
-contents : (Builder) -> String = sample_contents
+contents : (Builder) -> String = @extern("sample_contents")
 
---- i
 // to_upper returns 'text' in capitals.
 to_upper = (text : String) -> String { strings.to_upper(text) }
 

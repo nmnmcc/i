@@ -18,12 +18,11 @@
 	drive,
 )
 
---- c pure
 // collect returns the values that the generator passes to its function, in order.
-collect : [A, B, N](body : ((A) -> ()) <- (..N) -> B) <- (..N) -> Array[A] = i_p_collect
-run : [O, I, A, R, N](((O) -> I) <- (..N) -> A, (A) -> R, (O, (I) -> R) -> R) <- (..N) -> R = i_p_coroutine
+collect : [A, B, N](body : ((A) -> ()) <- (..N) -> B) <- (..N) -> Array[A] = @extern("i_p_collect", pure = #True())
 
---- i
+run : [O, I, A, R, N](((O) -> I) <- (..N) -> A, (A) -> R, (O, (I) -> R) -> R) <- (..N) -> R =
+	@extern("i_p_coroutine", pure = #True())
 
 // Step is where a coroutine has stopped: '#Done' with its result, or '#Wait' at a pause.
 Step = [O, I, A] #Done[A] | #Wait[O, I, A]

@@ -29,12 +29,12 @@ A type is a set of values, so what can be said about sets can be written as a ty
 other keys a set has, as in `(name = String, ..)`. Every rule about types is one question, whether a set has a value, and a
 branch leaves exactly what it does not take. `Data` is the type of the values that can be compared, shown, and written into
 a program. `@` calls any function while the program compiles, also one that reads files, and what it has read is a part of
-the program. A schema follows from a type that is written once. A foreign function needs `#Foreign`, unless its region is
-marked `pure`.
+the program. A schema follows from a type that is written once. A typed definition with `@extern("symbol")` binds a C
+function at compile time. It needs `#Foreign` unless the binding says `pure = #True()`. An adjacent C file can
+provide the definition.
 
-A region calls a function at compile time and passes it the text of the region. A program can define a language
-as `std` defines `html`. The `#Compiler` service exposes the parser. A `c` region declares the types of external
-functions and their link names. A C source file next to the module can implement them.
+A macro can interpret a string and return syntax, as the [state machine and template examples](examples/languages)
+show. The `#Compiler` service parses i code and maps the resulting syntax back to the arguments of the macro.
 
 A single scheduler runs the tasks of a program. A wait frees it to run another task. The compiler inserts checks
 so a computation can yield or respond to cancellation. Resources and tasks live in scopes, as in ZIO and Effect.
@@ -137,4 +137,4 @@ interfaces across invocations, so a change to the body of one function would req
   instantiated, such as a function that is generic over needs in `coroutines.start`. Write the type arguments of the
   call.
 - Database connections can read client configuration, environment variables and certificate files even though
-  their external declarations use `pure`. Use an explicit connection configuration when these inputs matter.
+  their external declarations use `pure = #True()`. Use an explicit connection configuration when these inputs matter.

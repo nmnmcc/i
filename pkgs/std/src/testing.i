@@ -88,11 +88,9 @@ End = #Passed | #Skipped | #Failed
 // It tells the places in the source at which the test was.
 #Failed = (message = String, places = () -> Array[String])
 
---- c pure
-recover : [A, N](body : () <- (..N) -> A, failed : (String) -> A) <- (..N) -> A = i_p_recover
-measure : [A, N](() <- (..N) -> A) <- (..N, #Foreign) -> Array[Float] = i_p_measure
+recover : [A, N](body : () <- (..N) -> A, failed : (String) -> A) <- (..N) -> A = @extern("i_p_recover", pure = #True())
+measure : [A, N](() <- (..N) -> A) <- (..N, #Foreign) -> Array[Float] = @extern("i_p_measure", pure = #True())
 
---- i
 panicking = [N](body : () <- (..N) -> ()) -> Option[String] {
 	recover(() {
 		body()

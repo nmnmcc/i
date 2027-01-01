@@ -322,11 +322,9 @@ retry_failed = [A](queue : #Queue[A], id : Int) -> Bool {
 
 Job = (id = Int, data = String, attempts = Int)
 
---- c pure
-is_stopped : () -> Bool = i_p_is_stopped
-finished : [A, N](() <- (..N) -> A) <- (..N) -> Array[A] = i_p_run_to_end
+is_stopped : () -> Bool = @extern("i_p_is_stopped", pure = #True())
+finished : [A, N](() <- (..N) -> A) <- (..N) -> Array[A] = @extern("i_p_run_to_end", pure = #True())
 
---- i
 // Joining a cancelled task interrupts the handler without stopping the worker.
 run_to_end = [A, N](body : () <- (..N) -> A) -> Option[A] { arrays.first(finished(body)) }
 

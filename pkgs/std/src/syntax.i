@@ -142,8 +142,8 @@ combine = (parts : Array[#Syntax]) -> #Syntax {
 	}))
 }
 
-// expression returns the expression in 'text', which starts at 'line' and 'column' of a region. It returns an error for
-// a text that holds anything else.
+// expression returns the expression in 'text', which starts at 'line' and 'column' in the macro arguments.
+// It returns an error if the text holds anything else.
 expression = (text : String, line : Int, column : Int) <- (compiler : #Compiler) -> #Syntax {
 	parsed = compiler.parse(text, line, column).2
 	only = @if(arrays.length(parsed) == 1, arrays.at(parsed, 0), node("None"))

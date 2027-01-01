@@ -427,19 +427,6 @@ static Node *statement(Parser *p) {
         Node *target = pattern(p);
         expect(p, "=");
         Node *value = expression(p, 0);
-        if (t.external > 0) {
-            if (target->form != VAR || !target->annotation || target->annotation->form != ARROW || value->form != VAR ||
-                value->token.kind != NAME)
-                error(t.at, "6.1", "Expected a function signature and a C symbol.");
-            Node *type = target->annotation;
-            if (t.external == 1) {
-                bool listed = false;
-                each (i, type->needs)
-                    if (atom(type->needs.items[i], "#Foreign")) listed = true;
-                if (!listed) push(type->needs, node(NAMED, t, "#Foreign"));
-            }
-            value->form = FOREIGN;
-        }
         return binary(BIND, t, target, value);
     }
     return expression(p, 0);
@@ -452,8 +439,6 @@ static Node *block(Parser *p, bool file) {
     }
     while (!is(p, file ? "" : "}")) {
         Node *s = statement(p);
-        if (s->token.external > 0 && (!file || s->form != BIND || part(s, 1)->form != FOREIGN))
-            error(at(s), "6.1", "A C region contains only top-level function declarations.");
         if (file && s->form != BIND && s->form != DEFINE && s->form != MACRO)
             error(at(s), "3.12", "Expected a top-level definition.");
         push(b->parts, s);
@@ -472,7 +457,7 @@ static Node *block(Parser *p, bool file) {
 }
 
 Node *parse_statements(Text source) {
-    Parser parser = {.tokens = scan("region", source)}, *p = &parser;
+    Parser parser = {.tokens = scan("input", source)}, *p = &parser;
     Node *b = node(BLOCK, peek(p, 0), NULL);
     while (!is(p, "")) {
         if (take(p, ";")) continue;
@@ -490,7 +475,6 @@ void parse(Module *m, Text source) { parse_tokens(m, scan(m->file, source)); }
 
 void parse_tokens(Module *m, Tokens tokens) {
     Parser parser = {.tokens = tokens, .module = m}, *p = &parser;
-    m->libraries = parser.tokens.libraries;
     bool imports = false;
     if (group(p))
         for (int i = p->pos; i < peek(p, 0).close; i++)

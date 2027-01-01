@@ -82,19 +82,6 @@ I i_compiler_parse(I text, I line, I column, Services *services) {
     return result;
 }
 
-I i_compiler_compile(I language, I options, I text, Services *services) {
-    char *name = i_c_string(language), *flags = i_c_string(options), *body = i_c_string(text);
-    I result;
-    if (!body || !name || (!same(name, "c") && !same(name, "C")) || (!same(flags, "") && !same(flags, "pure")))
-        result = syntax("Error", i_text("Expected a C region with no options or 'pure'."), i_array(0, 0));
-    else
-        result = parse_source(fmt("--- c%s%s\n%s", *flags ? " " : "", flags, body), 1, 1);
-    free(name);
-    free(flags);
-    free(body);
-    return result;
-}
-
 // The compiler passes a private file to its evaluator for recording reads.
 // A zero byte separates paths, so a newline in a name has no special meaning.
 // In a package fetched from a repository, the compiler may only read the

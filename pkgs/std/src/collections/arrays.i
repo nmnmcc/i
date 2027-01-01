@@ -145,45 +145,46 @@ partition = [A, N](items : Array[A], keep : (A) <- (..N) -> Bool) -> (Array[A], 
 	)
 }
 
---- c pure
-values : [A]((..A)) -> Array[A] = i_p_set_values
+values : [A]((..A)) -> Array[A] = @extern("i_p_set_values", pure = #True())
 
 // length returns the number of elements.
-length : [A](items : Array[A]) -> Int = i_p_array_length
+length : [A](items : Array[A]) -> Int = @extern("i_p_array_length", pure = #True())
 
 // at returns the element at 'index', which counts from 0. An index outside the array stops the program.
-at : [A](items : Array[A], index : Int) -> A = i_p_array_at
+at : [A](items : Array[A], index : Int) -> A = @extern("i_p_array_at", pure = #True())
 // range returns the integers from first up to but excluding last.
-range : (first : Int, last : Int) -> Array[Int] = i_p_array_range
+range : (first : Int, last : Int) -> Array[Int] = @extern("i_p_array_range", pure = #True())
 
 // init returns an array of 'count' elements, each made by 'make' from its index, in order. A 'count' below 0 stops the
 // program.
-init : [A, N](count : Int, make : (Int) <- (..N) -> A) <- (..N) -> Array[A] = i_p_array_init
+init : [A, N](count : Int, make : (Int) <- (..N) -> A) <- (..N) -> Array[A] = @extern("i_p_array_init", pure = #True())
 
 // filter returns the elements that satisfy 'keep', in order.
-filter : [A, N](items : Array[A], keep : (A) <- (..N) -> Bool) <- (..N) -> Array[A] = i_p_array_filter
+filter : [A, N](items : Array[A], keep : (A) <- (..N) -> Bool) <- (..N) -> Array[A] =
+	@extern("i_p_array_filter", pure = #True())
 
 // fold combines the elements from the first to the last, as in
 // 'arrays.fold(prices, 0, (total, price) { total + price })'.
-fold : [A, S, N](items : Array[A], state : S, step : (S, A) <- (..N) -> S) <- (..N) -> S = i_p_array_fold
+fold : [A, S, N](items : Array[A], state : S, step : (S, A) <- (..N) -> S) <- (..N) -> S =
+	@extern("i_p_array_fold", pure = #True())
 
 // scan returns every state of 'fold', from the initial one to the last.
-scan : [A, S, N](items : Array[A], state : S, step : (S, A) <- (..N) -> S) <- (..N) -> Array[S] = i_p_array_scan
+scan : [A, S, N](items : Array[A], state : S, step : (S, A) <- (..N) -> S) <- (..N) -> Array[S] =
+	@extern("i_p_array_scan", pure = #True())
 
 // concat returns the elements of all the parts, in order.
-concat : [A](parts : Array[Array[A]]) -> Array[A] = i_p_array_join
+concat : [A](parts : Array[Array[A]]) -> Array[A] = @extern("i_p_array_join", pure = #True())
 
 // slice returns up to 'count' elements from the index 'start'. Parts outside the array are left out.
-slice : [A](items : Array[A], start : Int, count : Int) -> Array[A] = i_p_array_slice
+slice : [A](items : Array[A], start : Int, count : Int) -> Array[A] = @extern("i_p_array_slice", pure = #True())
 
 // set returns a copy with 'value' at 'index'. An index outside the array stops the program.
-set : [A](items : Array[A], index : Int, value : A) -> Array[A] = i_p_array_set
+set : [A](items : Array[A], index : Int, value : A) -> Array[A] = @extern("i_p_array_set", pure = #True())
 
 // sort_with returns the elements in the order that 'order' gives, which returns -1, 0, or 1. Equal elements keep their
 // order.
-sort_with : [A, N](items : Array[A], order : (A, A) <- (..N) -> Int) <- (..N) -> Array[A] = i_p_array_sort
-
---- i
+sort_with : [A, N](items : Array[A], order : (A, A) <- (..N) -> Int) <- (..N) -> Array[A] =
+	@extern("i_p_array_sort", pure = #True())
 
 // is_empty reports whether the array has no elements.
 is_empty = [A](items : Array[A]) -> Bool { length(items) == 0 }

@@ -100,9 +100,9 @@ main = () {
 ''')
     code = check(file)
     assert "(Named " in code and "(Some (Constant 2))" in code
-    for name in ("hello", "types", "other_keys", "regions", "any"):
+    for name in ("hello", "types", "other_keys", "external", "any"):
         code = check(Path("tests/run") / (name + ".i"))
-        if name == "regions":
+        if name == "external":
             assert '(Primitive "person_older")' in code
     for name in ("macros", "languages", "lisp"):
         check(Path("examples") / name)

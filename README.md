@@ -25,9 +25,9 @@ main = () {
 - **Functions state what they need.** Dependencies, failures, and effects such as reading a file or the time are
   inferred and checked, so a test provides its own console, files, or clock. See [`std`](pkgs/std#effects).
 - **One primitive suspends a function.** Generators, scripts, and asynchronous code are libraries.
-- **The standard library is an ordinary package.** Its modules use i and the same C interface as your code.
+- **The standard library is an ordinary package.** Its modules bind C functions with [`@extern`](examples/interop), just as yours can.
 - **`@` calls a function while the program compiles.** A macro is a function that receives and returns syntax.
-  You can use it to define a [language for a region](examples/languages).
+  See how [two macros](examples/languages) turn strings into types and functions.
 - **Files are modules.** A project has an `i.toml` file and a `src` directory. Dependencies can come from
   Git repositories, local directories or the toolchain.
 - **The compiler chooses layouts and calls ahead of time.** It assigns offsets to known fields, slots to

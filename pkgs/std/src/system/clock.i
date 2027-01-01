@@ -15,13 +15,11 @@
 	virtual,
 )
 
---- c pure
-wall_clock : () <- (#Foreign) -> Int = i_p_now
-monotonic : () <- (#Foreign) -> Int = i_p_ticks
-pause : (Int) <- (#Foreign) -> () = i_p_sleep
-imagine : [A, N](Int, (() -> Int, (Int) -> ()) <- (..N) -> A) <- (..N) -> A = i_p_imagine
+wall_clock : () <- (#Foreign) -> Int = @extern("i_p_now", pure = #True())
+monotonic : () <- (#Foreign) -> Int = @extern("i_p_ticks", pure = #True())
+pause : (Int) <- (#Foreign) -> () = @extern("i_p_sleep", pure = #True())
+imagine : [A, N](Int, (() -> Int, (Int) -> ()) <- (..N) -> A) <- (..N) -> A = @extern("i_p_imagine", pure = #True())
 
---- i
 // A #Clock is the clock of the program: it tells the time, and waits.
 #Clock = (
 	// The time of day, in milliseconds since 1970-01-01 UTC. It can jump when the clock of the computer is set.

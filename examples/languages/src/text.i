@@ -1,34 +1,31 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// A language for texts with values in them. '--- template greeting(name : String)' defines a function with these
-// parameters, which returns the text of the region. What stands between '{{' and '}}' is an expression of i, whose
-// value is a String.
+// Templates use '{{' and '}}' to enclose i expressions of type String.
 
 (
 	template,
 )
 
-// template is the language of the region: it defines the function that 'header' declares, such as 'page(title :
-// String)', which returns 'text' with the values of its expressions. A header without parameters, or a '{{' without
-// '}}', is an error at its place.
-template = (header : String, text : String) <- (compiler : #Compiler) -> #Syntax {
-	// Line 0 is the rest of the divider.
+// template defines the function in 'header', such as 'page(title : String)'. It returns the lines with the
+// expressions replaced by their values.
+template = (header : String, ..lines : String) <- (compiler : #Compiler) -> #Syntax {
+	text = strings.join(arrays.of(..lines), "\n")
 	strings.index_of(header, "(")
 	|> (#None()) {
 		error = syntax.error("A template has parameters, as in 'page(title : String)'.")
-		compiler.at(error, line = 0, column = 1)
+		compiler.at(error, line = 1, column = 1)
 	}
 	 & (#Some(opening)) {
-		name = compiler.at(syntax.var(strings.trim(strings.take(header, opening))), line = 0, column = 1)
+		name = compiler.at(syntax.var(strings.trim(strings.take(header, opening))), line = 1, column = 1)
 		// 'body' stands for what the text says.
 		signature = strings.skip(header, opening) <> " -> String { body }"
-		function = syntax.expression(signature, line = 0, column = opening + 1)
-		body = concatenation(text, line = 1, column = 1)
+		function = syntax.expression(signature, line = 1, column = opening + 1)
+		body = concatenation(text, line = 2, column = 1)
 		syntax.definitions(arrays.of((name, syntax.replace(function, "body", body))))
 	 }
 }
 
-// concatenation returns the syntax that joins the parts of a text that starts at a line and a column of the region.
+// concatenation returns the syntax that joins the parts of a text that starts at a position in the macro arguments.
 concatenation = (text : String, line : Int, column : Int) <- (compiler : #Compiler) -> #Syntax {
 	strings.index_of(text, "{{")
 	|> (#None()) { syntax.text(text) }

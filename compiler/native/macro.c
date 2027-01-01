@@ -44,7 +44,7 @@ Node *evaluate_call(Program *p, Module *m, Node *macro) {
     Node *action = unary(FUNCTION, t, branch);
     Module result = {.file = m->file, .path = ""};
     Text data = evaluate(p, m, action);
-    if (!strncmp(data, "syntax\n", 7)) return read_syntax(data + 7, t, ++p->serial, macro->definitions);
+    if (!strncmp(data, "syntax\n", 7)) return read_syntax(data + 7, macro, ++p->serial);
     parse(&result, data);
     if (result.body->parts.len != 1 || part(result.body, 0)->form != BIND)
         error(at(macro), "7.1", "Invalid compile-time result.");

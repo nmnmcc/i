@@ -97,7 +97,7 @@ Core = #Constant | #Variable | #Primitive | #Set | #Call | #Function | #Block | 
 
 #Variable = (name = String)
 
-// A C symbol from a region, or an operator such as '+', '-', '*', '/', '%', 'negate', '<', '<=', '>', '>=', '==', '!=', and
+// A C symbol from an external declaration, or an operator such as '+', '-', '*', '/', '%', 'negate', '<', '<=', '>', '>=', '==', '!=', and
 // '<>'. It is called as any function, and can be used as a value.
 #Primitive = (name = String)
 

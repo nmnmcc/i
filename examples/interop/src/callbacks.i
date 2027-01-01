@@ -23,19 +23,17 @@
 
 twice = (n : Int) -> Int { n * 2 }
 
-// A region can also call generic functions, and functions that need services.
+// C code can also call generic functions and functions that need services.
 
 first = [A, N](items : Array[A], wanted : (A) <- (..N) -> Bool) -> Option[A] { arrays.find(items, wanted) }
 
 stamp = (message : String) <- (counter : #Counter) -> String { show(counter.next()) <> " " <> message }
 
---- c pure
-apply_twice : ((Int) -> Int, Int) -> Int = sample_twice
+apply_twice : ((Int) -> Int, Int) -> Int = @extern("sample_twice", pure = #True())
 // repeat calls 'action' for each number from 0 to 'count' minus one, in order.
-repeat : [N](Int, (Int) <- (..N) -> ()) <- (..N) -> () = sample_repeat
-call : [A, B, N]((A) <- (..N) -> B, A) <- (..N) -> B = sample_call
+repeat : [N](Int, (Int) <- (..N) -> ()) <- (..N) -> () = @extern("sample_repeat", pure = #True())
+call : [A, B, N]((A) <- (..N) -> B, A) <- (..N) -> B = @extern("sample_call", pure = #True())
 
---- i
 // quadruple returns four times the number.
 quadruple = (n : Int) -> Int { apply_twice(twice, n) }
 

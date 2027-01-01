@@ -68,10 +68,12 @@ between = [N](text : String, found : Array[#Match], change : (#Match) <- (..N) -
 	})
 }
 
---- c pure
-problem : (String) -> String = i_p_regex_problem
-found : (String, String, Int) -> Array[(String, Int, Array[String])] = i_p_regex_matches
+problem : (String) -> String = @extern("i_p_regex_problem", pure = #True())
+found : (String, String, Int) -> Array[(String, Int, Array[String])] = @extern("i_p_regex_matches", pure = #True())
+
 // replace replaces matches in the text. '$1' in the replacement stands for the first group.
-replace : (text : String, pattern : String, replacement : String) -> String = i_p_regex_replace
+replace : (text : String, pattern : String, replacement : String) -> String =
+	@extern("i_p_regex_replace", pure = #True())
+
 // escape quotes metacharacters so the pattern matches the text literally.
-escape : (text : String) -> String = i_p_regex_escape
+escape : (text : String) -> String = @extern("i_p_regex_escape", pure = #True())

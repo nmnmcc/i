@@ -1,7 +1,7 @@
 {
   "name": "i-language",
   "displayName": "i",
-  "description": "Language support for i, including C declarations, HTML and custom regions.",
+  "description": "Language support for i, including macros and external functions.",
   "version": "0.1.0",
   "publisher": "nmnmcc",
   "license": "GPL-3.0-or-later",
@@ -11,7 +11,7 @@
   "capabilities": {
     "untrustedWorkspaces": {
       "supported": "limited",
-      "description": "Only highlighting is available. The language server runs the macros and languages of the code that it checks."
+      "description": "Only highlighting is available. The language server runs macros in the code it checks."
     }
   },
   "contributes": {
@@ -22,10 +22,7 @@
       {
         "language": "i",
         "scopeName": "source.i",
-        "path": "./syntaxes/i.tmLanguage.json",
-        "embeddedLanguages": {
-          "meta.embedded.block.html": "html"
-        }
+        "path": "./syntaxes/i.tmLanguage.json"
       }
     ],
     "configurationDefaults": {

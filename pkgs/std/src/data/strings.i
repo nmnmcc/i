@@ -53,55 +53,52 @@
 	take,
 )
 
---- c pure
 // length returns the number of code units.
-length : (text : String) -> Int = i_p_string_length
+length : (text : String) -> Int = @extern("i_p_string_length", pure = #True())
 
 // code_at returns the code of the character at 'index'. An index outside the string stops the program.
-code_at : (text : String, index : Int) -> Int = i_p_string_code
+code_at : (text : String, index : Int) -> Int = @extern("i_p_string_code", pure = #True())
 
 // slice returns up to 'count' characters from the index 'start'. Parts outside the string are left out.
-slice : (text : String, start : Int, count : Int) -> String = i_p_string_slice
+slice : (text : String, start : Int, count : Int) -> String = @extern("i_p_string_slice", pure = #True())
 
 // from_codes returns the string of the characters with these codes. A code outside 0 to 65535 stops the program.
-from_codes : (codes : Array[Int]) -> String = i_p_string_of_codes
+from_codes : (codes : Array[Int]) -> String = @extern("i_p_string_of_codes", pure = #True())
 
 // join returns the parts with 'separator' between each two.
-join : (parts : Array[String], separator : String) -> String = i_p_string_join
+join : (parts : Array[String], separator : String) -> String = @extern("i_p_string_join", pure = #True())
 
 // at returns the character at 'index', counting from 0. An index outside the string stops the program.
-at : (text : String, index : Int) -> String = i_p_string_at
+at : (text : String, index : Int) -> String = @extern("i_p_string_at", pure = #True())
 
 // split returns the parts between the occurrences of 'separator'. An empty separator stops the program.
-split : (text : String, separator : String) -> Array[String] = i_p_split
+split : (text : String, separator : String) -> Array[String] = @extern("i_p_split", pure = #True())
 
 // lines returns the lines without their line breaks. A line break at the end starts no further line.
-lines : (text : String) -> Array[String] = i_p_lines
+lines : (text : String) -> Array[String] = @extern("i_p_lines", pure = #True())
 
 // words returns the parts between runs of white space.
-words : (text : String) -> Array[String] = i_p_words
-find : (String, String, Bool) -> Int = i_p_string_find
-trim_ends : (String, Bool, Bool) -> String = i_p_trim
-change_case : (String, Bool) -> String = i_p_case_text
+words : (text : String) -> Array[String] = @extern("i_p_words", pure = #True())
+find : (String, String, Bool) -> Int = @extern("i_p_string_find", pure = #True())
+trim_ends : (String, Bool, Bool) -> String = @extern("i_p_trim", pure = #True())
+change_case : (String, Bool) -> String = @extern("i_p_case_text", pure = #True())
 
 // reverse returns the characters in the opposite order. A pair of surrogates stays together.
-reverse : (String) -> String = i_p_reverse_text
-number : [A](String, Bool) -> Array[A] = i_p_parse_number
+reverse : (String) -> String = @extern("i_p_reverse_text", pure = #True())
+number : [A](String, Bool) -> Array[A] = @extern("i_p_parse_number", pure = #True())
 
 // format returns the number with 'places' places after the point, of which there are at most 99.
-format : (Float, Int) -> String = i_p_format
+format : (Float, Int) -> String = @extern("i_p_format", pure = #True())
 
 // is_letter reports whether the string is one letter.
-is_letter : (String) -> Bool = i_p_letter
+is_letter : (String) -> Bool = @extern("i_p_letter", pure = #True())
 
 // is_whitespace reports whether the string is one white-space character.
-is_whitespace : (String) -> Bool = i_p_whitespace
+is_whitespace : (String) -> Bool = @extern("i_p_whitespace", pure = #True())
 
 // repeat returns the text 'count' times in a row. It stops the program if 'count' is negative or the result is too
 // long.
-repeat : (text : String, count : Int) -> String = i_p_repeat_text
-
---- i
+repeat : (text : String, count : Int) -> String = @extern("i_p_repeat_text", pure = #True())
 
 // codes returns the codes of the characters.
 codes = (text : String) -> Array[Int] { arrays.init(length(text), (i) { code_at(text, i) }) }

@@ -342,8 +342,21 @@ def bindings(client, root):
     rename("main = () { x¦ = 1; print(show(x)) }\n", "Value", error="valid replacement")
     rename("f = (b : Int) -> Int { ((a¦ : Int) { a + b })(1) }\nmain = () { print(show(f(1))) }\n",
            "b", error="defined")
-    source = "#Timer = (ticks = Int)\n--- c pure\nwait : (#Timer) -> #Timer = i_wait\n--- i\n"
+    source = '#Timer = (ticks = Int)\nwait : (#Timer) -> #Timer = @extern("i_wait", pure = #True())\n'
     assert rename(source.replace("#Timer", "#Tim¦er", 1), "#Clock") == source.replace("#Timer", "#Clock")
+    assert rename(source.replace("wait :", "wa¦it :"), "delay") == source.replace("wait :", "delay :")
+    offer = at_cursor(client, path, 'count : () -> Int = @ext¦\n', "completion")
+    assert "extern" in [item["label"] for item in offer["items"]]
+    hover = at_cursor(client, path, 'count : () -> Int = @ext¦ern("process_count")\n', "hover")
+    assert "process_count" in hover["contents"]["value"] and "#Foreign" in hover["contents"]["value"]
+    source = ('code = (text : String) <- (c : #Compiler) -> #Syntax { c.parse(text, 1, 1) }\n'
+              '@code("limit = 7")\nmain = () { print(show(limit)) }\n')
+    assert rename(source.replace("limit = ", "lim¦it = "), "size") == source.replace("limit", "size")
+    source = ('bad = (_ : String, _ : String) <- (c : #Compiler) -> #Syntax { c.at(syntax.error("Here"), 3, 4) }\n'
+              '@bad("first",\n\t"next\\n\\u{1f600}\\tlast")\n')
+    client.change(path, source)
+    issue, = client.diagnostics(path)
+    assert issue["code"] == "I0701" and issue["range"]["start"] == position(source, "last"), issue
     client.close(path)
 
 

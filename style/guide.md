@@ -47,8 +47,8 @@ Where there are several ways, take the one with the least machinery:
 1. A concept of the language: sets, unions, branches, needs, recursion.
 2. The standard library.
 3. Another package.
-4. A macro or a language region.
-5. A C region and its companion source file.
+4. A macro.
+5. An external function and its companion C file.
 
 Each step down is harder to read, to check, and to test. A concept of the language comes before a concept of a library:
 a test double is a value, and a failure is a nominal type. `@if`, which the standard library defines, counts as a part
@@ -63,12 +63,10 @@ total = (prices : Array[Int]) -> Int { arrays.sum(prices) }
 main = () { print(show(total(arrays.of(3, 9, 4)))) }
 ```
 
-Bad, because a foreign region does what the standard library does:
+Bad, because a C function does what the standard library does:
 
 ```i
---- c pure
-total : (prices : Array[Int]) -> Int = shop_total
---- i
+total : (prices : Array[Int]) -> Int = @extern("shop_total", pure = #True())
 
 main = () { print(show(total(arrays.of(3, 9, 4)))) }
 ```

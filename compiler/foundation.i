@@ -10,12 +10,10 @@ Bool = #True | #False
 #Foreign = ()
 
 #Compiler = (
-	parse   = (text : String, line : Int, column : Int) -> #Syntax,
-	at      = (syntax : #Syntax, line : Int, column : Int) -> #Syntax,
-	compile = (language : String, options : String, text : String) -> #Syntax,
+	parse = (text : String, line : Int, column : Int) -> #Syntax,
+	at    = (syntax : #Syntax, line : Int, column : Int) -> #Syntax,
 )
 
 #Fail = [E](raise = (E) -> Never)
 
---- c pure
-panic : (String) -> Never = i_p_panic
+panic : (String) -> Never = @extern("i_p_panic", pure = #True())

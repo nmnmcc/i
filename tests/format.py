@@ -30,18 +30,13 @@ def layouts():
         expect(title, run("-", source=expected), expected)
     expect("trailing spaces", run("-", source="a = 1   \n   \n"), "a = 1\n")
     expect("BOM", run("-", source="\ufeffa= 1\r\nb=2"), "a = 1\nb = 2\n")
-    expect("region argument", run("-", source="---   markup   a  b  \n x  \n--- i   \n"), "--- markup a  b\n x  \n--- i\n")
     run("--check", "-", source="a=1", status=1)
     run("--check", "-", source="a = 1\n")
 
 
 def scrambled(source):
-    foreign = False
     for line in source.splitlines(keepends=True):
-        if line.startswith("---"):
-            foreign = line.strip() != "--- i"
-            yield line
-        elif foreign or not line.strip():
+        if not line.strip():
             yield line
         elif '"' in line or "//" in line:
             yield "   " + line.strip() + "  \n"

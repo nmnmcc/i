@@ -18,7 +18,7 @@
 	a_constructor_takes_a_set,
 	a_macro_writes_a_function_for_a_type,
 	an_expression_uses_a_name,
-	a_function_is_a_language,
+	a_macro_can_define_several_constants,
 	an_expression_replaces_a_name,
 	syntax_of_another_form_is_a_mistake,
 )
@@ -96,8 +96,8 @@ an_expression_uses_a_name = () {
 }
 
 // A constant in each line: a name, and an expression.
-constants = (_ : String, text : String) <- (_ : #Compiler) -> #Syntax {
-	lines = arrays.indexed(strings.lines(text))
+constants = (..definitions : String) <- (_ : #Compiler) -> #Syntax {
+	lines = arrays.indexed(arrays.of(..definitions))
 	syntax.combine(arrays.map(lines, (line : (Int, String)) -> #Syntax {
 		words = strings.split(line.1, ": ")
 		name = arrays.at(words, 0)
@@ -106,12 +106,9 @@ constants = (_ : String, text : String) <- (_ : #Compiler) -> #Syntax {
 	}))
 }
 
---- constants
-double: 21 * 2
-twice: double * 2
---- i
+@constants("double: 21 * 2", "twice: double * 2")
 
-a_function_is_a_language = () { testing.equal((double, twice), (42, 84)) }
+a_macro_can_define_several_constants = () { testing.equal((double, twice), (42, 84)) }
 
 // 'x' in place of 'it' in an expression.
 with_it = (expression : #Syntax, x : #Syntax) -> #Syntax { syntax.replace(expression, "it", x) }

@@ -43,14 +43,12 @@
 	offset      = Int,
 )
 
---- c pure
-known : (String) -> Bool = i_p_zone
-read_iso : (String) -> Array[Int] = i_p_parse_iso
-write : (Int, String, String) -> String = i_p_format_time
-fields : (Int, String) -> Array[Int] = i_p_calendar
-compose : (Int, Int, Int, Int, Int, Int, Int, String) -> Array[Int] = i_p_instant
+known : (String) -> Bool = @extern("i_p_zone", pure = #True())
+read_iso : (String) -> Array[Int] = @extern("i_p_parse_iso", pure = #True())
+write : (Int, String, String) -> String = @extern("i_p_format_time", pure = #True())
+fields : (Int, String) -> Array[Int] = @extern("i_p_calendar", pure = #True())
+compose : (Int, Int, Int, Int, Int, Int, Int, String) -> Array[Int] = @extern("i_p_instant", pure = #True())
 
---- i
 // parse returns the instant of an ISO 8601 date or date and time. The default offset is UTC.
 parse = (text : String) -> Option[#Instant] {
 	as_instant(read_iso(text))

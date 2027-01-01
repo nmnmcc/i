@@ -50,10 +50,9 @@ Source = #Git | #Directory | #Toolchain
 // overrides, in the order of their names.
 #Manifest = (name = String, dependencies = Array[(String, Source)], overrides = Array[(String, Source)])
 
---- c pure
-document : [N](String, (Array[(String, Json)]) -> Json, (String) <- (..N) -> Never) <- (..N) -> Json = pm_document
+document : [N](String, (Array[(String, Json)]) -> Json, (String) <- (..N) -> Never) <- (..N) -> Json =
+	@extern("pm_document", pure = #True())
 
---- i
 // parse_document reads the tables of a package file. It raises '#Refused' if the text cannot be read.
 parse_document = (text : String, file : String) <- (_ : #Fail[#Refused]) -> Json {
 	document(text, (items) { maps.from_array(items) }, (message) {

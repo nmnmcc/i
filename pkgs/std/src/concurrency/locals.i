@@ -16,12 +16,10 @@
 	run = [B, N](A, () <- (..N) -> B) <- (..N) -> B,
 )
 
---- c pure
-scoped : (Any) -> Any = i_p_scoped
-value_of : [A](Any) -> A = i_p_value_of
-run_with_value : [B, M](Any, Any, () <- (..M) -> B) <- (..M) -> B = i_p_run_with_value
+scoped : (Any) -> Any = @extern("i_p_scoped", pure = #True())
+value_of : [A](Any) -> A = @extern("i_p_value_of", pure = #True())
+run_with_value : [B, M](Any, Any, () <- (..M) -> B) <- (..M) -> B = @extern("i_p_run_with_value", pure = #True())
 
---- i
 // new makes an independent value. Only the two operations of the same type can use its key.
 new = [A](initial : A) -> #Local[A] {
 	key = scoped(initial)

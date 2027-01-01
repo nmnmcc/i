@@ -27,14 +27,13 @@
 	cancellable,
 )
 
---- c pure
-open_scope : [A, N](((() -> ()) -> (), (() -> (), () -> ()) -> (Bool) -> ()) <- (..N) -> A) <- (..N) -> A = i_p_open_scope
-pass_on : [N]((() -> ()) -> (), () <- (..N) -> ()) <- (..N) -> () = i_p_pass_on
-protect : [A, N, M](() <- (..N) -> A, () <- (..M) -> ()) <- (..N, ..M) -> A = i_p_protect
-shield : [A, N](() <- (..N) -> A) <- (..N) -> A = i_p_shield
-unshield : [A, N](() <- (..N) -> A) <- (..N) -> A = i_p_unshield
+open_scope : [A, N](((() -> ()) -> (), (() -> (), () -> ()) -> (Bool) -> ()) <- (..N) -> A) <- (..N) -> A =
+	@extern("i_p_open_scope", pure = #True())
 
---- i
+pass_on : [N]((() -> ()) -> (), () <- (..N) -> ()) <- (..N) -> () = @extern("i_p_pass_on", pure = #True())
+protect : [A, N, M](() <- (..N) -> A, () <- (..M) -> ()) <- (..N, ..M) -> A = @extern("i_p_protect", pure = #True())
+shield : [A, N](() <- (..N) -> A) <- (..N) -> A = @extern("i_p_shield", pure = #True())
+unshield : [A, N](() <- (..N) -> A) <- (..N) -> A = @extern("i_p_unshield", pure = #True())
 
 // A #Scope holds what outlives the function that made it, until the function that was given to 'run' ends. A function
 // that needs '#Scope' leaves something there.

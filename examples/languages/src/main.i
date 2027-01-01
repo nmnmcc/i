@@ -1,24 +1,28 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Uses two languages that other modules of the project define, each as a function.
+// Two macros define a state machine and a function that writes a letter.
 
 (
 	(machine) = languages/machines,
 	(template) = languages/text,
 )
 
---- machine Door
-Closed open   Open
-Open   close  Closed
-Closed lock   Locked
-Locked unlock Closed
+@machine(
+	"Door",
+	"Closed open   Open",
+	"Open   close  Closed",
+	"Closed lock   Locked",
+	"Locked unlock Closed",
+)
 
---- template letter(name : String, door : Door)
-Dear {{ name }},
+@template(
+	"letter(name : String, door : Door)",
+	"Dear {{ name }},",
+	"",
+	"the door is {{ state(door) }}. It has {{ show(strings.length(state(door))) }} letters.",
+	"",
+)
 
-the door is {{ state(door) }}. It has {{ show(strings.length(state(door))) }} letters.
-
---- i
 // state returns the word for the state of a door.
 state : (Door) -> String =
 	  (#Open()) { "open" }

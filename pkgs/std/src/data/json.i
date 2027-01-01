@@ -28,12 +28,12 @@
 	kind,
 )
 
---- c pure
-read : (String, Json, (Array[String], Array[Json]) -> Json, (String, Int, Int) <- (#Fail[#InvalidJson]) -> Never) <- (#Fail[#InvalidJson]) -> Json = i_p_json_read
-quote : (String) -> String = i_p_json_quote
-float_text : (Float) -> String = i_p_json_float
+read : (String, Json, (Array[String], Array[Json]) -> Json, (String, Int, Int) <- (#Fail[#InvalidJson]) -> Never) <- (#Fail[#InvalidJson]) -> Json =
+	@extern("i_p_json_read", pure = #True())
 
---- i
+quote : (String) -> String = @extern("i_p_json_quote", pure = #True())
+float_text : (Float) -> String = @extern("i_p_json_float", pure = #True())
+
 // Json is a value of JSON. The value of an object is a map, so '==' compares objects by their members, whatever their
 // order.
 Json = #Null | Bool | Int | Float | String | Array[Json] | #Map[String, Json]

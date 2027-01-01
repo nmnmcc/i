@@ -116,10 +116,6 @@ static void mention(File *f, Mention m) {
     Text name = m.name, dot = strchr(name, '.');
     Text line = line_at(f, p.line);
     if (*advance(line, p.column - 1) == '@') p.column++;
-    if (!strncmp(line, "---", 3)) {
-        int start = 3 + strspn(line + 3, " \t");
-        if (!strncmp(line + start, name, strlen(name))) p.column = start + 1;
-    }
     if (dot) {
         Text prefix = copy(name, dot - name);
         Node *a = alias(f, prefix);
@@ -170,7 +166,7 @@ static void walk(File *f, Node *x) {
         bool defined = target && target->generated && at(target).line == at(x).line;
         record(f, at(x), x->name, defined ? target : NULL, x, VARIABLE, defined);
     }
-    if (x->form == FOREIGN) record(f, at(x), x->name, NULL, x, FUNCTION_NAME, false);
+    if (x->form == FOREIGN) record(f, at(x), "extern", NULL, x, FUNCTION_NAME, false);
     if (x->form == VAR && x->name && x->name[0] == '_' && x->name[1]) record(f, at(x), x->name, x, x, PARAMETER, true);
     if (x->form == NAMED && !x->binding && x->name)
         record(f, at(x), same(x->token.text, "ByteSequence") ? x->token.text : x->name, NULL, x, TYPE_NAME, false);

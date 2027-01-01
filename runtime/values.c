@@ -392,7 +392,7 @@ static const Shape *shape_of(int32_t constructor, const char *name, int32_t posi
             return s;
         }
 
-    // A C region can supply the name of a constructor.
+    // A C function can supply the name of a constructor.
     for (int i = 0; constructor && !known && i < PLACES; i++)
         for (Shape *s = shapes[i]; s && !known; s = s->next)
             if (s->constructor == constructor) known = s;

@@ -22,7 +22,7 @@ struct Piece {
 
 typedef struct {
     Piece *first, *last, *align;
-    Text raw, comment, text;
+    Text comment, text;
     int indent, pad, closes, gap;
     bool named, moved;
 } Line;
@@ -307,48 +307,39 @@ static void lines_of(Lines *lines, Piece *begin, Piece *end) {
 }
 
 // Attach comments and blank lines to the next token before moving anything.
-// A divider and every line of a foreign region stand outside this layout.
 static Lines layout(Tokens tokens, Module *m) {
     Lines lines = {0};
     Piece *pieces = alloc(sizeof(Piece) * tokens.len);
-    bool first = true;
+    Piece *begin = alloc(sizeof(Piece)), *last = begin;
+    Notes above = {0};
     int previous = 0;
-    for (int i = 0; i < tokens.len;) {
-        Piece *begin = alloc(sizeof(Piece)), *last = begin;
-        Notes above = {0};
-        for (;; i++) {
-            Token t = tokens.items[i];
-            bool blank = t.at.line > previous + 1;
-            bool starts = t.at.line != previous;
-            previous = t.at.line;
-            if (t.kind == COMMENT) {
-                if (starts)
-                    push(above, ((Note) {t.text, blank}));
-                else
-                    last->after = t.text;
-                continue;
-            }
-            Piece *p = &pieces[i];
-            p->above = above;
-            above = (Notes) {0};
-            p->blank = blank;
-            p->starts = starts;
-            link_pieces(last, p);
-            if (t.kind == RAW || t.kind == END) {
-                if (last != begin) {
-                    reflow(begin, p, first && m->imports.len, first && m->exports.len);
-                    first = false;
-                }
-                lines_of(&lines, begin, p);
-                if (t.kind == RAW) new_line(&lines, (Line) {.raw = t.text});
-                i++;
-                break;
-            }
-            p->text = t.text;
-            p->kind = t.kind;
-            if (t.close) p->close = &pieces[t.close];
-            last = p;
+    each (i, tokens) {
+        Token t = tokens.items[i];
+        bool blank = t.at.line > previous + 1;
+        bool starts = t.at.line != previous;
+        previous = t.at.line;
+        if (t.kind == COMMENT) {
+            if (starts)
+                push(above, ((Note) {t.text, blank}));
+            else
+                last->after = t.text;
+            continue;
         }
+        Piece *p = &pieces[i];
+        p->above = above;
+        above = (Notes) {0};
+        p->blank = blank;
+        p->starts = starts;
+        link_pieces(last, p);
+        if (t.kind == END) {
+            if (last != begin) reflow(begin, p, m->imports.len, m->exports.len);
+            lines_of(&lines, begin, p);
+            break;
+        }
+        p->text = t.text;
+        p->kind = t.kind;
+        if (t.close) p->close = &pieces[t.close];
+        last = p;
     }
     return lines;
 }
@@ -385,7 +376,6 @@ static void indent(Lines lines) {
     Piece *previous = NULL;
     each (i, lines) {
         Line *line = &lines.items[i];
-        if (line->raw) previous = NULL;
         if (!line->first) continue;
         Piece *first = line->first, *end = line->last->next;
         for (Piece *p = first; p != end; p = p->next) p->line = i;
@@ -533,8 +523,7 @@ static void comments(Lines lines) {
             line->indent = indentation;
             line->pad = pad;
             line->text = line->comment;
-        } else if (line->raw)
-            indentation = pad = 0;
+        }
     }
     for (int i = 0; i < lines.len;) {
         Line *line = &lines.items[i];
@@ -561,19 +550,15 @@ static Text render(Lines lines) {
     bool blank = false, opened = false;
     each (i, lines) {
         Line *line = &lines.items[i];
-        if (!line->text && !line->raw) {
+        if (!line->text) {
             blank = true;
             continue;
         }
         if (result.len && blank && !opened && !closes(line->first)) writef(&result, "\n");
         blank = false;
         opened = opens(line->last);
-        if (line->raw)
-            writef(&result, "%s\n", line->raw);
-        else {
-            for (int n = 0; n < line->indent; n++) writef(&result, "\t");
-            writef(&result, "%*s%s\n", line->pad, "", line->text);
-        }
+        for (int n = 0; n < line->indent; n++) writef(&result, "\t");
+        writef(&result, "%*s%s\n", line->pad, "", line->text);
     }
     return result.data ? result.data : "";
 }
@@ -581,7 +566,7 @@ static Text render(Lines lines) {
 // Parse both texts. Apart from import order and optional separators, their
 // tokens, statement boundaries, comments and verbatim lines must agree.
 typedef struct {
-    Names code, imports, comments, foreign;
+    Names code, imports, comments;
     Tokens written;
     Module module;
 } Document;
@@ -607,7 +592,6 @@ static Document read_document(Text file, Text source) {
     each (i, d.written) {
         Token t = d.written.items[i];
         if (t.kind == COMMENT) push(d.comments, t.text);
-        if (t.kind == RAW) push(d.foreign, t.text);
     }
     sort(d.comments);
     each (i, d.module.imports) {
@@ -642,7 +626,7 @@ Text format_source(Text file, Text source) {
     if (same(result, source)) return source;
     Document after = read_document(file, result);
     if (!equal(before.code, after.code) || !equal(before.imports, after.imports) ||
-        !equal(before.comments, after.comments) || !equal(before.foreign, after.foreign))
+        !equal(before.comments, after.comments))
         error((Place) {file, 1, 1}, "3.4", "Formatting would change the meaning of this file.");
     return result;
 }

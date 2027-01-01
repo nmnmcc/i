@@ -21,11 +21,9 @@
 	to_lcov,
 )
 
---- c
-source_files : () -> Array[String] = i_p_covered_files
-lines_of : (file : String, has_run : Bool) -> Array[Int] = i_p_covered_lines
+source_files : () -> Array[String] = @extern("i_p_covered_files")
+lines_of : (file : String, has_run : Bool) -> Array[Int] = @extern("i_p_covered_lines")
 
---- i
 // Covered is a file of the package, with the line of each statement that has run and of each that has not.
 Covered = (file = String, reached = Array[Int], missed = Array[Int])
 

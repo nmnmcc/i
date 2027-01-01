@@ -19,10 +19,8 @@
 
 attempt = [A, E, N](body : ((E) -> Never) <- (..N) -> A) -> Result[A, E] { handle(body, #Ok, #Error) }
 
---- c pure
-handle : [A, E, B, N](body : ((E) -> Never) <- (..N) -> A, success : (A) -> B, failure : (E) -> B) <- (..N) -> B = i_p_handle
-
---- i
+handle : [A, E, B, N](body : ((E) -> Never) <- (..N) -> A, success : (A) -> B, failure : (E) -> B) <- (..N) -> B =
+	@extern("i_p_handle", pure = #True())
 
 // raise raises 'error' with the '#Fail' service of the caller, so it does not return.
 raise = [E](error : E) <- (fail : #Fail[E]) -> Never {

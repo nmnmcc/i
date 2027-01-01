@@ -206,6 +206,8 @@ static bool header(Offers *out) {
 static void names(Offers *out) {
     Context c = out->context;
     File *f = c.file;
+    if (same(token_at(f, c.before).text, "@") && same(token_at(f, c.before - 1).text, "="))
+        offer(out, "extern", 3, NULL, NULL, NULL, 1);
     if (c.fn && !c.type) arguments(out, c.fn);
     each (i, f->uses) {
         Use *use = &f->uses.items[i];

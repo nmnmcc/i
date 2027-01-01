@@ -59,10 +59,8 @@
 // #InvalidSchedule says why an expression describes no schedule.
 #InvalidSchedule = (message = String)
 
---- c pure
-following : (Array[Int], Bool, Bool, Int, String) -> Int = i_p_following
+following : (Array[Int], Bool, Bool, Int, String) -> Int = @extern("i_p_following", pure = #True())
 
---- i
 months = arrays.of("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")
 
 weekdays = arrays.of("sun", "mon", "tue", "wed", "thu", "fri", "sat")
