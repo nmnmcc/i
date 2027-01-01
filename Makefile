@@ -200,12 +200,8 @@ bin/i: $(COMPILER) bin/libssl.a bin/libnghttp2.a bin/libi.a bin/libexpand.a bin/
 	$(CC) $(LDFLAGS) $(CFLAGS) $(COMPILER) bin/toml.o $(CRYPTO) -lm -o $@.tmp
 	mv -f $@.tmp $@
 
-bin/assertions bin/style bin/relations: bin/%: tests/%.c $(filter-out bin/compiler/main.o,$(COMPILER)) bin/toml.o bin/libcrypto.a
+bin/assertions bin/style bin/relations bin/reference: bin/%: tests/%.c $(filter-out bin/compiler/main.o,$(COMPILER)) bin/toml.o bin/libcrypto.a
 	$(CC) $(FLAGS) $(LDFLAGS) -Icompiler/native $< $(filter-out bin/compiler/main.o,$(COMPILER)) bin/toml.o $(CRYPTO) -lm -o $@.tmp
-	mv -f $@.tmp $@
-
-bin/reference: tests/frontend.c bin/compiler/scan.o bin/compiler/memory.o bin/compiler/parse.o bin/compiler/substitution.o
-	$(CC) $(FLAGS) $(LDFLAGS) -Icompiler/native $^ -o $@.tmp
 	mv -f $@.tmp $@
 
 bin/index: tests/index.c bin/editor/index.o bin/editor/protocol.o bin/editor/workspace.o $(filter-out bin/compiler/main.o,$(COMPILER)) bin/toml.o bin/cjson.o bin/libcrypto.a

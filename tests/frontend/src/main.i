@@ -4,6 +4,9 @@
 
 (
 	(#Place) = compiler/core,
+	compiler/faults,
+	compiler/modules,
+	compiler/packages,
 	compiler/parser,
 	compiler/source,
 	(#Node, #SourceFile) = compiler/syntax,
@@ -75,12 +78,52 @@ inspect = (mode : String, text : String) -> String {
 	 }
 }
 
+graph = (mode : String, path : String) <- (process : #Process) -> String {
+	layout = packages.open(path, paths.join(options.or_panic(process.variable("I_TOOLCHAIN")), "pkgs"))
+	modules.run(layout, () {
+		(_, errors) = faults.run(() {
+			faults.attempt(() {
+				modules.load(path, mode != "load")
+				@if(mode == "runner" && faults.count() == 0, {
+					_ = modules.runner()
+					()
+				}, ())
+			}, () { () })
+		})
+		rows = coroutines.collect((emit : (String) -> ()) {
+			project = layout.project |> (#Some(pkg)) { pkg.name } & (#None()) { "-" }
+			entry = modules.main() |> (#Some(m)) { m.path } & (#None()) { "-" }
+			emit("project " <> project <> " " <> entry)
+			arrays.each(modules.tests(), (m) { emit("test " <> m.path) })
+			arrays.each(modules.order(), (m) {
+				imports = arrays.map(m.tree.imports, (item) { " " <> item.path })
+				fields = arrays.of("module", m.path, m.file, flag(m.damaged), show(arrays.length(m.tree.body.parts)), show(arrays.length(m.tree.exports)))
+				emit(strings.join(fields, " ") <> strings.concat(imports))
+				@if(m.path == "std/$runner", tree(m.tree.body, emit), ())
+			})
+			ordered = arrays.sort_by(errors, (fault) {
+				at = options.or_panic(fault.at)
+				(modules.module(at.file).file, at.line, at.column)
+			})
+			arrays.each(ordered, (fault) {
+				at = options.or_panic(fault.at)
+				emit("error " <> modules.module(at.file).file <> " " <> fault.rule <> " " <> place(at) <> " " <> fault.message)
+			})
+		})
+		strings.join(rows, "\n")
+	})
+}
+
 main = () <- (process : #Process, files : #Files) {
 	args = process.arguments()
 	mode = arrays.at(args, 0)
 	arrays.each(arrays.skip(args, 1), (path) {
-		data = files.read_bytes(path)
-		catch(() { inspect(mode, source.decode(0, data)) })
+		catch(() {
+			@if(mode == "load" || mode == "all" || mode == "runner", graph(mode, path), {
+				data = packages.file(() { files.read_bytes(path) })
+				inspect(mode, source.decode(0, data))
+			})
+		})
 		|> (#Ok(result)) { print(result) }
 		 & (#Error(fault)) {
 			print(fault.rule <> " " <> place(options.or_panic(fault.at)) <> " " <> fault.message)

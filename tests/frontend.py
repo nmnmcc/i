@@ -46,9 +46,41 @@ def files(directory):
         yield path
 
 
+def projects(directory):
+    yield from (Path("compiler"), Path("tools/pm"), Path("tests/frontend"))
+    yield from sorted(Path("pkgs").glob("*/i.toml"))
+    yield from sorted(path.parent for path in Path("examples").glob("*/i.toml"))
+    yield from sorted(Path("tests/run").glob("*.i"))
+    for index, (_, program) in enumerate(cases()):
+        if "//module " in program:
+            root, _ = sources(directory / str(index), program, False)
+            yield root
+    # Exercise directory traversal, cycle detection, recovery and direct dependencies.
+    src = directory / "tree/src"
+    src.mkdir(parents=True)
+    (src.parent / "i.toml").write_text('name = "tree"\n')
+    (src / "main.i").write_text("main = () { () }\n")
+    (src / "back").symlink_to(src)
+    (src / "alias.i").symlink_to(src / "main.i")
+    (src / ".hidden.i").write_text("a = ;")
+    (src / "extra.i").write_text("one = 1\nbad = ;\ntwo = 2\nunfinished = f(\nlast = 3")
+    yield src.parent
+    for name, requirements in (("one", ("two",)), ("two", ("three",)), ("three", ())):
+        project = directory / name
+        (project / "src").mkdir(parents=True)
+        manifest = f'name = "{name}"\n[dependencies]\n'
+        for other in requirements:
+            manifest += f'{other} = {{ path = "../{other}" }}\n'
+        (project / "i.toml").write_text(manifest)
+    (directory / "one/src/main.i").write_text("(two/lib, three/lib)\nmain = () { () }")
+    (directory / "two/src/lib.i").write_text("(three/lib)\na = lib.b")
+    (directory / "three/src/lib.i").write_text("(b)\nb = 1")
+    yield directory / "one"
+
+
 def run(tool, mode, paths):
     result = subprocess.run([tool, mode, *paths], capture_output=True, timeout=120,
-                            env=dict(os.environ, I_LEAKS="1"))
+                            env=dict(os.environ, I_LEAKS="1", I_TOOLCHAIN=str(Path.cwd())))
     assert not result.returncode, (tool, mode, paths[0], result.stderr)
     if tool != seed:
         assert result.stderr == b"leaks: 0\n", result.stderr
@@ -79,3 +111,7 @@ with TemporaryDirectory(prefix="i-front-") as work:
         for index in range(0, len(paths), 80):
             compare(root / "frontend", mode, paths[index:index + 80])
     print(f"Compared tokens, trees and diagnostics for {len(paths)} inputs in five modes")
+    inputs = list(projects(root))
+    for mode in ("load", "all", "runner"):
+        compare(root / "frontend", mode, inputs)
+    print(f"Compared module graphs and test runners for {len(inputs)} inputs")

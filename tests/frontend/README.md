@@ -1,7 +1,7 @@
 # Comparing the front ends
 
-From the repository root, run `make -j8 bin/i bin/reference` and then `python3 tests/frontend.py`.
-The [test](../frontend.py) builds this project, runs it and the [C reference](../frontend.c) on the same
+From the repository root, run `make -j8 bin/i bin/pm bin/reference` and then `python3 tests/frontend.py`.
+The [test](../frontend.py) builds this project, runs it and the [C reference](../reference.c) on the same
 files, and compares their output byte for byte. A difference in a batch triggers a search for the
 smallest failing input in it.
 
@@ -14,3 +14,9 @@ gives the number of parts, needs and type arguments and the presence of an annot
 default. The `statements` mode reads a fragment as a macro would. In every mode, a rejected input
 produces the rule, position and message of the first error. The comparison includes files with
 invalid bytes and expressions that exceed the nesting limit.
+
+The `load` mode follows imports from the main module of a program. The `all` mode also includes
+test modules and unreferenced files. The `runner` mode builds the test entry point. Compare module
+paths, dependency order, test selection, the generated entry tree, and diagnostics in source order.
+The [test projects](../frontend.py) include an indirect dependency and a symbolic link to an
+ancestor directory.

@@ -80,9 +80,50 @@ static void inspect(Text mode, Text file) {
     }
 }
 
+static int by_source(const void *a, const void *b) {
+    const Problem *x = a, *y = b;
+    int order = strcmp(x->place.file, y->place.file);
+    if (order) return order;
+    if (x->place.line != y->place.line) return x->place.line - y->place.line;
+    return x->place.column - y->place.column;
+}
+
+static void graph(Text mode, Text path) {
+    Program *p = alloc(sizeof *p);
+    p->library = fmt("%s/pkgs", installation());
+    problems = &p->errors;
+    GUARD(
+        {
+            load(p, path, !same(mode, "load"));
+            if (same(mode, "runner") && !p->errors.len) tests(p);
+        },
+        (void) 0);
+    problems = NULL;
+    printf("project %s %s\n", p->project ? p->project->name : "-", p->main ? p->main->path : "-");
+    each (i, p->tests) printf("test %s\n", p->tests.items[i]->path);
+    each (i, p->order) {
+        Module *m = p->order.items[i];
+        printf("module %s %s %d %d %d", m->path, m->file, m->damaged, m->body->parts.len, m->exports.len);
+        each (n, m->imports) {
+            Import im = m->imports.items[n];
+            printf(" %s", im.module ? im.module->path : im.path);
+        }
+        putchar('\n');
+        if (m == p->runner) tree(m->body);
+    }
+    if (p->errors.len > 1) qsort(p->errors.items, p->errors.len, sizeof(Problem), by_source);
+    each (i, p->errors) {
+        Problem e = p->errors.items[i];
+        printf("error %s %s %d %d %s\n", e.place.file, e.rule, e.place.line, e.place.column, e.message);
+    }
+}
+
 int main(int argc, char **argv) {
     for (int i = 2; i < argc; i++) {
-        inspect(argv[1], argv[i]);
+        if (same(argv[1], "load") || same(argv[1], "all") || same(argv[1], "runner"))
+            graph(argv[1], argv[i]);
+        else
+            inspect(argv[1], argv[i]);
         report = NULL;
         documents = NULL;
         reset();

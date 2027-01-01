@@ -96,10 +96,11 @@ format its examples, and check the doc comments of the modules.
 
 ## Next
 
-**A compiler written in i.** The [scanner](compiler/src/tokens.i) and [parser](compiler/src/parser.i)
-run alongside the C compiler in the [front-end tests](tests/frontend). Compare the module graph and
-name resolution next, then type checking and macro expansion. Use the [core language](compiler/src/core.i) and the output of `i core`
-to check those decisions before moving code generation and the command line to i. Finish by building
+**A compiler written in i.** The [scanner](compiler/src/tokens.i), [parser](compiler/src/parser.i)
+and [module loader](compiler/src/modules.i) run alongside the C compiler in the
+[front-end tests](tests/frontend). Compare name resolution next, then type checking and macro
+expansion. Use the [core language](compiler/src/core.i) and the output of `i core` to check those
+decisions before moving code generation and the command line to i. Finish by building
 the compiler with itself twice, comparing its output and running the suite with the result.
 
 ## Later

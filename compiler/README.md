@@ -63,7 +63,13 @@ The [parser](src/parser.i) reads a whole module or the statements that a macro p
 same fields for keys, defaults and spreads. It keeps the spelling and source position of each operator
 when it expands a pipe into a call.
 
-Run `bin/i test compiler` for unit tests. The [comparison program](../tests/frontend) exercises
+The [project loader](src/packages.i) calls the [package manager](../tools/pm) as a library.
+The [module loader](src/modules.i) assigns a file number on the first visit and records the module
+in dependency order after visiting its imports. A second visit before that point means an import
+cycle. The standard library comes first even when a use of a name from the prelude loads another
+module late in the compilation.
+
+Run `make -j8` to build the compiler and package manager, then `bin/i test compiler` for unit tests. The [comparison program](../tests/frontend) exercises
 both front ends on whole projects, including its own source. The command line still uses the C front end.
 
 ## Layout
