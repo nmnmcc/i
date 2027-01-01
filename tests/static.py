@@ -150,6 +150,9 @@ arrays.of(5, 6)
         assert out == expected and err == "leaks: 0\n", (out, err)
         if sys.platform == "darwin":
             libs, _ = invoke("otool", "-L", binary)
+            if command == "publish":
+                symbols, _ = invoke("nm", "-pa", binary)
+                assert " OSO " not in symbols, "Published program refers to debug objects."
         elif shutil.which("readelf"):
             libs, _ = invoke("readelf", "-d", binary)
             if command == "publish":

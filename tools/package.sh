@@ -19,8 +19,14 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 echo "Building i $(cat VERSION) for $build..."
 make -s -j"${JOBS:-8}" install DESTDIR="$work" PREFIX=/i
+bin=$work/i/lib/i/bin
+# Keep the checkout's debug information out of both the tools and the objects
+# that will be linked into programs. The package manager is already published.
 if [[ $build = linux-* ]]; then
-    strip "$work/i/lib/i/bin/i" "$work/i/lib/i/bin/ilsp"
+    strip "$bin/i" "$bin/ilsp"
+    strip -S "$bin/libi.a" "$bin/libexpand.a"
+else
+    /usr/bin/strip -S "$bin/i" "$bin/ilsp" "$bin/libi.a" "$bin/libexpand.a"
 fi
 cp VERSION "$work/i/"
 cp install.sh VERSION "$out/"

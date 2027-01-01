@@ -34,6 +34,9 @@ with tarfile.open(release / f"i-{platform}.tar.gz") as archive:
             licenses += ["GLIBC-COPYRIGHT", "LGPL-2.1"]
     for file in ["LICENSE", "RUNTIME-EXCEPTION", *licenses]:
         assert archive.getmember(prefix + file).size > 0, file
+    for name in ("i", "ilsp", "pm", "libi.a", "libexpand.a"):
+        data = archive.extractfile(prefix + "bin/" + name).read()
+        assert (str(root) + "/").encode() not in data, f"{name} contains the build directory"
 
 with tempfile.TemporaryDirectory() as mirror:
     subprocess.run([root / "tools/mirror.sh", release, mirror, platform], check=True)

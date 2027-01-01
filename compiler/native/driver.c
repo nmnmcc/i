@@ -298,7 +298,7 @@ static int build(Program *program, Text root, Build mode) {
     push(compile, fmt("%s/bin/libcrypto.a", root));
 #ifdef __APPLE__
     push(compile, "-Wl,-dead_strip,-dead_strip_dylibs,-adhoc_codesign");
-    if (mode == PUBLISHED) push(compile, "-Wl,-x");
+    if (mode == PUBLISHED) push(compile, "-Wl,-S,-x");
 #else
 #ifdef I_STATIC_LIBC
     bool system = program->libraries.len != 0;
