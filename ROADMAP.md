@@ -98,9 +98,10 @@ format its examples, and check the doc comments of the modules.
 
 **A compiler written in i.** The [scanner](compiler/src/tokens.i), [parser](compiler/src/parser.i),
 [module loader](compiler/src/modules.i), [resolver](compiler/src/resolution.i),
-[type algebra](compiler/src/algebra.i), [type checker](compiler/src/checking.i) and
-[core printer](compiler/src/core/write.i) run alongside the C compiler in the [front-end tests](tests/frontend).
-Compare the generated C next. Use the emitter to run compile-time calls and move the command line to i.
+[type algebra](compiler/src/algebra.i), [type checker](compiler/src/checking.i),
+[core printer](compiler/src/core/write.i) and [C emitter](compiler/src/emission.i) run alongside the
+C compiler in the [comparison tests](tests/frontend). The comparison tool reproduces its own C.
+Move the build driver, compile-time evaluation and the command line to i next.
 Finish by building the compiler with itself twice, comparing its output and running the suite with the result.
 
 ## Later

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Print the observations that the two front ends must agree on. Keep file paths out of the comparison.
+// Print the observations that the two compilers must agree on.
 
 (
 	compiler/analysis,
@@ -9,6 +9,7 @@
 	(#Place) = compiler/core,
 	compiler/core/write,
 	compiler/coverage,
+	compiler/emission,
 	compiler/faults,
 	compiler/modules,
 	compiler/packages,
@@ -147,10 +148,11 @@ decisions = (x : #Node, emit : (String) -> ()) <- (pass : typing.#Typing, _ : #B
 graph = (mode : String, path : String) <- (process : #Process, defs : #Bindings, _ : typing.#Typing) -> String {
 	layout = packages.open(path, paths.join(options.or_panic(process.variable("I_TOOLCHAIN")), "pkgs"))
 	modules.run(layout, () {
-		points = @if(mode == "details", #Some(coverage.create()), #None())
+		generate = mode == "emit" || mode == "coverage"
+		points = @if(mode == "details" || mode == "coverage", #Some(coverage.create()), #None())
 		(_, errors) = faults.run(() {
 			faults.attempt(() {
-				@if(mode == "types" || mode == "details" || mode == "core", {
+				@if(mode == "types" || mode == "details" || mode == "core" || generate, {
 					analysis.analyze(path, #False(), #False(), ((_, x, _)) { panic("Unexpected macro " <> x.name) }, points)
 				}, modules.load(path, mode == "all" || mode == "runner"))
 				@if(mode == "resolve", {
@@ -166,7 +168,10 @@ graph = (mode : String, path : String) <- (process : #Process, defs : #Bindings,
 				}, ())
 			}, () { () })
 		})
-		@if(mode == "core" && arrays.is_empty(errors), write.program(), {
+		@if(generate && arrays.is_empty(errors), {
+			code = emission.emit(points = points).source
+			strings.take(code, strings.length(code) - 1)
+		}, @if(mode == "core" && arrays.is_empty(errors), write.program(), {
 			rows = coroutines.collect((emit : (String) -> ()) {
 				project = layout.project |> (#Some(pkg)) { pkg.name } & (#None()) { "-" }
 				entry = modules.main() |> (#Some(m)) { m.path } & (#None()) { "-" }
@@ -201,7 +206,7 @@ graph = (mode : String, path : String) <- (process : #Process, defs : #Bindings,
 				})
 			})
 			strings.join(rows, "\n")
-		})
+		}))
 	})
 }
 
@@ -211,10 +216,14 @@ main = () <- (process : #Process, files : #Files) {
 	@if(mode == "relations", relations.run(), ())
 	arrays.each(arrays.skip(args, 1), (path) {
 		catch(() {
-			@if(mode == "load" || mode == "all" || mode == "runner" || mode == "resolve" || mode == "types" || mode == "details" || mode == "core", graph(mode, path) <- (bindings.create(), typing.create()), {
+			mode
+			|> (_ : "load" | "all" | "runner" | "resolve" | "types" | "details" | "core" | "emit" | "coverage") {
+				graph(mode, path) <- (bindings.create(), typing.create())
+			}
+			 & (_) {
 				data = packages.file(() { files.read_bytes(path) })
 				inspect(mode, source.decode(0, data))
-			})
+			 }
 		})
 		|> (#Ok(result)) { print(result) }
 		 & (#Error(fault)) {

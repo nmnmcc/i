@@ -97,9 +97,15 @@ run during initialization. It distinguishes a direct call from a use of a functi
 description of the checked program. [Coverage](src/coverage.i) numbers the original statements before
 expansion so that copies of a branch report hits at the same source position.
 
+The [emitter](src/emission.i) places immutable objects before function bodies. It selects
+[entry points](src/emit/entries.i) for known layouts, writes [closures](src/emit/closures.i) and
+their captures, and transfers ownership of arguments before [tail calls](src/emit/calls.i).
+The output includes the list of external declarations for Clang to check.
+
 Run `make -j8` to build the compiler and package manager, then `bin/i test compiler` for unit tests.
-The [comparison program](../tests/frontend) exercises
-both front ends on whole projects, including its own source. The command line still uses the C front end.
+The [comparison program](../tests/frontend) compares both compilers on whole projects. It includes
+the emitter itself, so it can reproduce its own C translation unit. The installed command still uses
+the C compiler.
 
 ## Layout
 

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Compare the two front ends on the repository, the specification and incomplete input."""
+"""Compare the two compilers on the repository, specification and incomplete input."""
 
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -146,12 +146,16 @@ with TemporaryDirectory(prefix="i-front-") as work:
         template.write_text(r'main = () { print(show(`"\u{41}\n")) }')
         targets = [Path("tests/frontend"), template, *(p for p in checked_programs() if p != Path("compiler"))]
         for target in targets:
-            checks.append(pool.submit(compare, root / "frontend", "core", [target]))
+            for mode in ("core", "emit"):
+                checks.append(pool.submit(compare, root / "frontend", mode, [target]))
+        for project in ("examples/tour", "examples/interop", "tests/run/hello.i"):
+            checks.append(pool.submit(compare, root / "frontend", "coverage", [Path(project)]))
         for check in checks:
             check.result()
     print(f"Compared references, types and diagnostics for {len(programs)} programs")
     print("Compared local types, numeric operations, exhaustiveness and coverage points")
-    print("Compared core programs for the comparison tool, examples and run tests")
+    print("Compared core and C output for the comparison tool, examples and run tests")
+    print("Compared instrumented C for coverage builds")
     for batch in relations.models():
         relations.run(batch, [root / "frontend", "relations"])
     print("Checked type relations and normalization against the finite models")

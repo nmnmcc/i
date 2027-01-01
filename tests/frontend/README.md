@@ -1,4 +1,4 @@
-# Comparing the front ends
+# Comparing the two compilers
 
 From the repository root, run `make -j8 bin/i bin/pm bin/reference` and then `python3 tests/frontend.py`.
 The [test](../frontend.py) builds this project, runs it and the [C reference](../reference.c) on the same
@@ -42,6 +42,10 @@ The `core` mode compares the portable [core program](../../compiler/src/core.i) 
 including reachable definitions, constructor numbers, tests of recursive types, symbols and source
 locations. The inputs include the comparison program itself and a quoted string with an escape
 whose original spelling must survive expansion.
+
+The `emit` mode compares the complete C translation unit. The comparison program imports the
+emitter and can generate its own C. The `coverage` mode compares instrumented translation units.
+Both comparisons include the declarations, static data, function bodies and the entry point.
 
 The `relations` mode reads the questions from [relations.py](../relations.py) on standard input.
 The generator enumerates finite sets of values and closes recursive constructors over all possible

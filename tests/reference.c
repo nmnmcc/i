@@ -148,8 +148,13 @@ static void decisions(Node *x) {
 static void graph(Text mode, Text path) {
     Program *p = alloc(sizeof *p);
     p->library = fmt("%s/pkgs", installation());
-    p->coverage = same(mode, "details");
-    if (same(mode, "types") || same(mode, "details") || same(mode, "core")) {
+    p->coverage = same(mode, "details") || same(mode, "coverage");
+    if (same(mode, "emit") || same(mode, "coverage")) {
+        if (analyze(p, path, false, false)) {
+            emit(p, stdout);
+            return;
+        }
+    } else if (same(mode, "types") || same(mode, "details") || same(mode, "core")) {
         if (analyze(p, path, false, false) && same(mode, "core")) {
             core(p, stdout);
             return;
@@ -203,7 +208,8 @@ static void graph(Text mode, Text path) {
 int main(int argc, char **argv) {
     for (int i = 2; i < argc; i++) {
         if (same(argv[1], "load") || same(argv[1], "all") || same(argv[1], "runner") || same(argv[1], "resolve") ||
-            same(argv[1], "types") || same(argv[1], "details") || same(argv[1], "core"))
+            same(argv[1], "types") || same(argv[1], "details") || same(argv[1], "core") || same(argv[1], "emit") ||
+            same(argv[1], "coverage"))
             graph(argv[1], argv[i]);
         else
             inspect(argv[1], argv[i]);

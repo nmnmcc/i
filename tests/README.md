@@ -19,10 +19,10 @@ export PKG_CONFIG_PATH="$(brew --prefix libpq)/lib/pkgconfig:$(brew --prefix mar
 - [cases.txt](cases.txt) has accepted and rejected examples for every numbered rule of Sections 3
   through 7. [cases.py](cases.py) checks the rule numbers and runs accepted programs.
   [assertions.c](assertions.c) compares inferred types with the assertions in the examples.
-- [frontend.py](frontend.py) compares the [front end written in i](frontend) with the C compiler
+- [frontend.py](frontend.py) compares the [compiler written in i](frontend) with the C compiler
   on modules, specification examples, invalid encodings and unfinished programs. It checks tokens,
   syntax trees, macro inputs, module graphs, generated test entries, name resolution, inferred types,
-  overloads, numeric operations, exhaustiveness, diagnostics, coverage points and core programs.
+  overloads, numeric operations, exhaustiveness, diagnostics, coverage points, core programs and generated C.
 - [relations.py](relations.py) checks both implementations of the type algebra against finite models. [diagnostics.py](diagnostics.py) checks
   diagnostic messages. [mistakes.py](mistakes.py) makes reproducible edits to projects. Set
   `I_MISTAKES` to change the sample size.
