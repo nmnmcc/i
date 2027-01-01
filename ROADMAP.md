@@ -125,6 +125,31 @@ emitter needs the types inside the bodies. Names are resolved and sources are pa
 - The scheduler runs on one thread. A task with an active stack reserves virtual address space, and pages it
   touches count towards the process's memory use.
 
+### Speed and size
+
+i has to be fast enough, not the fastest. The numbers are medians of at least five runs of release builds on an M5 Pro
+with 15 processors.
+
+- Tasks that compute take turns on one processor: eight tasks that each compute `fib(33)` take 0.59 s. The runtime on
+  .NET, which used all processors, took 0.27 s, and Go 1.27.4 takes 0.008 s.
+- A naive `fib(35)` takes 0.14 s, and 0.019 s in Go. A call passes the services and counts references, and a function
+  takes a reference to a value even if it only reads it. A function that reads a tree took 0.80 s, and 0.15 s when its C
+  was written by hand without these references.
+- The cost of tasks in nanoseconds: `start` starts 10,000 tasks that do nothing and waits for them, `hand over` passes a
+  value to another task and back, `share` has five tasks fill a queue that five others empty, and `tree` starts ten tasks
+  that each start ten, down to 100,000.
+
+  | | start | hand over | share | tree |
+  |---|---|---|---|---|
+  | i | 495 | 202 | 190 | 1,940 |
+  | i on .NET, measured earlier | 220 | 800 | 210 | 530 |
+  | Go 1.27.4 | 219 | 166 | 42 | 142 |
+
+- Making 100,000 numbers into strings and sorting these takes 26 ms, and 9 ms in Go.
+- A program of one line takes 0.16 s with `i run`, and 0.43 s if nothing of it is in the cache. Its executable has
+  138 KB. That of `examples/library`, which includes a web server and SQLite, has 7.9 MB.
+- The first `i check` of a project takes 6 to 10% longer than without the records that make the next ones faster.
+
 ### Behavior
 
 - The editor cannot find or rename the uses of a label of a type without a nominal name, such as `(x = Int)`, because no
