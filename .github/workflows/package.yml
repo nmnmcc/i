@@ -23,10 +23,24 @@ jobs:
       PLATFORM: ${{ matrix.platform }}
     steps:
       - uses: actions/checkout@v7
-      - if: startsWith(matrix.platform, 'osx-')
+      - if: matrix.platform == 'osx-arm64'
         run: |
           brew install libpq mariadb-connector-c pkgconf
           echo "PKG_CONFIG_PATH=$(brew --prefix libpq)/lib/pkgconfig:$(brew --prefix mariadb-connector-c)/lib/pkgconfig" >> "$GITHUB_ENV"
+      # Homebrew has no Intel bottles for either client. Nix 2.35 and nixpkgs 26.05 still build for Intel Macs.
+      - if: matrix.platform == 'osx-x64'
+        uses: cachix/install-nix-action@v32
+        with:
+          install_url: https://releases.nixos.org/nix/nix-2.35.2/install
+          install_sha256: 9adda97297d9e8ab360df95c729eabff4f4f93d6db091953c3a68f29e3fb130c
+      - if: matrix.platform == 'osx-x64'
+        run: |
+          pkgs=github:NixOS/nixpkgs/2709090f5307336e6701fbf51eec560a40a57d48
+          pq=$(nix build --no-link --print-out-paths "$pkgs#libpq.dev")
+          maria=$(nix build --no-link --print-out-paths "$pkgs#mariadb-connector-c.dev")
+          pkgconf=$(nix build --no-link --print-out-paths "$pkgs#pkg-config.out")
+          echo "$pkgconf/bin" >> "$GITHUB_PATH"
+          echo "PKG_CONFIG_PATH=$pq/lib/pkgconfig:$maria/lib/pkgconfig" >> "$GITHUB_ENV"
       - if: startsWith(matrix.platform, 'linux-') && !contains(matrix.platform, 'musl')
         run: |
           sudo apt-get update -qq
