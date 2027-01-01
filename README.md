@@ -79,6 +79,7 @@ $ nix flake check
 
 The checks build i from source, then rebuild it with the installed compiler and no C seed.
 Both builds [compare the generated C](compiler/README.md#building-the-compiler-with-itself).
+The final check compares every file in the two installations.
 When using the overlay, `pkgs.i-lang.override { bootstrapCompiler = previous; }` selects
 a compatible i package as the starting compiler.
 

@@ -39,6 +39,7 @@
         pkgs:
         let
           inherit (pkgs.extend self.overlays.default) i-lang buildIProgram;
+          rebuilt = i-lang.override { bootstrapCompiler = i-lang; };
           bookmarks = buildIProgram {
             pname = "bookmarks";
             version = "0";
@@ -55,7 +56,11 @@
         in
         {
           toolchain = i-lang;
-          self-hosted = i-lang.override { bootstrapCompiler = i-lang; };
+          self-hosted = rebuilt;
+          reproduction = pkgs.runCommand "i-reproduction-check" { } ''
+            diff -qr --no-dereference ${i-lang} ${rebuilt}
+            touch $out
+          '';
           program = pkgs.runCommand "i-program-check" { } ''
             ${lib.getExe bookmarks} >said
             diff said ${bookmarks.src}/examples/bookmarks/expected.out

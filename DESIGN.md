@@ -279,6 +279,12 @@ produce different C. Two generations can agree on a mistake, so also test the re
 against the language rules and packages. Compare the two implementations on the same inputs,
 including rejected programs and incomplete edits.
 
+**The starting compiler is a build input only.** For a fixed revision and toolchain, a build
+from source and a rebuild with the resulting compiler must install the same files. Compare
+the installations after stripping symbols and rebuilding archive indexes. This includes
+the libraries that will become part of a user's program. The timestamps on a release archive
+have no bearing on those files.
+
 **The editor uses the compiler as a library.** Both resolve names, check types, expand macros and
 format source with the same code. The parser preserves the spelling of labels and type parameters.
 The resolver can report each reference before expansion discards it. The editor uses these positions

@@ -142,11 +142,13 @@ It needs neither the C seed nor a separate package manager.
 The two new generations must emit identical C for the compiler and the parser service. The
 starting executable may implement an earlier code generator. The [comparison test](../tests/frontend)
 builds the same project with that executable and `bin/i`. Each release archive also has to
-[rebuild the toolchain](../tools/test-release.sh) and reproduce the C from the source build.
+[rebuild the toolchain](../tools/test-release.sh) and reproduce the generated C and the
+contents of the original installation.
 
 The [Nix check](../flake.nix) builds the toolchain twice. The second [derivation](../nix/package.nix)
 excludes the seed directory from its source and rejects references to the previous installation
 in its output. Both derivations run `make reproduce` and test the installed compiler.
+The final check compares the two installation trees, including the static libraries.
 
 ## Building and running programs
 

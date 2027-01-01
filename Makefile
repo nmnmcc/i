@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Clang implements the guaranteed tail calls of Section 5.2.
 CC = clang
+RANLIB ?= ranlib
 ifeq ($(shell uname),Darwin)
 LDFLAGS += -Wl,-adhoc_codesign
 ifneq ($(wildcard /usr/bin/clang),)
@@ -36,6 +37,7 @@ PM := $(shell find tools/pm/src pkgs/std/src -type f ! -name '*_test.*')
 EDITOR := $(shell find tools/ilsp/src -type f ! -name '*_test.*') tools/ilsp/i.toml SPEC.md
 SELF := $(shell find compiler/src -type f ! -name '*_test.*') compiler/i.toml
 ARCHIVES = bin/libi.a bin/libpcre2-16.a bin/libmpdec.a bin/libnghttp2.a bin/libssl.a bin/libcrypto.a
+INSTALL_ARCHIVES = $(ARCHIVES) bin/libexpand.a
 SEED = bin/bootstrap/bin/i
 
 .PHONY: all clean test install
@@ -332,7 +334,11 @@ ifneq ($(wildcard /usr/share/doc/libc6/copyright),)
 endif
 endif
 	install -m755 bin/i bin/pm bin/ilsp "$(DESTDIR)$(PREFIX)/lib/i/bin/"
-	install -m644 $(ARCHIVES) bin/libexpand.a "$(DESTDIR)$(PREFIX)/lib/i/bin/"
+	install -m644 $(INSTALL_ARCHIVES) "$(DESTDIR)$(PREFIX)/lib/i/bin/"
+ifeq ($(shell uname),Darwin)
+	# Keep the build user's ID out of the archive indexes.
+	cd "$(DESTDIR)$(PREFIX)/lib/i" && $(RANLIB) -D $(INSTALL_ARCHIVES)
+endif
 	install -m644 runtime/*.h "$(DESTDIR)$(PREFIX)/lib/i/runtime/"
 	install -m644 bin/mpdecimal/COPYRIGHT.txt "$(DESTDIR)$(PREFIX)/lib/i/MPDECIMAL-COPYRIGHT.txt"
 	install -m644 bin/pcre2/LICENCE.md "$(DESTDIR)$(PREFIX)/lib/i/PCRE2-LICENCE.md"

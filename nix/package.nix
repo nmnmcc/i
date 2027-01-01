@@ -91,6 +91,12 @@ clangStdenv.mkDerivation (finalAttrs: {
   doCheck = true;
   checkTarget = "reproduce";
 
+  # The Darwin strip hook runs ranlib again without -D. Its archive
+  # indexes would otherwise record the user that ran this build.
+  postFixup = lib.optionalString platform.isDarwin ''
+    "$RANLIB" -D "$out"/lib/i/bin/*.a
+  '';
+
   doInstallCheck = true;
   installCheckPhase = ''
     runHook preInstallCheck

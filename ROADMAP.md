@@ -30,8 +30,9 @@ The [compiler](compiler/src/main.i) builds itself. Make starts from the [C seed]
 or a [compatible i executable](compiler/README.md#starting-with-an-existing-compiler) and builds
 two generations from i sources. The second supplies the parser for macro evaluators and builds
 the package manager and language server. `make reproduce` compares the generated C. The Nix
-checks rebuild the toolchain with the seed directory excluded. Both builds can run the
-full suite. The [comparison tests](tests/frontend) check the implementations on the same inputs,
+checks rebuild the toolchain with the seed directory excluded and compare the two installations.
+Both builds can run the full suite. The [comparison tests](tests/frontend) check the
+implementations on the same inputs,
 including errors and incomplete programs.
 
 A type is a set of values, so what can be said about sets can be written as a type: `A | B`, `A & B`, and `A - B`, and which

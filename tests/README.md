@@ -77,6 +77,7 @@ guides for details. The [CI workflow](../.github/workflows/ci.yml) also runs the
 mirror on a free port. A temporary home isolates the install, upgrade, failed compiler check and rollback.
 The suite then runs against the extracted archive. Finally, the installed executable rebuilds the
 toolchain. The new compiler and the installed copy must agree on the generated C for both the
-compiler and the parser service. Choose the host from
+compiler and the parser service. The script also unpacks the rebuilt archive and compares every
+installed file with the original. Choose the host from
 `linux-x64`, `linux-arm64`, `linux-musl-x64`, `linux-musl-arm64` and `osx-arm64`.
 The [package workflow](../.github/workflows/package.yml) assembles the tested archives and their checksums.
