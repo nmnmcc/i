@@ -446,6 +446,21 @@ def dependencies(client, root):
     client.close(sizes)
 
 
+def detached(client, root):
+    # With a broken manifest, an open file belongs to no module. Queries still have to answer.
+    project = root / "detached"
+    (project / "src").mkdir(parents=True)
+    (project / "i.toml").write_text("name = \n")
+    source = "helper = () { 1 }\nother = () { hel }\n"
+    path = project / "src" / "main.i"
+    client.change(path, source)
+    here = dict(textDocument=dict(uri=path.as_uri()), position=position(source, "hel }"))
+    client.ask("textDocument/completion", **here)
+    client.ask("textDocument/hover", **here)
+    client.ask("textDocument/documentSymbol", textDocument=here["textDocument"])
+    client.close(path)
+
+
 if __name__ == "__main__":
     with TemporaryDirectory() as directory:
         root = Path(directory)
@@ -459,6 +474,7 @@ if __name__ == "__main__":
             projects(client, root)
             bindings(client, root)
             dependencies(client, root)
+            detached(client, root)
             observed(client, root)
             cancellation(client, root)
         finally:

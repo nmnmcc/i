@@ -7,7 +7,7 @@
 	(#Place) = compiler/core,
 	(#Fault, fail) = compiler/faults,
 	(#Node) = compiler/syntax,
-	(#Table, cell, counter, table) = compiler/tables,
+	(#Table, cell, counter, dense, table) = compiler/tables,
 )
 
 (
@@ -81,19 +81,19 @@ create = (observe : Option[(#Place, String, Int) -> ()] = #None()) -> #Bindings 
 		next_global      = counter(),
 		next_constructor = counter(),
 		globals          = cell[List[Int]](#Nil()),
-		definitions      = table(),
-		units            = table(),
-		empty_types      = table(),
-		models           = table(),
-		exposed          = table(),
+		definitions      = dense(),
+		units            = dense(),
+		empty_types      = dense(),
+		models           = dense(),
+		exposed          = dense(),
 		groups           = table(),
-		used             = table(),
-		roots            = table(),
-		edges            = table(),
-		binds            = table(),
+		used             = dense(),
+		roots            = dense(),
+		edges            = dense(),
+		binds            = dense(),
 		imports          = table(),
 		items            = table(),
-		invalid          = table(),
+		invalid          = dense(),
 	)
 }
 

@@ -10,7 +10,7 @@
 	(#Fault) = compiler/faults,
 	(#Modules) = compiler/modules,
 	(#Node, part, synthetic) = compiler/syntax,
-	(#Table, cell, table) = compiler/tables,
+	(#Table, cell, dense) = compiler/tables,
 	compiler/types,
 )
 
@@ -53,7 +53,7 @@ Infer = (#Context, #Node, #Node) <- (#Bindings, #Modules, #Typing, #Fail[#Fault]
 
 // create starts a pass with no answers.
 create = () -> #Typing {
-	#Typing(types = table(), branches = table(), numeric = table(), exhaustive = table(), checking = table(), estimated = table(), unused = cell(#None()))
+	#Typing(types = dense(), branches = dense(), numeric = dense(), exhaustive = dense(), checking = dense(), estimated = dense(), unused = cell(#None()))
 }
 
 // context starts a top-level statement.

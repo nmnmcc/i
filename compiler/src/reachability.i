@@ -11,7 +11,7 @@
 	(#Fault, fail_here) = compiler/faults,
 	(#Module, #Modules) = compiler/modules,
 	(#Node, part) = compiler/syntax,
-	(#Table, cell, table) = compiler/tables,
+	(#Table, cell, dense, table) = compiler/tables,
 	(expand) = compiler/types,
 	(#Typing, inferred, specialized) = compiler/typing,
 )
@@ -190,11 +190,11 @@ select = (demand : Bool, evaluation : Option[#Node] = #None()) <- (defs : #Bindi
 		main      = main,
 		run       = run,
 		demand    = demand,
-		live      = table(),
-		addressed = table(),
-		sources   = table(),
-		constants = table(),
-		read      = table(),
+		live      = dense(),
+		addressed = dense(),
+		sources   = dense(),
+		constants = dense(),
+		read      = dense(),
 		calls     = cell(#Nil()),
 	)
 	search = #Search(selection = p, bindings = table(), providers = table())
