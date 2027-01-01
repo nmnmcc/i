@@ -7,6 +7,7 @@
 (
 	(#Bindings, #Unit, invalid, invalidate) = compiler/bindings,
 	compiler/checking,
+	(#Coverage) = compiler/coverage,
 	(#Fault, #Faults) = compiler/faults,
 	(Evaluate) = compiler/invocations,
 	(#Modules) = compiler/modules,
@@ -44,7 +45,7 @@ prune = () <- (defs : #Bindings, _ : #Modules) -> () {
 
 // analyze loads the requested modules, resolves names and checks the program.
 // The caller supplies a fresh set of bindings and type decisions.
-analyze = (path : String, all : Bool, testing : Bool, evaluate : Evaluate) <- (
+analyze = (path : String, all : Bool, testing : Bool, evaluate : Evaluate, points : Option[#Coverage] = #None()) <- (
 	_ : #Bindings,
 	_ : #Modules,
 	_ : #Typing,
@@ -54,6 +55,7 @@ analyze = (path : String, all : Bool, testing : Bool, evaluate : Evaluate) <- (
 	_ : #Fail[#Fault],
 ) -> () {
 	modules.load(path, all)
+	options.each(points, coverage.collect)
 	@if(testing && faults.count() == 0, {
 		_ = modules.runner()
 		()

@@ -21,6 +21,7 @@
 	layout,
 	find,
 	module,
+	replace,
 	main,
 	tests,
 	order,
@@ -62,6 +63,12 @@ find = (path : String) <- (modules : #Modules) -> Option[#Module] {
 // module reads the module of a source position by file number.
 module = (id : Int) <- (modules : #Modules) -> #Module {
 	options.or_panic(maps.get(modules.get().modules, id))
+}
+
+// replace updates a loaded module while retaining its identity and dependency order.
+replace = (m : #Module) <- (modules : #Modules) -> () {
+	before = modules.get()
+	modules.put(#Graph(..before, modules = maps.insert(before.modules, m.id, m)))
 }
 
 // main returns the entry module of a program, if there is one.

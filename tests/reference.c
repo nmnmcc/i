@@ -134,6 +134,7 @@ static void references(Node *x) {
 // Compare the decisions consumed by the back end, including specialized copies.
 static void decisions(Node *x) {
     if (!x) return;
+    if (x->point) printf("point %d %d %d\n", x->point, at(x).line, at(x).column);
     if (x->inferred || x->numeric || x->exhaustive)
         printf("checked %d %d %s %d %s\n", at(x).line, at(x).column, kinds[x->numeric], x->exhaustive,
                x->inferred ? describe(x->inferred) : "-");
@@ -147,8 +148,12 @@ static void decisions(Node *x) {
 static void graph(Text mode, Text path) {
     Program *p = alloc(sizeof *p);
     p->library = fmt("%s/pkgs", installation());
-    if (same(mode, "types") || same(mode, "details")) {
-        analyze(p, path, false, false);
+    p->coverage = same(mode, "details");
+    if (same(mode, "types") || same(mode, "details") || same(mode, "core")) {
+        if (analyze(p, path, false, false) && same(mode, "core")) {
+            core(p, stdout);
+            return;
+        }
     } else {
         problems = &p->errors;
         GUARD(
@@ -167,6 +172,10 @@ static void graph(Text mode, Text path) {
         problems = NULL;
     }
     printf("project %s %s\n", p->project ? p->project->name : "-", p->main ? p->main->path : "-");
+    each (i, p->points) {
+        Place at = p->points.items[i].at;
+        printf("line %s %d\n", at.file, at.line);
+    }
     each (i, p->tests) printf("test %s\n", p->tests.items[i]->path);
     each (i, p->order) {
         Module *m = p->order.items[i];
@@ -194,7 +203,7 @@ static void graph(Text mode, Text path) {
 int main(int argc, char **argv) {
     for (int i = 2; i < argc; i++) {
         if (same(argv[1], "load") || same(argv[1], "all") || same(argv[1], "runner") || same(argv[1], "resolve") ||
-            same(argv[1], "types") || same(argv[1], "details"))
+            same(argv[1], "types") || same(argv[1], "details") || same(argv[1], "core"))
             graph(argv[1], argv[i]);
         else
             inspect(argv[1], argv[i]);

@@ -7,6 +7,8 @@
 	(#Bindings) = compiler/bindings,
 	compiler/checking,
 	(#Place) = compiler/core,
+	compiler/core/write,
+	compiler/coverage,
 	compiler/faults,
 	compiler/modules,
 	compiler/packages,
@@ -127,6 +129,7 @@ references = (x : #Node, emit : (String) -> ()) <- (defs : #Bindings, _ : module
 }
 
 decisions = (x : #Node, emit : (String) -> ()) <- (pass : typing.#Typing, _ : #Bindings, _ : #Fail[faults.#Fault]) -> () {
+	@if(x.point != 0, emit("point " <> show(x.point) <> " " <> place(x.token.at)), ())
 	t = typing.inferred(x)
 	numeric = pass.numeric.find(x.id) |> (#Some(kind)) { kind } & (#None()) { "symbol" }
 	certain = pass.exhaustive.has(x.id)
@@ -144,10 +147,11 @@ decisions = (x : #Node, emit : (String) -> ()) <- (pass : typing.#Typing, _ : #B
 graph = (mode : String, path : String) <- (process : #Process, defs : #Bindings, _ : typing.#Typing) -> String {
 	layout = packages.open(path, paths.join(options.or_panic(process.variable("I_TOOLCHAIN")), "pkgs"))
 	modules.run(layout, () {
+		points = @if(mode == "details", #Some(coverage.create()), #None())
 		(_, errors) = faults.run(() {
 			faults.attempt(() {
-				@if(mode == "types" || mode == "details", {
-					analysis.analyze(path, #False(), #False(), ((_, x, _)) { panic("Unexpected macro " <> x.name) })
+				@if(mode == "types" || mode == "details" || mode == "core", {
+					analysis.analyze(path, #False(), #False(), ((_, x, _)) { panic("Unexpected macro " <> x.name) }, points)
 				}, modules.load(path, mode == "all" || mode == "runner"))
 				@if(mode == "resolve", {
 					resolution.resolve(((_, x, _)) { panic("Unexpected macro " <> x.name) })
@@ -162,37 +166,42 @@ graph = (mode : String, path : String) <- (process : #Process, defs : #Bindings,
 				}, ())
 			}, () { () })
 		})
-		rows = coroutines.collect((emit : (String) -> ()) {
-			project = layout.project |> (#Some(pkg)) { pkg.name } & (#None()) { "-" }
-			entry = modules.main() |> (#Some(m)) { m.path } & (#None()) { "-" }
-			emit("project " <> project <> " " <> entry)
-			arrays.each(modules.tests(), (m) { emit("test " <> m.path) })
-			arrays.each(modules.order(), (m) {
-				imports = arrays.map(m.tree.imports, (item) { " " <> item.path })
-				body = @if(mode == "types" || mode == "details", {
-					defs.units.find(m.id) |> (#Some(u)) { u.body } & (#None()) { m.tree.body }
-				}, m.tree.body)
-				fields = arrays.of("module", m.path, m.file, flag(m.damaged), show(arrays.length(body.parts)), show(arrays.length(m.tree.exports)))
-				emit(strings.join(fields, " ") <> strings.concat(imports))
-				@if(m.path == "std/$runner", tree(m.tree.body, emit), ())
-				@if(mode == "details" && arrays.is_empty(errors), decisions(body, emit), ())
-				@if(mode == "resolve" && arrays.is_empty(errors), {
-					unit = defs.units.get(m.id)
-					arrays.each(unit.libraries, (name) { emit("library " <> name) })
-					references(unit.body, emit)
-				}, ())
+		@if(mode == "core" && arrays.is_empty(errors), write.program(), {
+			rows = coroutines.collect((emit : (String) -> ()) {
+				project = layout.project |> (#Some(pkg)) { pkg.name } & (#None()) { "-" }
+				entry = modules.main() |> (#Some(m)) { m.path } & (#None()) { "-" }
+				emit("project " <> project <> " " <> entry)
+				options.each(points, (c) {
+					arrays.each(coverage.points(c), (p) { emit("line " <> p.file <> " " <> show(p.line)) })
+				})
+				arrays.each(modules.tests(), (m) { emit("test " <> m.path) })
+				arrays.each(modules.order(), (m) {
+					imports = arrays.map(m.tree.imports, (item) { " " <> item.path })
+					body = @if(mode == "types" || mode == "details", {
+						defs.units.find(m.id) |> (#Some(u)) { u.body } & (#None()) { m.tree.body }
+					}, m.tree.body)
+					fields = arrays.of("module", m.path, m.file, flag(m.damaged), show(arrays.length(body.parts)), show(arrays.length(m.tree.exports)))
+					emit(strings.join(fields, " ") <> strings.concat(imports))
+					@if(m.path == "std/$runner", tree(m.tree.body, emit), ())
+					@if(mode == "details" && arrays.is_empty(errors), decisions(body, emit), ())
+					@if(mode == "resolve" && arrays.is_empty(errors), {
+						unit = defs.units.get(m.id)
+						arrays.each(unit.libraries, (name) { emit("library " <> name) })
+						references(unit.body, emit)
+					}, ())
+				})
+				@if({ mode == "types" || mode == "details" } && arrays.is_empty(errors), arrays.each(checking.types_of(), emit), ())
+				ordered = arrays.sort_by(errors, (fault) {
+					at = options.or_panic(fault.at)
+					(modules.module(at.file).file, at.line, at.column)
+				})
+				arrays.each(ordered, (fault) {
+					at = options.or_panic(fault.at)
+					emit("error " <> modules.module(at.file).file <> " " <> fault.rule <> " " <> place(at) <> " " <> fault.message)
+				})
 			})
-			@if({ mode == "types" || mode == "details" } && arrays.is_empty(errors), arrays.each(checking.types_of(), emit), ())
-			ordered = arrays.sort_by(errors, (fault) {
-				at = options.or_panic(fault.at)
-				(modules.module(at.file).file, at.line, at.column)
-			})
-			arrays.each(ordered, (fault) {
-				at = options.or_panic(fault.at)
-				emit("error " <> modules.module(at.file).file <> " " <> fault.rule <> " " <> place(at) <> " " <> fault.message)
-			})
+			strings.join(rows, "\n")
 		})
-		strings.join(rows, "\n")
 	})
 }
 
@@ -202,7 +211,7 @@ main = () <- (process : #Process, files : #Files) {
 	@if(mode == "relations", relations.run(), ())
 	arrays.each(arrays.skip(args, 1), (path) {
 		catch(() {
-			@if(mode == "load" || mode == "all" || mode == "runner" || mode == "resolve" || mode == "types" || mode == "details", graph(mode, path) <- (bindings.create(), typing.create()), {
+			@if(mode == "load" || mode == "all" || mode == "runner" || mode == "resolve" || mode == "types" || mode == "details" || mode == "core", graph(mode, path) <- (bindings.create(), typing.create()), {
 				data = packages.file(() { files.read_bytes(path) })
 				inspect(mode, source.decode(0, data))
 			})

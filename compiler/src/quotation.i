@@ -8,6 +8,7 @@
 	(#Fault, fail) = compiler/faults,
 	compiler/literals,
 	(#Node, part) = compiler/syntax,
+	(#Token) = compiler/tokens,
 )
 
 (
@@ -25,7 +26,8 @@
 )
 
 // A #Tree is a syntax value with an optional source position or insertion.
-#Tree = (kind = String, text = String, children = Array[#Tree], at = Option[#Place], insert = Option[#Node])
+// Keep the original token of a string literal, including its escape sequences.
+#Tree = (kind = String, text = String, children = Array[#Tree], at = Option[#Place], insert = Option[#Node], literal = Option[#Token])
 
 // A #Writing says which names refer to a local binder in the template. The caller
 // knows the definitions in the surrounding program and can qualify other names.
@@ -42,7 +44,7 @@ plain = () -> #Writing {
 }
 
 leaf = (kind : String, value : String = "") -> #Tree {
-	#Tree(kind = kind, text = value, children = arrays.of(), at = #None(), insert = #None())
+	#Tree(kind = kind, text = value, children = arrays.of(), at = #None(), insert = #None(), literal = #None())
 }
 
 // tree builds a syntax node that contains other nodes.
@@ -69,7 +71,7 @@ literal = (x : #Node) <- (_ : #Fail[#Fault]) -> #Tree {
 	x.token.kind
 	|> ("int") { leaf("Int", x.name) }
 	 & ("float") { leaf("Float", x.name) }
-	 & (_) { text(literals.unescape(x.token.text, x.token.at)) }
+	 & (_) { #Tree(..text(literals.unescape(x.token.text, x.token.at)), literal = #Some(x.token)) }
 }
 
 insert = (x : #Node) -> #Tree { #Tree(..leaf(""), insert = #Some(part(x, 0))) }

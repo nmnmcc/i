@@ -35,7 +35,13 @@ of other macro invocations and the scope of the generated code.
 The `types` mode checks the program and compares the type of every top-level value or the complete
 list of diagnostics. The `details` mode also compares the type at each expression, the choice of
 integer or floating-point operations and which branches are exhaustive. It visits the checked copies
-of a branch specialized for different inputs.
+of a branch specialized for different inputs. It also compares statement numbers and source lines
+for test coverage.
+
+The `core` mode compares the portable [core program](../../compiler/src/core.i) byte for byte,
+including reachable definitions, constructor numbers, tests of recursive types, symbols and source
+locations. The inputs include the comparison program itself and a quoted string with an escape
+whose original spelling must survive expansion.
 
 The `relations` mode reads the questions from [relations.py](../relations.py) on standard input.
 The generator enumerates finite sets of values and closes recursive constructors over all possible

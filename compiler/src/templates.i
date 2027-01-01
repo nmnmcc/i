@@ -89,7 +89,8 @@ freeze = (origin : #Node, value : #Tree, resolve : (#Node) -> #Node) <- (defs : 
 		 & (#None()) {
 			children = node("keys", token, parts = arrays.map(item.children, lower))
 			items = binary("call", token, reference(token, array), children)
-			args = node("keys", token, parts = arrays.of(string(token, item.kind), string(token, item.text), items))
+			value = item.literal |> (#Some(t)) { node("literal", t, t.text) } & (#None()) { string(token, item.text) }
+			args = node("keys", token, parts = arrays.of(string(token, item.kind), value, items))
 			binary("call", token, reference(token, syntax), args)
 		 }
 	}

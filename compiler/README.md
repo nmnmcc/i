@@ -91,6 +91,12 @@ same expression in two overloads can use different numeric instructions. The [re
 also record which last patterns cover all remaining inputs. After a name error, the
 [analysis](src/analysis.i) skips dependent statements and still checks unrelated definitions.
 
+[Reachability](src/reachability.i) starts at the host, the entry point and statements that have to
+run during initialization. It distinguishes a direct call from a use of a function as a value. The
+[core printer](src/core/write.i) uses the resulting selection to number symbols and write a portable
+description of the checked program. [Coverage](src/coverage.i) numbers the original statements before
+expansion so that copies of a branch report hits at the same source position.
+
 Run `make -j8` to build the compiler and package manager, then `bin/i test compiler` for unit tests.
 The [comparison program](../tests/frontend) exercises
 both front ends on whole projects, including its own source. The command line still uses the C front end.

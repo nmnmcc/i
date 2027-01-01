@@ -273,7 +273,7 @@ expression = (r : #Context, value : #Node) -> #Node {
 	 & ("macro") { macro(r, x, #False()) }
 	 & ("quote") {
 		value = quote(r, part(x, 0), #True())
-		#Node(..value, id = x.id, label = x.label, rest = x.rest)
+		#Node(..value, id = x.id, point = x.point, label = x.label, rest = x.rest)
 	 }
 	 & ("frozen") { x }
 	 & ("insert") { fail("7.2", x.token.at, "An insertion requires a template.") }
@@ -399,7 +399,7 @@ expand = (call : #Call) <- (defs : #Bindings, calls : #Calls) -> #Node {
 	args = replaced(x)
 	output = results.or_raise(calls.evaluate((r.module, args, call.definitions)))
 	value = numbered(output, defs.fresh)
-	copy = #Node(..value, rest = x.rest, label = x.label)
+	copy = #Node(..value, point = x.point, rest = x.rest, label = x.label)
 	result = @if(call.definitions || copy.form == "frozen", copy, expression(r, copy))
 	calls.results.put(x.id, result)
 	calls.active.remove(x.id)
