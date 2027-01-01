@@ -16,6 +16,7 @@
 	#Export(..),
 	#SourceFile(..),
 	node,
+	synthetic,
 	unary,
 	binary,
 	part,
@@ -23,14 +24,19 @@
 
 // Form distinguishes the uses of the same tree. In a pattern a variable binds a name.
 // In an expression it reads that name.
-Form = "literal" | "var" | "keys" | "call" | "get" | "function" | "branch" | "block" | "bind" | "define" | "provide" | "op" | "named" | "choice" | "both" | "except" | "arrow" | "macro" | "quote" | "insert" | "hole"
+Form = "literal" | "var" | "keys" | "call" | "get" | "function" | "branch" | "block" | "bind" | "define" | "provide" | "op" | "named" | "choice" | "both" | "except" | "arrow" | "macro" | "quote" | "insert" | "hole" | "foreign" | "frozen" | "input"
 
 // Rest says which keys an item stands for [3.8].
 Rest = "single" | "positions" | "labels" | "others"
 
 // A #Node has its parts in source order. The label, parameter name, rest and default value
 // belong to this occurrence of the node in a set. An absent name is the empty string.
+// The resolver gives each node an id. A binding is the id of a declaration, or zero
+// for a name that denotes no definition. A row carries a list of services [4.6].
 #Node = (
+	id         = Int,
+	binding    = Int,
+	row        = Bool,
 	form       = Form,
 	token      = #Token,
 	name       = String,
@@ -58,6 +64,9 @@ Rest = "single" | "positions" | "labels" | "others"
 // node makes a tree at a token.
 node = (form : Form, token : #Token, name : String = "", parts : Array[#Node] = arrays.of()) -> #Node {
 	#Node(
+		id         = 0,
+		binding    = 0,
+		row        = #False(),
 		form       = form,
 		token      = token,
 		name       = name,
@@ -72,6 +81,12 @@ node = (form : Form, token : #Token, name : String = "", parts : Array[#Node] = 
 		arguments  = arrays.of(),
 		needs      = arrays.of(),
 	)
+}
+
+// synthetic builds an inferred or implicit node without a written occurrence.
+synthetic = (form : Form, name : String) -> #Node {
+	at = #Place(file = -2, line = 0, column = 0)
+	node(form, #Token(kind = "symbol", text = name, at = at, close = 0), name)
 }
 
 // unary makes a node with one part and the name of its token.

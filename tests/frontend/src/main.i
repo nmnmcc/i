@@ -3,11 +3,14 @@
 // Print the observations that the two front ends must agree on. Keep file paths out of the comparison.
 
 (
+	(#Bindings) = compiler/bindings,
 	(#Place) = compiler/core,
 	compiler/faults,
 	compiler/modules,
 	compiler/packages,
 	compiler/parser,
+	compiler/quotation,
+	compiler/resolution,
 	compiler/source,
 	(#Node, #SourceFile) = compiler/syntax,
 	compiler/tokens,
@@ -58,12 +61,24 @@ module = (file : #SourceFile, emit : (String) -> ()) -> () {
 	tree(file.body, emit)
 }
 
+quoted = (item : quotation.#Tree, emit : (String) -> ()) -> () {
+	at = item.at |> (#Some(position)) { place(position) } & (#None()) { "0 0" }
+	value = @if(item.kind == "String", strings.concat(arrays.map(strings.codes(item.text), (unit) { show(unit) <> "," })), item.text)
+	emit(strings.join(arrays.of(item.kind, at, show(arrays.length(item.children)), flag(options.is_some(item.insert)), value), " "))
+	arrays.each(item.children, (child) { quoted(child, emit) })
+}
+
 inspect = (mode : String, text : String) -> String {
 	mode
-	|> ("parse") {
+	|> (_ : "quote" | "syntax") {
+		body = @if(mode == "quote", parser.parse(0, text).body, parser.statements(0, text))
+		value = quotation.statements(body)
+		strings.join(coroutines.collect((emit : (String) -> ()) { quoted(value, emit) }), "\n")
+	}
+	 & ("parse") {
 		file = parser.parse(0, text)
 		strings.join(coroutines.collect((emit : (String) -> ()) { module(file, emit) }), "\n")
-	}
+	 }
 	 & ("statements") {
 		body = parser.statements(0, text)
 		strings.join(coroutines.collect((emit : (String) -> ()) { tree(body, emit) }), "\n")
@@ -78,12 +93,40 @@ inspect = (mode : String, text : String) -> String {
 	 }
 }
 
-graph = (mode : String, path : String) <- (process : #Process) -> String {
+references = (x : #Node, emit : (String) -> ()) <- (defs : #Bindings, _ : modules.#Modules) -> () {
+	id = @if(x.binding == 0 && defs.definitions.has(x.id), x.id, x.binding)
+	@if(id == 0, (), {
+		b = bindings.binding(id)
+		t = b.target
+		m = modules.module(t.token.at.file)
+		emit(strings.join(arrays.of(
+			@if(x.binding == 0, "define", "use"),
+			place(x.token.at),
+			x.name,
+			m.path,
+			place(t.token.at),
+			t.name,
+			show(b.global),
+			show(b.constructor),
+		), " "))
+	})
+	@if(x.row, emit("row " <> place(x.token.at)), ())
+	child = (item : #Node) { references(item, emit) }
+	@if(x.form == "frozen", (), arrays.each(x.parts, child))
+	arrays.each(x.needs, child)
+	arrays.each(x.arguments, child)
+	options.each(x.annotation, child)
+	options.each(x.guard, child)
+	options.each(x.fallback, child)
+}
+
+graph = (mode : String, path : String) <- (process : #Process, defs : #Bindings) -> String {
 	layout = packages.open(path, paths.join(options.or_panic(process.variable("I_TOOLCHAIN")), "pkgs"))
 	modules.run(layout, () {
 		(_, errors) = faults.run(() {
 			faults.attempt(() {
-				modules.load(path, mode != "load")
+				modules.load(path, mode == "all" || mode == "runner")
+				@if(mode == "resolve", resolution.resolve(((_, x, _)) { panic("Unexpected macro " <> x.name) }), ())
 				@if(mode == "runner" && faults.count() == 0, {
 					_ = modules.runner()
 					()
@@ -100,6 +143,11 @@ graph = (mode : String, path : String) <- (process : #Process) -> String {
 				fields = arrays.of("module", m.path, m.file, flag(m.damaged), show(arrays.length(m.tree.body.parts)), show(arrays.length(m.tree.exports)))
 				emit(strings.join(fields, " ") <> strings.concat(imports))
 				@if(m.path == "std/$runner", tree(m.tree.body, emit), ())
+				@if(mode == "resolve" && arrays.is_empty(errors), {
+					unit = defs.units.get(m.id)
+					arrays.each(unit.libraries, (name) { emit("library " <> name) })
+					references(unit.body, emit)
+				}, ())
 			})
 			ordered = arrays.sort_by(errors, (fault) {
 				at = options.or_panic(fault.at)
@@ -119,7 +167,7 @@ main = () <- (process : #Process, files : #Files) {
 	mode = arrays.at(args, 0)
 	arrays.each(arrays.skip(args, 1), (path) {
 		catch(() {
-			@if(mode == "load" || mode == "all" || mode == "runner", graph(mode, path), {
+			@if(mode == "load" || mode == "all" || mode == "runner" || mode == "resolve", graph(mode, path) <- (bindings.create()), {
 				data = packages.file(() { files.read_bytes(path) })
 				inspect(mode, source.decode(0, data))
 			})

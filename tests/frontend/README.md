@@ -15,8 +15,18 @@ default. The `statements` mode reads a fragment as a macro would. In every mode,
 produces the rule, position and message of the first error. The comparison includes files with
 invalid bytes and expressions that exceed the nesting limit.
 
+The `quote` and `syntax` modes compare the trees passed to macros for modules and fragments.
+Strings are sequences of UTF-16 code units. Each row distinguishes a template insertion from a
+literal part of the tree.
+
 The `load` mode follows imports from the main module of a program. The `all` mode also includes
 test modules and unreferenced files. The `runner` mode builds the test entry point. Compare module
 paths, dependency order, test selection, the generated entry tree, and diagnostics in source order.
 The [test projects](../frontend.py) include an indirect dependency and a symbolic link to an
 ancestor directory.
+
+The `resolve` mode identifies each declaration by module and position. It compares the target
+of every reference, constructor and global numbers, service rows, linked libraries and diagnostics.
+The inputs include the compiler and programs that use `@if` and `@extern`. The
+[resolution tests](../../compiler/src/resolution_test.i) supply an evaluator to check the order
+of other macro invocations and the scope of the generated code.

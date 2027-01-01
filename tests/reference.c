@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Reference output for the front end written in i.
-#include "compiler.h"
+#include "syntax.h"
 
 static Text kinds[] = {"symbol", "name", "ignored", "type", "int", "float", "string", "end", "comment"};
 
@@ -51,6 +51,21 @@ static void module(Text file, Text source) {
     tree(m.body);
 }
 
+static void syntax(Syntax *s) {
+    printf("%s %d %d %d %d ", s->kind, s->place.line, s->place.column, s->children.len, !!s->insert);
+    if (same(s->kind, "String")) {
+        if (s->literal.text) {
+            Units units = unescape(s->literal);
+            each (i, units) printf("%d,", units.items[i]);
+        } else {
+            for (Text p = s->text; *p; p++) printf("%d,", (unsigned char) *p);
+        }
+    } else
+        fputs(s->text, stdout);
+    putchar('\n');
+    each (i, s->children) syntax(s->children.items[i]);
+}
+
 static void inspect(Text mode, Text file) {
     report = alloc(sizeof *report);
     if (setjmp(report->leave)) {
@@ -59,6 +74,16 @@ static void inspect(Text mode, Text file) {
         return;
     }
     Text source = read_file(file);
+    if (same(mode, "quote")) {
+        Module m = {.file = file};
+        parse(&m, source);
+        syntax(syntax_statements(m.body));
+        return;
+    }
+    if (same(mode, "syntax")) {
+        syntax(syntax_statements(parse_statements(source)));
+        return;
+    }
     if (same(mode, "parse")) {
         module(file, source);
         return;
@@ -88,13 +113,32 @@ static int by_source(const void *a, const void *b) {
     return x->place.column - y->place.column;
 }
 
+static void references(Node *x) {
+    if (!x) return;
+    Node *b = x->binding;
+    if (!b && x->module && (x->form == DEFINE || x->form == VAR)) b = x;
+    if (b) {
+        printf("%s %d %d %s %s %d %d %s %d %d\n", b == x ? "define" : "use", at(x).line, at(x).column, text(x->name),
+               b->module->path, at(b).line, at(b).column, b->name, b->global, b->constructor);
+    }
+    if (x->row) printf("row %d %d\n", at(x).line, at(x).column);
+    if (x->form != FROZEN)
+        each (i, x->parts) references(part(x, i));
+    each (i, x->needs) references(x->needs.items[i]);
+    each (i, x->arguments) references(x->arguments.items[i]);
+    references(x->annotation);
+    references(x->guard);
+    references(x->fallback);
+}
+
 static void graph(Text mode, Text path) {
     Program *p = alloc(sizeof *p);
     p->library = fmt("%s/pkgs", installation());
     problems = &p->errors;
     GUARD(
         {
-            load(p, path, !same(mode, "load"));
+            load(p, path, same(mode, "all") || same(mode, "runner"));
+            if (same(mode, "resolve")) resolve(p);
             if (same(mode, "runner") && !p->errors.len) tests(p);
         },
         (void) 0);
@@ -110,6 +154,10 @@ static void graph(Text mode, Text path) {
         }
         putchar('\n');
         if (m == p->runner) tree(m->body);
+        if (same(mode, "resolve") && !p->errors.len) {
+            each (j, m->libraries) printf("library %s\n", m->libraries.items[j]);
+            references(m->body);
+        }
     }
     if (p->errors.len > 1) qsort(p->errors.items, p->errors.len, sizeof(Problem), by_source);
     each (i, p->errors) {
@@ -120,7 +168,7 @@ static void graph(Text mode, Text path) {
 
 int main(int argc, char **argv) {
     for (int i = 2; i < argc; i++) {
-        if (same(argv[1], "load") || same(argv[1], "all") || same(argv[1], "runner"))
+        if (same(argv[1], "load") || same(argv[1], "all") || same(argv[1], "runner") || same(argv[1], "resolve"))
             graph(argv[1], argv[i]);
         else
             inspect(argv[1], argv[i]);

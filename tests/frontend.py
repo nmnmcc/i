@@ -3,6 +3,7 @@
 
 from pathlib import Path
 import os
+import re
 import subprocess
 from tempfile import TemporaryDirectory
 
@@ -78,6 +79,18 @@ def projects(directory):
     yield directory / "one"
 
 
+def resolved(directory):
+    # Include both sides of rules that do not need a user-defined evaluator yet.
+    yield Path("compiler")
+    for name in ("coroutines", "interop", "raytracer", "regex", "tour", "type_inference", "virtual_machine"):
+        yield Path("examples") / name
+    yield from sorted(Path("tests/run").glob("*.i"))
+    for index, (_, program) in enumerate(cases()):
+        if not re.search(r"@(?!if\b|extern\b)[a-zA-Z_]", program):
+            path, _ = sources(directory / str(index), program, False)
+            yield path
+
+
 def run(tool, mode, paths):
     result = subprocess.run([tool, mode, *paths], capture_output=True, timeout=120,
                             env=dict(os.environ, I_LEAKS="1", I_TOOLCHAIN=str(Path.cwd())))
@@ -107,11 +120,15 @@ with TemporaryDirectory(prefix="i-front-") as work:
     root = Path(work)
     subprocess.run([compiler, "publish", "tests/frontend", "-o", root], check=True, timeout=180)
     paths = list(files(root))
-    for mode in ("scan", "layout", "partial", "parse", "statements"):
+    for mode in ("scan", "layout", "partial", "parse", "statements", "quote", "syntax"):
         for index in range(0, len(paths), 80):
             compare(root / "frontend", mode, paths[index:index + 80])
-    print(f"Compared tokens, trees and diagnostics for {len(paths)} inputs in five modes")
+    print(f"Compared tokens, syntax, macro inputs and diagnostics for {len(paths)} inputs in seven modes")
     inputs = list(projects(root))
     for mode in ("load", "all", "runner"):
         compare(root / "frontend", mode, inputs)
     print(f"Compared module graphs and test runners for {len(inputs)} inputs")
+    programs = list(resolved(root))
+    for index in range(0, len(programs), 20):
+        compare(root / "frontend", "resolve", programs[index:index + 20])
+    print(f"Compared definitions, references and diagnostics for {len(programs)} programs")

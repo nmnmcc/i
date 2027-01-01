@@ -69,7 +69,15 @@ in dependency order after visiting its imports. A second visit before that point
 cycle. The standard library comes first even when a use of a name from the prelude loads another
 module late in the compilation.
 
-Run `make -j8` to build the compiler and package manager, then `bin/i test compiler` for unit tests. The [comparison program](../tests/frontend) exercises
+The [resolver](src/resolution.i) gives each definition a number. A use carries that number so that a
+recursive value can refer to itself without a cycle in the tree. [Declarations](src/declarations.i)
+include `@extern` bindings. The [dependency groups](src/groups.i) identify recursive types and
+functions that need repeated inference. A [template](src/templates.i) qualifies free names in its
+defining module and retains insertions for type checking. The [queue](src/invocations.i) orders
+compile-time calls by their dependencies. Its evaluator is supplied by the caller during testing.
+
+Run `make -j8` to build the compiler and package manager, then `bin/i test compiler` for unit tests.
+The [comparison program](../tests/frontend) exercises
 both front ends on whole projects, including its own source. The command line still uses the C front end.
 
 ## Layout
