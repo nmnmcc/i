@@ -33,10 +33,8 @@ with tarfile.open(release / f"i-{platform}.tar.gz") as archive:
     licenses = re.findall(r"\| `([^\s`]+)` \|$", notices, re.M)
     if "musl" in platform:
         licenses.append("MUSL-COPYRIGHT")
-    else:
-        licenses.remove("LIBUCONTEXT-LICENSE")
-        if platform.startswith("linux") and Path("/usr/share/doc/libc6/copyright").exists():
-            licenses += ["GLIBC-COPYRIGHT", "LGPL-2.1"]
+    elif platform.startswith("linux") and Path("/usr/share/doc/libc6/copyright").exists():
+        licenses += ["GLIBC-COPYRIGHT", "LGPL-2.1"]
     for file in ["LICENSE", "RUNTIME-EXCEPTION", *licenses]:
         assert archive.getmember(prefix + file).size > 0, file
     for name in ("i", "ilsp", "pm", "libi.a", "libexpand.a"):

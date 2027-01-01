@@ -70,7 +70,7 @@ clangStdenv.mkDerivation (finalAttrs: {
   nativeBuildInputs = [ perl ];
   enableParallelBuilding = true;
   dontConfigure = true;
-  env = removeAttrs inputs (lib.optional (!platform.isMusl) "UCONTEXT_SOURCE") // {
+  env = inputs // {
     I_CACHE = "off";
   };
   makeFlags = [

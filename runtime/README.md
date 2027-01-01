@@ -13,7 +13,7 @@ expressions, compression, SQLite, HTTP/2 and TLS. The build inputs and licenses 
 
 | Target | Default link |
 |---|---|
-| Linux with musl | Static, including libc and libucontext, unless an `@extern` declaration requests an external library. |
+| Linux with musl | Static, including libc, unless an `@extern` declaration requests an external library. |
 | Linux with glibc | Static when the build has a static libc and the program uses neither the resolver nor companion C files. The system resolver can load host-specific name service modules. |
 | macOS on Apple silicon | System libraries from macOS, including libSystem. The toolchain's own libraries are static. |
 
@@ -79,8 +79,10 @@ See [Section 6](../SPEC.md#6--interoperation-with-c) and the
 
 Ready tasks execute cooperatively on one thread. Each running task has a [stack](fibers.c). The runtime
 reserves virtual memory and guards its lower boundary. It switches stacks at a wait or after a computation
-uses its current budget. A queue keeps a ready waiter's place until that waiter runs. Cancellation releases
-its place and wakes the successor.
+uses its current budget. A switch stores the registers that a call preserves, and does not enter the kernel.
+Each processor architecture needs a few lines of assembly for it. The runtime keeps up to 64 stacks of tasks
+that have ended for later tasks, except those that a deep recursion has used. A queue keeps a ready waiter's
+place until that waiter runs. Cancellation releases its place and wakes the successor.
 
 The scheduler polls nonblocking sockets and timers. The PostgreSQL and MySQL clients use this same polling
 interface while waiting for data. Synchronous foreign code can delay other tasks until it returns.

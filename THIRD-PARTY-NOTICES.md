@@ -11,7 +11,6 @@ and its SHA-256 digest. The license files in the table are installed in `lib/i` 
 | PCRE2 10.49 | 16-bit regular expressions without JIT | BSD-3-Clause WITH PCRE2-exception | `PCRE2-LICENCE.md` |
 | SQLite 3.54.1 | Embedded database | Public domain | See the notice in `sqlite3.h` in the source archive |
 | tomlc17 R20260501 | Project manifests | MIT | `TOML-LICENSE` |
-| libucontext 1.3.3 | Context switching on musl | ISC | `LIBUCONTEXT-LICENSE` |
 | zlib 1.4 | Compression | Zlib | `ZLIB-LICENSE` |
 
 Linux releases link the target system's C library. Alpine builds use musl and include `MUSL-COPYRIGHT`.

@@ -24,9 +24,6 @@ ifdef STATIC_LIBDIR
 LDFLAGS += -L$(STATIC_LIBDIR)
 endif
 endif
-ifeq ($(MUSL),yes)
-CONTEXT = bin/ucontext/libucontext.a
-endif
 endif
 WARNINGS = -Wall -Wextra -Werror -Wno-unused-parameter
 FLAGS = -std=gnu11 -D_GNU_SOURCE -D_DARWIN_C_SOURCE -ffunction-sections -fdata-sections $(WARNINGS) $(CPPFLAGS) $(CFLAGS)
@@ -163,14 +160,9 @@ bin/runtime/compression.o bin/runtime/http.o: bin/zlib/zlib.h
 bin/runtime/compression.o bin/runtime/http.o: CPPFLAGS += -Ibin/zlib -DZ_PREFIX
 
 
-# musl declares the context operations but provides no implementation.
-bin/ucontext/libucontext.a: build-aux/source.sh build-aux/sources
-	sh build-aux/source.sh UCONTEXT "$(UCONTEXT_SOURCE)" bin/ucontext
-	$(MAKE) -C bin/ucontext CC="$(CC)" libucontext.a
-
-bin/libi.a: $(RUNTIME) bin/toml.o bin/sqlite/sqlite3.o $(addprefix bin/zlib/,$(addsuffix .o,$(ZLIB))) $(CONTEXT)
+bin/libi.a: $(RUNTIME) bin/toml.o bin/sqlite/sqlite3.o $(addprefix bin/zlib/,$(addsuffix .o,$(ZLIB)))
 	rm -f $@.tmp
-	$(AR) rcs $@.tmp $(filter %.o,$^) $(if $(CONTEXT),bin/ucontext/arch/$(shell uname -m)/*.o)
+	$(AR) rcs $@.tmp $(filter %.o,$^)
 	mv -f $@.tmp $@
 
 # The self-built compiler supplies the parser for macro evaluators.
@@ -322,8 +314,7 @@ endif
 
 install: all
 	install -d "$(DESTDIR)$(PREFIX)/bin" "$(DESTDIR)$(PREFIX)/lib/i/bin" "$(DESTDIR)$(PREFIX)/lib/i/runtime"
-ifdef CONTEXT
-	install -m644 bin/ucontext/LICENSE "$(DESTDIR)$(PREFIX)/lib/i/LIBUCONTEXT-LICENSE"
+ifeq ($(MUSL),yes)
 	install -m644 build-aux/musl-COPYRIGHT "$(DESTDIR)$(PREFIX)/lib/i/MUSL-COPYRIGHT"
 else ifeq ($(STATIC_LIBC),yes)
 ifneq ($(wildcard /usr/share/doc/libc6/copyright),)
@@ -360,5 +351,4 @@ endif
 clean:
 	rm -rf bin/bootstrap bin/seed bin/i1 bin/i2
 	rm -f bin/reference
-	rm -rf bin/ucontext
 	rm -rf bin/inspection bin/ilsp bin/pm bin/zlib bin/sqlite bin/toml bin/toml.o bin/relations bin/nghttp2 bin/libnghttp2.a bin/openssl bin/libssl.a bin/libcrypto.a bin/mpdecimal bin/libmpdec.a bin/pcre2 bin/libpcre2-16.a bin/compiler bin/runtime bin/libi.a bin/libexpand.a bin/i

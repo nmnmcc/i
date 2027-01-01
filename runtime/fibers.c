@@ -3,24 +3,19 @@
 
 // Only the thread running the scheduler may switch stacks. A new stack reserves address
 // space, with an inaccessible page below it. Its pages become resident as the stack grows.
-#define _XOPEN_SOURCE 700
 #include "native.h"
 #include <stdlib.h>
+#include <string.h>
 #include <sys/mman.h>
 #include <unistd.h>
-#include <ucontext.h>
 #if __has_feature(address_sanitizer)
 #include <sanitizer/common_interface_defs.h>
 #endif
-#ifdef __APPLE__
-#pragma clang diagnostic ignored "-Wdeprecated-declarations"
-#endif
 
 struct Fiber {
-    ucontext_t context;
+    void *top; // where the registers are while another stack runs
     Fiber *caller;
-    void *stack;
-    size_t size;
+    char *stack;
     void (*start)(void *);
     void *argument;
     Leaving leaving;
@@ -32,6 +27,43 @@ struct Fiber {
     size_t extent;
 #endif
 };
+
+// exchange stores the registers that a call preserves on the current stack and its address in 'from'. Then it takes
+// those of the other stack. The functions of the system for this also enter the kernel for the signal mask, which is the
+// same for all stacks.
+void i_exchange(void **from, void *to) __attribute__((visibility("hidden")));
+
+#define TEXT_(x) #x
+#define TEXT(x) TEXT_(x)
+#define NAME TEXT(__USER_LABEL_PREFIX__) "i_exchange"
+
+#if defined(__aarch64__)
+enum { SAVED = 20, ENTRY = 11 }; // words, and the place of the address to return to
+
+__asm__(".text\n.globl " NAME "\n.p2align 2\n" NAME ":\n"
+        "sub sp, sp, #160\n"
+        "stp x19, x20, [sp]\nstp x21, x22, [sp, #16]\nstp x23, x24, [sp, #32]\nstp x25, x26, [sp, #48]\n"
+        "stp x27, x28, [sp, #64]\nstp x29, x30, [sp, #80]\n"
+        "stp d8, d9, [sp, #96]\nstp d10, d11, [sp, #112]\nstp d12, d13, [sp, #128]\nstp d14, d15, [sp, #144]\n"
+        "mov x9, sp\nstr x9, [x0]\nmov sp, x1\n"
+        "ldp x19, x20, [sp]\nldp x21, x22, [sp, #16]\nldp x23, x24, [sp, #32]\nldp x25, x26, [sp, #48]\n"
+        "ldp x27, x28, [sp, #64]\nldp x29, x30, [sp, #80]\n"
+        "ldp d8, d9, [sp, #96]\nldp d10, d11, [sp, #112]\nldp d12, d13, [sp, #128]\nldp d14, d15, [sp, #144]\n"
+        "add sp, sp, #160\nret\n");
+#elif defined(__x86_64__)
+// The word below the registers has the control words for floating-point numbers. A function starts with its stack eight
+// bytes past a multiple of 16, as after a call.
+enum { SAVED = 9, ENTRY = 7 };
+
+__asm__(".text\n.globl " NAME "\n.p2align 4\n" NAME ":\n"
+        "pushq %rbp\npushq %rbx\npushq %r12\npushq %r13\npushq %r14\npushq %r15\n"
+        "subq $8, %rsp\nstmxcsr (%rsp)\nfnstcw 4(%rsp)\n"
+        "movq %rsp, (%rdi)\nmovq %rsi, %rsp\n"
+        "ldmxcsr (%rsp)\nfldcw 4(%rsp)\naddq $8, %rsp\n"
+        "popq %r15\npopq %r14\npopq %r13\npopq %r12\npopq %rbx\npopq %rbp\nret\n");
+#else
+#error "Add the registers that a call preserves on this processor."
+#endif
 
 static Fiber main_stack;
 static Fiber *running = &main_stack;
@@ -52,7 +84,7 @@ static void switch_to(Fiber *to) {
     leaving = from;
     __sanitizer_start_switch_fiber(from->done ? NULL : &from->saved, to->bottom, to->extent);
 #endif
-    if (swapcontext(&from->context, &to->context) < 0) abort();
+    i_exchange(&from->top, to->top);
     switched();
 }
 
@@ -66,24 +98,62 @@ static void begin(void) {
     abort();
 }
 
+// A debug build uses 464 bytes per call of the depth test on arm64. mmap reserves the
+// range. Only pages touched by the task cost memory. AddressSanitizer adds red zones to
+// every frame, and marks the memory of a stack, so that each needs a new one.
+#if __has_feature(address_sanitizer)
+enum { EXTENT = 512 << 20, SPARES = 0 };
+#else
+enum { EXTENT = 96 << 20, SPARES = 64 };
+#endif
+
+// The system takes much longer to map and release a stack than most tasks to run. Keep some
+// of those that have ended, but not the memory of a deep recursion.
+enum { SHALLOW = 256 << 10 };
+
+static char *spares[SPARES + 1];
+static int spare_count;
+
+static size_t page_size(void) {
+    static size_t page;
+    if (!page) page = (size_t) sysconf(_SC_PAGESIZE);
+    return page;
+}
+
+// Linux does not give huge pages to memory that is marked as a stack.
+#ifndef MAP_STACK
+#define MAP_STACK 0
+#endif
+
+static char *reserve(void) {
+    if (spare_count) return spares[--spare_count];
+    size_t page = page_size();
+    char *stack = mmap(NULL, page + EXTENT, PROT_READ | PROT_WRITE, MAP_ANON | MAP_PRIVATE | MAP_STACK, -1, 0);
+    if (stack == MAP_FAILED) return NULL;
+    if (!mprotect(stack, page, PROT_NONE)) return stack;
+    munmap(stack, page + EXTENT);
+    return NULL;
+}
+
+static void release(char *stack) {
+    size_t page = page_size();
+    if (spare_count < SPARES) {
+#ifdef __APPLE__
+        char used = 0;
+#else
+        unsigned char used = 0;
+#endif
+        if (!mincore(stack + page + EXTENT - SHALLOW, page, &used) && !(used & 1)) {
+            spares[spare_count++] = stack;
+            return;
+        }
+    }
+    munmap(stack, page + EXTENT);
+}
+
 Fiber *i_fiber(void (*start)(void *), void *argument, I context) {
     Fiber *f = calloc(1, sizeof *f);
-    if (!f) {
-        i_drop(context);
-        return NULL;
-    }
-    size_t page = (size_t) sysconf(_SC_PAGESIZE);
-    // A debug build uses 464 bytes per call of the depth test on arm64.
-    // mmap reserves the range. Only pages touched by the task cost memory.
-#if __has_feature(address_sanitizer)
-    // AddressSanitizer adds red zones to every frame.
-    f->size = page + 512 * 1024 * 1024;
-#else
-    f->size = page + 96 * 1024 * 1024;
-#endif
-    f->stack = mmap(NULL, f->size, PROT_READ | PROT_WRITE, MAP_ANON | MAP_PRIVATE, -1, 0);
-    if (f->stack == MAP_FAILED || mprotect(f->stack, page, PROT_NONE) || getcontext(&f->context)) {
-        if (f->stack != MAP_FAILED) munmap(f->stack, f->size);
+    if (!f || !(f->stack = reserve())) {
         i_drop(context);
         free(f);
         return NULL;
@@ -91,26 +161,18 @@ Fiber *i_fiber(void (*start)(void *), void *argument, I context) {
     f->argument = argument;
     f->locals = context;
     f->start = start;
-    f->context.uc_stack.ss_sp = (char *) f->stack + page;
-    f->context.uc_stack.ss_size = f->size - page;
-    f->context.uc_stack.ss_flags = 0;
 #if __has_feature(address_sanitizer)
-    f->bottom = f->context.uc_stack.ss_sp;
-    f->extent = f->context.uc_stack.ss_size;
+    f->bottom = f->stack + page_size();
+    f->extent = EXTENT;
 #endif
-    f->context.uc_link = NULL;
-#ifdef __APPLE__
-    // Darwin clears the entire range given to makecontext. It only needs
-    // the top of the downward-growing stack to install the initial frame.
-    // Restore the full extent before switching to it for the first time.
-    stack_t full = f->context.uc_stack;
-    f->context.uc_stack.ss_size = page;
-    f->context.uc_stack.ss_sp = (char *) f->stack + f->size - f->context.uc_stack.ss_size;
+    // The first switch to the stack returns to 'begin'.
+    void **registers = (void **) (f->stack + page_size() + EXTENT) - SAVED;
+    memset(registers, 0, SAVED * sizeof *registers);
+    registers[ENTRY] = (void *) begin;
+#ifdef __x86_64__
+    registers[0] = (void *) 0x37F00001F80; // the defaults: all exceptions are masked
 #endif
-    makecontext(&f->context, begin, 0);
-#ifdef __APPLE__
-    f->context.uc_stack = full;
-#endif
+    f->top = registers;
     return f;
 }
 
@@ -122,7 +184,7 @@ bool i_resume(Fiber *f) {
 }
 
 void i_free_fiber(Fiber *f) {
-    munmap(f->stack, f->size);
+    release(f->stack);
     i_drop(f->locals);
     free(f);
 }
