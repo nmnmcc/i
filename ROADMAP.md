@@ -40,6 +40,8 @@ A single scheduler runs the tasks of a program. A wait frees it to run another t
 so a computation can yield or respond to cancellation. Resources and tasks live in scopes, as in ZIO and Effect.
 A panic stops the program after the cleanups. `queues.select` waits for several queues, and `clock.virtual` tests
 the program without waiting for real time to pass.
+If every task is waiting and no timer or I/O can wake one, the scheduler reports a deadlock.
+A virtual clock can detect the same condition among its own tasks.
 
 A test is a function exported by a module whose name ends in `_test`. Each test receives its own services.
 `testing.property` tries values accepted by a schema and simplifies a failing case. `i test --update` writes
@@ -131,8 +133,6 @@ interfaces across invocations, so a change to the body of one function would req
   definitions of Protocol Buffers do not allow files that import each other. Definitions that follow from schemas have
   one package.
 - A gRPC method that takes a stream of messages cannot be called or offered, because a procedure has one input.
-- Only `clock.virtual` notices that all tasks wait for each other. Without it, such a program does not end and does not
-  say why. Go reports such a deadlock.
 - A generic function that is passed where the type of the parameter still has an undetermined type parameter is not
   instantiated, such as a function that is generic over needs in `coroutines.start`. Write the type arguments of the
   call.

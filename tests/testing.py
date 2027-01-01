@@ -81,6 +81,18 @@ is_set = () {
 
 
 with TemporaryDirectory() as folder:
+    # The first test needs the second to run. Exercise several groups and a short last group.
+    root = Path(folder)
+    write("i.toml", 'name = "tried"\n')
+    names = [f"case_{i}" for i in range(37)]
+    cases = ["testing.equal(items.take(), #Some(1))", "items.offer(1)"] + ["()"] * (len(names) - 2)
+    write("src/order_test.i", "(" + ", ".join(names) + ")\nitems = queues.unbounded[Int]()\n"
+          + "".join(f"{name} = () {{ {body} }}\n" for name, body in zip(names, cases)))
+    results = check(len(names), 0, 0, "--timeout", "5")
+    assert [r["test"].split("/")[-1] for r in results[:-1]] == names, results
+
+
+with TemporaryDirectory() as folder:
     root = Path(folder)
     write("i.toml", 'name = "tried"\n')
     write("src/numbers.i", """(

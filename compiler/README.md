@@ -67,6 +67,10 @@ reproduce generated inputs, `--timeout seconds` to limit a test, `--verbose` for
 `--json` for machine-readable output. `--watch` watches project inputs. `--update` writes snapshots and
 `--bench` measures benchmarks in an optimized build. See the [test guide](../tests/README.md).
 
+Tests run in groups of up to 16. Results appear in module and export order. Each test has its own
+time limit. Waiting for a group to finish keeps later tests from using that time. Benchmarks run one
+at a time.
+
 ### Results that are kept
 
 The default project result file is `obj/test/results.json`. Use `--results file` to name another one and

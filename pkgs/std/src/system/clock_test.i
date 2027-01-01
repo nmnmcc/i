@@ -18,6 +18,7 @@
 
 (
 	tasks_wake_in_the_order_of_their_times,
+	cancelling_a_timer_preserves_the_order_of_the_others,
 	a_task_that_waits_for_another_lets_time_pass,
 	a_task_that_waits_for_its_turn_lets_time_pass,
 	a_task_in_the_background_beats,
@@ -72,6 +73,31 @@ tasks_wake_in_the_order_of_their_times = () {
 		"3000 all",
 	)
 	testing.equal(lines, expected)
+}
+
+// Three tasks wake at zero. Give each one a turn to start waiting before the next one starts.
+cancelling_a_timer_preserves_the_order_of_the_others = () {
+	lines = console.capture("", () {
+		virtual(-2, () <- (clock : #Clock) {
+			ready = queues.bounded[()](1)
+			delays = arrays.of(1, 5, 2, 6, 7, 3, 4, 2, 2)
+			sleepers = arrays.map(arrays.indexed(delays), ((index, delay)) {
+				task = tasks.start(() {
+					ready.offer(())
+					clock.sleep(delay)
+					say(show(index))
+				})
+				_ = ready.take()
+				task
+			})
+			arrays.at(sleepers, 3).cancel()
+			arrays.each(sleepers, (task) {
+				_ = task.await()
+				()
+			})
+		})
+	})
+	testing.equal(strings.lines(lines.output), arrays.of("-1 0", "0 2", "0 7", "0 8", "1 5", "2 6", "3 1", "5 4"))
 }
 
 a_task_that_waits_for_another_lets_time_pass = () {

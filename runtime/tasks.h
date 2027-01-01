@@ -18,7 +18,7 @@ struct Task {
     int shield, broken;
     World *world;
     bool internal;
-    int64_t wake;
+    size_t timer;
     Cell *clock;
     struct pollfd *fds;
     nfds_t count;

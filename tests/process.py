@@ -57,7 +57,12 @@ def console():
 
 
 def blocked():
-    for name, call in [("stuck", "stuck()"), ("both", "_ = tasks.both(stuck, () { () }); ()")]:
+    for name, call in [
+        ("stuck", "stuck()"),
+        ("both", "_ = tasks.both(stuck, () { () }); ()"),
+        ("real", "wait_for_value()"),
+        ("real_both", "_ = tasks.both(wait_for_value, () { () }); ()"),
+    ]:
         if name != "stuck":
             source = (programs / "stuck.i").read_text().replace("stuck()", call, 1)
             (root / (name + ".i")).write_text(source)

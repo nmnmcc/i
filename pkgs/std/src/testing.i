@@ -20,7 +20,7 @@
 //     }
 //
 // A test that returns has passed. It fails when it raises a failure, as the assertions here do, or when it panics. The
-// others run in either case, all at the same time.
+// others run in either case. Tests run concurrently and report their results in order.
 //
 // A test says what it needs, as every function does, and gets a world of its own: a virtual clock that starts with the
 // year 2000, numbers that are the same in every run, no files, and a console whose output is shown only if the test
@@ -722,8 +722,8 @@ run_once = (
 	}, (one.run(world, limit), #None()))
 }
 
-// Runs several tests at a time, and reports each when those before it have been reported. The second value is what
-// there is to keep.
+// Finish one group before starting another. Otherwise a test that yields often can spend its entire
+// time limit waiting for later tests. Reuse the report queues in order across groups.
 run_all = (
 	cases  : Array[#Case],
 	world  : World,
@@ -732,20 +732,25 @@ run_all = (
 	keeps  : Bool,
 	report : (TestResult, String) -> String,
 ) <- (_ : #Console, _ : #Files, _ : #Process) -> (Tally, Array[(String, cache.Kept)]) {
-	reports = arrays.map(cases, (_) { queues.unbounded[Report]() })
+	width = @if(world.measures, 1, 16)
+	indices = arrays.range(0, arrays.length(cases))
+	reports = arrays.init(width, (_) { queues.bounded[Report](1) })
+	slot = (index : Int) { arrays.at(reports, index % width) }
 	(kept, tally) = tasks.both(
 		() {
-			tasks.map(arrays.range(0, arrays.length(cases)), (index) {
-				one = arrays.at(cases, index)
-				(done, kept) = run_once(one, world, limit, known, keeps = keeps)
-				arrays.at(reports, index).offer(done)
-				options.map(kept, (kept) { (one.name, kept) })
-			}, concurrency = @if(world.measures, 1, 16))
+			arrays.flat_map(arrays.chunks(indices, width), (group) {
+				tasks.map(group, (index) {
+					one = arrays.at(cases, index)
+					(done, kept) = run_once(one, world, limit, known, keeps = keeps)
+					slot(index).offer(done)
+					options.map(kept, (kept) { (one.name, kept) })
+				}, concurrency = width)
+			})
 		},
 		() {
 			none = (passed = 0, cached = 0, failed = 0, skipped = 0)
-			arrays.fold(reports, none, (before : Tally, next : queues.#Queue[Report]) -> Tally {
-				next.take() |> (#Some(done)) { write_report(done, before, report) } & (#None()) { before }
+			arrays.fold(indices, none, (before : Tally, index : Int) -> Tally {
+				slot(index).take() |> (#Some(done)) { write_report(done, before, report) } & (#None()) { before }
 			})
 		},
 	)

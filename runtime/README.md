@@ -79,9 +79,12 @@ uses its current budget. A queue keeps a ready waiter's place until that waiter 
 its place and wakes the successor.
 
 The scheduler polls nonblocking sockets and timers. The PostgreSQL and MySQL clients use this same polling
-interface while waiting for data. Synchronous foreign code can delay other tasks until it returns. If several
-timers are overdue, the scheduler wakes the task with the earliest deadline first. The oldest wait wins a tie.
-A test can use a virtual clock. Its time advances when all tasks in its world are waiting.
+interface while waiting for data. Synchronous foreign code can delay other tasks until it returns.
+
+Each clock keeps a min-heap of deadlines. The earliest deadline comes first and the oldest wait wins a
+tie. A task stores its position so cancellation and I/O can remove its timer without searching the heap.
+A virtual clock advances when all tasks in its world are waiting. If nothing can wake any task, the
+scheduler reports a deadlock and runs the cleanups.
 
 The first blocking wait opens a pipe for interrupts. The scheduler polls its read end alongside the
 program's descriptors. The signal handler sets a flag and writes a byte without blocking. This also wakes

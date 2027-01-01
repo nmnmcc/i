@@ -15,12 +15,68 @@ Task *i_current;
 static Task *ready, **last = &ready, *waiting;
 static Task *root;
 
+// A clock keeps a min-heap of deadlines. A task stores its slot so a
+// cancellation or I/O event can remove it. Slot zero means no timer.
+typedef struct {
+    Task *task;
+    int64_t wake;
+    uint64_t order;
+} Timer;
+
+typedef struct {
+    Timer *items;
+    size_t size, capacity;
+} Timers;
+
+static Timers timers;
+
+static bool earlier(Timer a, Timer b) { return a.wake < b.wake || (a.wake == b.wake && a.order < b.order); }
+
+static void place(Timers *q, size_t index, Timer timer) {
+    q->items[index] = timer;
+    timer.task->timer = index;
+}
+
+// A new entry starts at the end. When a task wakes, the last entry
+// takes its place and can move in either direction.
+static void fill(Timers *q, size_t index, Timer timer) {
+    while (index > 1 && earlier(timer, q->items[index / 2])) {
+        place(q, index, q->items[index / 2]);
+        index /= 2;
+    }
+    while (index * 2 <= q->size) {
+        size_t child = index * 2;
+        if (child < q->size && earlier(q->items[child + 1], q->items[child])) child++;
+        if (!earlier(q->items[child], timer)) break;
+        place(q, index, q->items[child]);
+        index = child;
+    }
+    place(q, index, timer);
+}
+
+static void add_timer(Timers *q, Task *task, int64_t wake) {
+    static uint64_t order;
+    if (q->size == q->capacity) {
+        q->capacity = q->capacity ? 2 * q->capacity : 8;
+        q->items = realloc(q->items, (q->capacity + 1) * sizeof *q->items);
+        if (!q->items) abort();
+    }
+    fill(q, ++q->size, (Timer) {task, wake, ++order});
+}
+
+static void remove_timer(Timers *q, Task *task) {
+    size_t end = q->size--;
+    if (task->timer != end) fill(q, task->timer, q->items[end]);
+    task->timer = 0;
+}
+
 // Each virtual clock counts the tasks that can still make progress. A nested
 // clock, a real timer, I/O, or a wait on an outside queue keeps the count up.
 // Unrelated tasks (in particular the test runner) have no say in this clock.
 struct World {
     uint64_t id;
     size_t tasks, active;
+    Timers timers;
 };
 
 uint64_t i_world(void) { return i_current->world ? i_current->world->id : 0; }
@@ -30,28 +86,27 @@ World *i_enter_clock(void) {
     World *previous = i_current->world;
     World *world = malloc(sizeof *world);
     if (!world) abort();
-    *world = (World) {++serial, 1, 1};
+    *world = (World) {.id = ++serial, .tasks = 1, .active = 1};
     i_current->world = world;
     return previous;
 }
 
 static void pause_world(World *world) {
     if (--world->active) return;
-    Task *first = NULL, *blocked = NULL;
-    for (Task *t = waiting; t; t = t->next) {
-        if (t->world != world) continue;
-        if (t->clock && (!first || t->wake <= first->wake)) first = t;
-        if (!blocked && !t->fds) blocked = t;
-    }
-    if (first) {
+    if (world->timers.size) {
         // Wake just one. It may cancel the next sleeper, even at the same time.
-        Cell *clock = first->clock;
+        Timer first = world->timers.items[1];
+        Cell *clock = first.task->clock;
         i_drop(clock->value);
-        clock->value = i_int(first->wake);
-        i_wake(first);
-    } else if (blocked) {
-        blocked->deadlock = true;
-        i_wake(blocked);
+        clock->value = i_int(first.wake);
+        i_wake(first.task);
+        return;
+    }
+    for (Task *t = waiting; t; t = t->next) {
+        if (t->world != world || t->fds) continue;
+        t->deadlock = true;
+        i_wake(t);
+        break;
     }
 }
 
@@ -59,13 +114,13 @@ void i_leave_clock(World *previous) {
     World *world = i_current->world;
     i_current->world = previous;
     if (!world) return;
-    if (!--world->tasks)
+    if (!--world->tasks) {
+        free(world->timers.items);
         free(world);
-    else
+    } else
         pause_world(world);
 }
 
-static int timers;
 static nfds_t watching;
 // The system can deliver the signal to a thread doing a lookup in C.
 _Static_assert(ATOMIC_INT_LOCK_FREE == 2, "Signal notification requires lock-free integers.");
@@ -156,7 +211,7 @@ void i_start_task(Task *task, void (*run)(void *), void *argument) {
 
 void i_wake(Task *task) {
     if (task->running || task->finished) return;
-    if (task->wake && !task->clock) --timers;
+    if (task->timer) remove_timer(task->clock ? &task->world->timers : &timers, task);
     watching -= task->count;
     if (task->internal) task->world->active++;
     task->internal = false;
@@ -206,7 +261,7 @@ bool i_answer(void) {
     return i_continue();
 }
 
-static bool park(bool internal) {
+static bool park(bool internal, int64_t wake) {
     if (!i_continue()) return false;
     Task *task = i_current;
     task->running = false;
@@ -215,14 +270,18 @@ static bool park(bool internal) {
     task->next = waiting;
     if (waiting) waiting->previous = &task->next;
     waiting = task;
-    if (task->wake && !task->clock) ++timers;
+    // A virtual deadline may be negative or zero.
+    if (task->clock) {
+        if (task->world) add_timer(&task->world->timers, task, wake);
+    } else if (wake >= 0)
+        add_timer(&timers, task, wake);
     task->internal = internal && task->world;
     if (task->internal) pause_world(task->world);
     i_suspend();
     return i_continue();
 }
 
-bool i_park(void) { return park(true); }
+bool i_park(void) { return park(true, -1); }
 
 I i_delay(int64_t ms, Cell *clock) {
     if (ms <= 0) return i_unit;
@@ -231,10 +290,8 @@ I i_delay(int64_t ms, Cell *clock) {
     if (__builtin_add_overflow(time, ms, &deadline)) return i_panic("The time to wake is out of range.");
     Task *task = i_current;
     task->clock = clock;
-    task->wake = deadline;
-    bool ok = park(clock != NULL);
+    bool ok = park(clock != NULL, deadline);
     task->clock = NULL;
-    task->wake = 0;
     return ok ? i_unit : 0;
 }
 
@@ -245,9 +302,7 @@ static bool watch(struct pollfd *fds, nfds_t count, int timeout, bool idle) {
     for (nfds_t i = 0; i < count; i++) fds[i].revents = 0;
     task->fds = fds;
     task->count = count;
-    task->wake = timeout < 0 ? 0 : i_ticks() + timeout;
-    bool done = park(idle);
-    task->wake = 0;
+    bool done = park(idle, timeout < 0 ? -1 : i_ticks() + timeout);
     task->fds = NULL;
     task->count = 0;
     return done;
@@ -272,7 +327,7 @@ static void events(int64_t remaining) {
         timeout = 0;
     else if (wake < 0 && timeout > 50)
         timeout = 50; // Check signals even when the process has run out of descriptors.
-    for (Task *t = waiting; t; t = t->next) {
+    for (Task *t = waiting; n < watching; t = t->next) {
         for (nfds_t i = 0; i < t->count; i++) fds[n++] = t->fds[i];
     }
     if (wake >= 0) fds[n++] = (struct pollfd) {.fd = wake, .events = POLLIN};
@@ -302,22 +357,18 @@ static void events(int64_t remaining) {
 }
 
 static int64_t expire(void) {
-    // A late wakeup can leave several timers overdue. Take the earliest
-    // first. The oldest wait is last in the list, so it wins a tie.
-    Task *first = NULL;
-    for (Task *t = waiting; t; t = t->next)
-        if (!t->clock && t->wake && (!first || t->wake <= first->wake)) first = t;
-    if (!first) return INT64_MAX;
-    int64_t remaining = first->wake - i_ticks();
+    if (!timers.size) return INT64_MAX;
+    Timer first = timers.items[1];
+    int64_t remaining = first.wake - i_ticks();
     if (remaining > 0) return remaining;
-    i_wake(first);
+    i_wake(first.task);
     return 0;
 }
 
 static void serve(Task *task) {
     i_current = task;
     task->budget = 1024;
-    i_asked = ready || timers || watching || task->cancelled || task->broken;
+    i_asked = ready || timers.size || watching || task->cancelled || task->broken;
     if (interrupted) i_asked = 1;
     if (!task->stack) {
         task->stack = i_fiber(task->run, task->argument, i_move(&task->context));
@@ -362,8 +413,8 @@ I i_main_task(I (*start)(void)) {
             interrupted = 0;
             i_cancel(root);
         }
-        int64_t remaining = timers ? expire() : INT64_MAX;
-        if (watching || (!ready && timers)) {
+        int64_t remaining = expire();
+        if (watching || (!ready && timers.size)) {
             events(remaining);
             if (!ready) continue;
         }
@@ -387,6 +438,8 @@ I i_main_task(I (*start)(void)) {
         signal_output = signal_input = -1;
     }
     root = NULL;
+    free(timers.items);
+    timers = (Timers) {0};
     if (!p.result && first_signal && i_leaving.why == I_CANCELLED) {
         i_leaving = (Leaving) {0};
         return i_int(128 + first_signal);
@@ -409,7 +462,7 @@ bool i_wait(Waiters *list, uint64_t world) {
     else
         list->head = &waiter;
     list->tail = &waiter;
-    bool ok = park(i_world() == world);
+    bool ok = park(i_world() == world, -1);
     if (waiter.next)
         waiter.next->previous = waiter.previous;
     else
