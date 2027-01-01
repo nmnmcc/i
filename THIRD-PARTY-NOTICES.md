@@ -5,7 +5,6 @@ and its SHA-256 digest. The license files in the table are installed in `lib/i` 
 
 | Source | Use | License | File |
 |---|---|---|---|
-| cJSON 1.7.19 | Language server messages | MIT | `CJSON-LICENSE` |
 | mpdecimal 4.0.1 | Decimal arithmetic | BSD-2-Clause | `MPDECIMAL-COPYRIGHT.txt` |
 | nghttp2 1.70.0 | HTTP/2 protocol library | MIT | `NGHTTP2-COPYING` |
 | OpenSSL 3.6.4 | TLS and cryptographic operations | Apache-2.0 | `OPENSSL-LICENSE.txt` |

@@ -128,14 +128,75 @@ def basic(client, root):
     client.close(path)
 
 
+def messages(client, root):
+    # Exercise an incomplete UTF-8 code point, a second frame already in
+    # the stream, and recovery from an invalid JSON message.
+    bad = b"content-length: 1\r\n\r\n{"
+    data = json.dumps(dict(jsonrpc="2.0", method="completionItem/resolve", id="next",
+                           params={"label": "🌱" * 8192}), ensure_ascii=False).encode()
+    header = f"Content-Length: {len(data)}\r\n\r\n".encode()
+    payload = bad + header + data
+    start = payload.index("🌱".encode()) + 1
+    for part in (payload[:3], payload[3:start], payload[start:]):
+        client.server.stdin.write(part)
+    while (error := client.read()).get("method"):
+        pass
+    assert error["id"] is None and error["error"]["code"] == -32700, error
+    response = client.read()
+    assert response["id"] == "next" and response["result"]["label"] == "🌱" * 8192
+    path = root / "closed.i"
+    client.ask("textDocument/definition", textDocument=dict(uri=path.as_uri()), error="Open")
+    client.ask("unknown", error="Unknown method")
+    client.ask("initialize", error="Unexpected request")
+
+
+def snapshots(client, root):
+    project = root / "draft"
+    project.mkdir()
+    manifest = project / "i.toml"
+    manifest.write_text('name = "draft"\n')
+    other = project / "src" / "nested" / "data.i"
+    main = project / "src" / "main.i"
+    source = "(draft/nested/data)\nmain = () { print(show(data.answer)) }\n"
+    client.change(other, "(answer)\nanswer = 42\n")
+    client.change(main, source)
+    assert not client.diagnostics(main)
+    doc = dict(uri=main.as_uri())
+    definition = client.ask("textDocument/definition", textDocument=doc, position=position(source, "answer"))
+    assert definition["uri"] == other.as_uri(), definition
+    assert not main.exists() and not other.exists()
+    manifest.write_text("name = [")
+    client.notify("workspace/didChangeWatchedFiles", changes=[dict(uri=manifest.as_uri(), type=2)])
+    client.change(main, 'main = () { print( "draft" ) }\n')
+    errors = client.diagnostics(main)
+    assert any(d["code"] == "I0313" for d in errors), errors
+    assert client.ask("textDocument/formatting", textDocument=doc)
+    manifest.write_text('name = "draft"\n')
+    client.change(main, source)
+    assert not client.diagnostics(main)
+    client.close(main)
+    client.close(other)
+    assert not (project / "src").exists()
+
+
 def cancellation(client, root):
     path = root / "never.i"
     hung = ("forever = (written : #Syntax) -> #Syntax { forever(written) }\n"
             "x = @forever(1)\nmain = () { print(show(x)) }\n")
     client.change(path, hung)
+    request = dict(textDocument=dict(uri=path.as_uri()))
+    client.send(id="cancel", method="textDocument/hover", params=request)
+    client.notify("$/cancelRequest", id="cancel")
+    while (cancelled := client.read()).get("id") != "cancel":
+        pass
+    assert cancelled["error"]["code"] == -32800
+    client.send(id="cancel", method="textDocument/documentSymbol", params=request)
     time.sleep(1)
     client.change(path, "main = () { () }\n")
     assert not client.diagnostics(path)
+    while (symbols := client.read()).get("id") != "cancel":
+        pass
+    assert [entry["name"] for entry in symbols["result"]] == ["main"], symbols
     client.change(path, hung)
     issues = client.diagnostics(path)
     assert any(issue["code"] == "I0701" and "10 seconds" in issue["message"] for issue in issues), issues
@@ -283,6 +344,8 @@ def projects(client, root):
              "(\n\t(vat) = shop/prices,\n)\n\nmain = () { print(show(vat)) }\n")
     complete("(\n\t(vat) = shop/prices,\n)\n\ntotal = (price : #Pri¦) { price.cents + vat }\n", "#Price",
              "(\n\t(#Price, vat) = shop/prices,\n)\n\ntotal = (price : #Price) { price.cents + vat }\n")
+    complete("(\n\t(// Keep this comment.\n\t\tvat) = shop/prices,\n)\n\ntotal = (price : #Pri¦) { price.cents + vat }\n", "#Price",
+             "(\n\t(// Keep this comment.\n\t\t#Price, vat) = shop/prices,\n)\n\ntotal = (price : #Price) { price.cents + vat }\n")
     complete("main = () { regex.fi¦ }\n", "find", "main = () { regex.find }\n")
     complete("main = () { reg¦ }\n", "regex", "main = () { regex }\n")
 
@@ -388,7 +451,9 @@ if __name__ == "__main__":
         root = Path(directory)
         client = Editor(root)
         try:
+            messages(client, root)
             basic(client, root)
+            snapshots(client, root)
             navigation(client, root)
             calls(client, root)
             projects(client, root)

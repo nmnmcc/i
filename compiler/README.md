@@ -116,7 +116,7 @@ the emitter itself, so it can reproduce its own C translation unit.
 2. The seed builds `bin/i1` from the [compiler project](src/main.i). This first generation uses the
    package manager as a library. It runs `publish` on the same project to build `bin/i2`.
 3. The second generation emits the parser for macro evaluators. Make copies `bin/i2` to `bin/i`,
-   which builds the full package manager using those evaluators.
+   which builds the package manager and language server using those evaluators.
 
 Run `make -j8 bootstrap` to compare the C that all three emit for the compiler, check the compiler
 service and run sample programs. The installation includes `i`, `pm` and the language server.
@@ -187,11 +187,11 @@ expansion. The [test program](../tests/testing.py) checks the report, including 
 
 ## Editor
 
-The language server is a separate executable. Its analysis uses the [C implementation](native),
-also used for bootstrapping and for [comparison tests](../tests/frontend). Its [protocol process](editor/server.c) owns the open
-documents. Analysis runs in a child process, which can be discarded when an edit invalidates the result.
-Queries use a checked snapshot. A speculative edit cannot modify the graph used by a later query. An
-editor expansion has ten seconds to run. The command-line compiler imposes no such limit.
+The [language server](../tools/ilsp) is an i project. It uses the same compiler modules as `i check` and
+`i fmt`. Its [protocol process](../tools/ilsp/src/server.i) owns the open documents. A child process
+checks a snapshot using an overlay of those documents on disk. An edit ends the old process and
+discards its replies. A speculative rename or completion uses a separate view. An editor expansion
+has ten seconds to run. The command-line compiler imposes no such limit.
 
 The [Visual Studio Code extension](../editors/vscode) supplies highlighting and starts the server in
 trusted workspaces. The server checks `@extern` declarations. Clang checks the adjacent `.c` file during a build.

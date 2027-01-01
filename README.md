@@ -40,7 +40,7 @@ environment, GNU Make, Perl, curl, tar, gzip, bzip2 and a SHA-256 utility. On ma
 Line Tools. On Windows use a Linux distribution in WSL. The [build inputs](build-aux/sources) have pinned
 versions and hashes. The first build downloads them into `bin`. A [seed compiler](compiler/native)
 written in C builds the first generation. That compiler builds `bin/i` from the same i sources.
-You can start from a checkout without installing i.
+It then builds the package manager and language server. You can start from a checkout without installing i.
 
 ```console
 $ make -j8
@@ -146,7 +146,8 @@ the language server, all bundled packages, sample programs and process-level che
 |---|---|
 | [`examples/`](examples) | projects to learn from, starting with [`tour`](examples/tour) |
 | [`pkgs/`](pkgs) | the packages that come with the toolchain, such as the standard library [`std`](pkgs/std) |
-| [`tools/pm`](tools/pm) | the package manager, the first large program that is written in i |
+| [`tools/pm`](tools/pm) | the package manager |
+| [`tools/ilsp`](tools/ilsp) | how the editor checks a project and indexes names |
 | [`SPEC.md`](SPEC.md) | the specification |
 | [`DESIGN.md`](DESIGN.md) | why i is as it is, and what was decided against |
 | [`style/`](style/README.md) | how to write i code, modeled on the Go Style Guide |

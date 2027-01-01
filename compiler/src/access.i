@@ -91,6 +91,7 @@ record = (r : #Context, target : #Binding, name : String, construct : Bool, site
 	_    : #Fail[#Fault],
 ) -> () {
 	bindings.mention(r.module.id, r.statement, target)
+	options.each(defs.observe, (observe) { observe(site, name, target.target.id) })
 	@if(target.target.token.at.file == r.module.id || name != target.target.name, (), {
 		arrays.each(r.module.tree.imports, (item) {
 			@if(arrays.exists(item.names, (pair) { pair.1 == name }), {

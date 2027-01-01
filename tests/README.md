@@ -33,9 +33,9 @@ export PKG_CONFIG_PATH="$(brew --prefix libpq)/lib/pkgconfig:$(brew --prefix mar
 - [format.py](format.py) checks layout, idempotence, malformed input and file permissions. It also
   scrambles the spacing of all sources and checks that formatting restores each original file.
   [style.py](style.py) checks examples from
-  the style guide. [index.c](index.c) checks the names in the repository and [editor.py](editor.py)
+  the style guide. [The index test](index) checks the names in the repository and [editor.py](editor.py)
   talks to the language server over its public byte stream.
-- [native.sh](native.sh) checks the compiler project, package manager, packages, example tests and
+- [native.sh](native.sh) checks the compiler, package manager, language server, packages, example tests and
   program outputs. It compares both development and release builds of each file in [run](run) with
   its matching `.out`. Each example project has an
   `expected.out`. Set `I_ACCEPT=1` to update the outputs, then review the changes.

@@ -20,14 +20,12 @@ trap 'rm -rf "$work"' EXIT
 echo "Building i $(cat VERSION) for $build..."
 make -s -j"${JOBS:-8}" install DESTDIR="$work" PREFIX=/i
 bin=$work/i/lib/i/bin
-# Keep the checkout's debug information out of both the tools and the objects
-# that will be linked into programs. The compiler and package manager
-# were already built with 'publish'.
+# All three executables were built with 'publish'. Strip debug information
+# from the objects that will be linked into user programs.
 if [[ $build = linux-* ]]; then
-    strip "$bin/ilsp"
     strip -S "$bin/libi.a" "$bin/libexpand.a"
 else
-    /usr/bin/strip -S "$bin/ilsp" "$bin/libi.a" "$bin/libexpand.a"
+    /usr/bin/strip -S "$bin/libi.a" "$bin/libexpand.a"
 fi
 cp VERSION "$work/i/"
 cp install.sh VERSION "$out/"

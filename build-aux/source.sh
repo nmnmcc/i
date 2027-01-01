@@ -11,7 +11,7 @@ $(awk -v key="$name" '$1 == key {print $2, $3}' build-aux/sources)
 EOF
 [ -n "$url" ] || { echo "Unknown archive: $name" >&2; exit 1; }
 case "$destination" in
-    bin/cjson|bin/mpdecimal|bin/nghttp2|bin/openssl|bin/pcre2|bin/sqlite|bin/toml|bin/ucontext|bin/zlib) ;;
+    bin/mpdecimal|bin/nghttp2|bin/openssl|bin/pcre2|bin/sqlite|bin/toml|bin/ucontext|bin/zlib) ;;
     *) echo "Invalid archive destination: $destination" >&2; exit 1 ;;
 esac
 mkdir -p bin

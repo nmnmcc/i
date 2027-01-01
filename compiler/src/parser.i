@@ -27,7 +27,7 @@
 		token,
 		type_name,
 	) = compiler/parser/input,
-	(#Node, #SourceFile, Rest, binary, node, part, unary) = compiler/syntax,
+	(#Node, #SourceFile, #Spelling, Rest, binary, node, part, unary) = compiler/syntax,
 	(substitute) = compiler/syntax/changes,
 	(#Token, scan) = compiler/tokens,
 )
@@ -58,11 +58,11 @@ statements = (file : Int, source : String) <- (_ : #Fail[#Fault]) -> #Node {
 	read(scan(file, source), () { block(0, "statements") })
 }
 
-parameters = () <- (_ : #Reader, _ : #Fail[#Fault]) -> Array[String] {
-	more = (items : List[String]) -> List[String] {
+parameters = () <- (_ : #Reader, _ : #Fail[#Fault]) -> Array[#Token] {
+	more = (items : List[#Token]) -> List[#Token] {
 		t = type_name()
-		@if(strings.starts_with(t.text, "#") || lists.contains(items, t.text), fail("4.2", t.at, "Invalid or repeated type parameter."), ())
-		all = #Cons(t.text, items)
+		@if(strings.starts_with(t.text, "#") || lists.exists(items, (earlier) { earlier.text == t.text }), fail("4.2", t.at, "Invalid or repeated type parameter."), ())
+		all = #Cons(t, items)
 		@if(take(",") && not(is("]")), more(all), all)
 	}
 	@if(take("["), {
@@ -70,6 +70,10 @@ parameters = () <- (_ : #Reader, _ : #Fail[#Fault]) -> Array[String] {
 		expect("]")
 		lists.to_array(lists.reverse(all))
 	}, arrays.of())
+}
+
+generic = (body : #Node, params : Array[#Token]) -> #Node {
+	@if(arrays.is_empty(params), body, #Node(..body, parameters = arrays.map(params, (t) { t.text }), spelling = #Spelling(..body.spelling, variables = params)))
 }
 
 arguments = (depth : Int) <- (_ : #Reader, _ : #Fail[#Fault]) -> Array[#Node] {
@@ -82,7 +86,10 @@ apply = (body : #Node, start : #Token, args : Array[#Node]) <- (_ : #Fail[#Fault
 	|> (params ? arrays.is_empty(params)) { #Node(..body, arguments = args) }
 	 & (params ? arrays.length(params) != arrays.length(args)) { fail("4.2", start.at, "Incorrect number of type arguments.") }
 	 & (_ ? arrays.exists(args, (arg) { arg.form == "hole" })) { fail("4.2", start.at, "Expected a written type argument.") }
-	 & (params) { #Node(..substitute(body, params, args), parameters = arrays.of()) }
+	 & (params) {
+		value = substitute(body, params, args)
+		#Node(..value, parameters = arrays.of(), spelling = #Spelling(..value.spelling, variables = arrays.of(), applied = #Some(body)))
+	 }
 }
 
 type = (depth : Int) <- (_ : #Reader, _ : #Fail[#Fault]) -> #Node { type_with(depth, 0, #False()) }
@@ -138,7 +145,7 @@ type_with = (outer : Int, minimum : Int, result : Bool) <- (_ : #Reader, _ : #Fa
 		})
 	}
 	value = more(first)
-	@if(arrays.is_empty(params), value, #Node(..value, parameters = params))
+	generic(value, params)
 }
 
 pattern = (depth : Int) <- (_ : #Reader, _ : #Fail[#Fault]) -> #Node {
@@ -199,7 +206,8 @@ key = (depth : Int, mode : Mode, before : #Keys) <- (_ : #Reader, _ : #Fail[#Fau
 			#Some(node("var", start, "_"))
 		})
 	}, value.fallback)
-	item = #Node(..value, label = @if(label, start.text, ""), parameter = @if(parameter, start.text, ""), rest = rest, fallback = fallback)
+	spelling = @if(label || parameter, #Spelling(..value.spelling, key = #Some(start.at)), value.spelling)
+	item = #Node(..value, spelling = spelling, label = @if(label, start.text, ""), parameter = @if(parameter, start.text, ""), rest = rest, fallback = fallback)
 	#Keys(
 		items     = #Cons(item, before.items),
 		labels    = @if(label, #Cons(start.text, before.labels), before.labels),
@@ -246,7 +254,7 @@ function = (depth : Int) <- (_ : #Reader, _ : #Fail[#Fault]) -> #Node {
 		all = #Cons(branch, before)
 		@if(take("&"), branches(all), lists.reverse(all))
 	}
-	#Node(..node("function", start, parts = lists.to_array(branches(#Nil()))), parameters = params)
+	generic(node("function", start, parts = lists.to_array(branches(#Nil()))), params)
 }
 
 macro = (t : #Token, depth : Int) <- (_ : #Reader, _ : #Fail[#Fault]) -> #Node {

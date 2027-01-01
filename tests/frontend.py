@@ -49,7 +49,7 @@ def files(directory):
 
 
 def projects(directory):
-    yield from (Path("compiler"), Path("tools/pm"), Path("tests/frontend"))
+    yield from (Path("compiler"), Path("tools/pm"), Path("tools/ilsp"), Path("tests/frontend"), Path("tests/index"))
     yield from sorted(Path("pkgs").glob("*/i.toml"))
     yield from sorted(path.parent for path in Path("examples").glob("*/i.toml"))
     yield from sorted(Path("tests/run").glob("*.i"))

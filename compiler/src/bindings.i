@@ -54,6 +54,7 @@
 // Keep separate records of an imported module and of each name imported without its alias.
 #Bindings = (
 	fresh            = () -> Int,
+	observe          = Option[(#Place, String, Int) -> ()],
 	next_global      = () -> Int,
 	next_constructor = () -> Int,
 	globals          = #State[List[Int]],
@@ -73,9 +74,10 @@
 )
 
 // create allocates independent definition tables and counters for a program.
-create = () -> #Bindings {
+create = (observe : Option[(#Place, String, Int) -> ()] = #None()) -> #Bindings {
 	#Bindings(
 		fresh            = counter(),
+		observe          = observe,
 		next_global      = counter(),
 		next_constructor = counter(),
 		globals          = cell[List[Int]](#Nil()),

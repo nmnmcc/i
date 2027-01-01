@@ -18,13 +18,14 @@
 
 // A #Toolchain carries the build settings of the native host.
 #Toolchain = (
-	root    = String,
-	binary  = String,
-	system  = "darwin" | "glibc" | "musl",
-	version = String,
-	cc      = String,
-	static  = Bool,
-	libdir  = String,
+	root              = String,
+	binary            = String,
+	system            = "darwin" | "glibc" | "musl",
+	version           = String,
+	cc                = String,
+	static            = Bool,
+	libdir            = String,
+	expansion_seconds = Int,
 )
 
 // archives lists the runtime libraries in link order.
@@ -43,7 +44,7 @@ find = () <- (process : #Process, files : #Files, _ : #Foreign, _ : #Fail[#Fault
 		 & (_ : "" | "clang" ? configured == "" && system == "darwin" && files.exists("/usr/bin/clang")) { "/usr/bin/clang" }
 		 & ("") { "clang" }
 		 & (other) { other }
-	#Toolchain(root = root, binary = binary, system = system, version = version, cc = cc, static = static, libdir = libdir)
+	#Toolchain(root = root, binary = binary, system = system, version = version, cc = cc, static = static, libdir = libdir, expansion_seconds = 0)
 }
 
 // work creates a directory on the same file system as the destination.

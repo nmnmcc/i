@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+name = "ilsp"
+
+[dependencies]
+compiler = { path = "../../compiler" }
+pm = { path = "../pm" }

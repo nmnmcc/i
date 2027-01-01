@@ -22,12 +22,13 @@ their types: everything is data and functions.
 ## Done
 
 The [compiler](compiler) checks i, expands macros and emits C. Clang builds the executable. The
-[runtime](runtime) and the libraries that ship with i link statically. The language server is a separate
-program. The package manager is written in i.
+[runtime](runtime) and the libraries that ship with i link statically. The [language server](tools/ilsp)
+and [package manager](tools/pm) are separate programs written in i. The editor checks open
+documents with the same compiler modules as the command line.
 
 The [compiler](compiler/src/main.i) builds itself. Starting with the [C seed](compiler/native),
 Make builds two generations from i sources. The second supplies the parser for macro evaluators
-and builds the full package manager. `make bootstrap` compares generated C across all three
+and builds the full package manager and language server. `make bootstrap` compares generated C across all three
 generations. The [comparison tests](tests/frontend) check the implementations on the same inputs,
 including errors and incomplete programs.
 

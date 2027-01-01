@@ -27,6 +27,7 @@ echo 'leaks: 0' >"$work/clean"
 "$i" check compiler
 "$i" test compiler --fresh
 "$i" test tools/pm --fresh
+"$i" test tools/ilsp --fresh
 "$i" test pkgs/std --fresh
 "$i" test pkgs/jose --fresh
 "$i" test pkgs/otel --fresh

@@ -24,7 +24,7 @@ quoted_arguments = () {
 	testing.equal(catch(() { split("-L'foo") }) |> (#Error(f)) { f.message } & (_) { "" }, "Unclosed quote in the output of pkg-config.")
 }
 
-host = #Toolchain(root = "/i", binary = "/i/bin/i", system = "glibc", version = "1", cc = "cc", static = #True(), libdir = "/static")
+host = #Toolchain(root = "/i", binary = "/i/bin/i", system = "glibc", version = "1", cc = "cc", static = #True(), libdir = "/static", expansion_seconds = 0)
 empty = #Link(libraries = arrays.of(), companions = arrays.of(), header = "", resolver = #False())
 job = #Build(mode = "development", link = empty, expansion = #False(), source = "a.c", header = "a.h", executable = "a")
 

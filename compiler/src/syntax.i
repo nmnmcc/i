@@ -11,6 +11,7 @@
 (
 	Form,
 	Rest,
+	#Spelling(..),
 	#Node(..),
 	#Import(..),
 	#Export(..),
@@ -29,6 +30,12 @@ Form = "literal" | "var" | "keys" | "call" | "get" | "function" | "branch" | "bl
 // Rest says which keys an item stands for [3.8].
 Rest = "single" | "positions" | "labels" | "others"
 
+// A #Spelling keeps source positions that would otherwise disappear when
+// the parser applies a generic type or attaches a label to a value.
+#Spelling = (key = Option[#Place], variables = Array[#Token], applied = Option[#Node])
+
+plain = #Spelling(key = #None(), variables = arrays.of(), applied = #None())
+
 // A #Node has its parts in source order. The label, parameter name, rest and default value
 // belong to this occurrence of the node in a set. An absent name is the empty string.
 // The resolver gives each node an id. A binding is the id of a declaration, or zero
@@ -42,6 +49,7 @@ Rest = "single" | "positions" | "labels" | "others"
 	generated  = Bool,
 	form       = Form,
 	token      = #Token,
+	spelling   = #Spelling,
 	name       = String,
 	parts      = Array[#Node],
 	label      = String,
@@ -74,6 +82,7 @@ node = (form : Form, token : #Token, name : String = "", parts : Array[#Node] = 
 		generated  = #False(),
 		form       = form,
 		token      = token,
+		spelling   = plain,
 		name       = name,
 		parts      = parts,
 		label      = "",

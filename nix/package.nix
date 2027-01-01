@@ -56,6 +56,7 @@ clangStdenv.mkDerivation (finalAttrs: {
       (sources ../runtime)
       (sources ../pkgs)
       (sources ../tools/pm)
+      (sources ../tools/ilsp)
     ];
   };
 

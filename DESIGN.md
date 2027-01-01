@@ -255,8 +255,8 @@ The compiler checks the service requirements of the i code. It trusts the C impl
 isolates compiler state and makes cancellation possible. It provides no sandbox. The editor therefore requires a
 trusted workspace before it starts the language server.
 
-**The package manager is written in i.** The compiler calls its source graph functions as a library.
-The editor asks the package manager for the graph. Both use one implementation of version ranges,
+**The package manager is written in i.** The compiler and language server call its source
+graph functions as a library. They use one implementation of version ranges,
 resolution and the lock format. An ordinary build can fetch a missing locked package. Changing versions requires
 a package command.
 
@@ -267,12 +267,16 @@ toolchain because the repository includes the source of a seed compiler. A priva
 package manager with only its source graph entry point breaks the cycle between building the compiler
 and expanding the macros of the package manager's command line. The seed builds the first generation,
 which builds the compiler that ships. That compiler supplies the parser for macro expansion and builds
-the full package manager. An installation needs neither the seed nor the private package manager.
+the full package manager and language server. Only these three tools are installed.
 
 Compare the C that the three generations emit before the platform linker adds paths or build identifiers.
 They can agree on a mistake, so also test the resulting compiler against the language rules and packages.
-The editor still uses the C implementation. Compare the two implementations on the same inputs, including
-rejected programs and incomplete edits.
+Compare the two implementations on the same inputs, including rejected programs and incomplete edits.
+
+**The editor uses the compiler as a library.** Both resolve names, check types, expand macros and
+format source with the same code. The parser preserves the spelling of labels and type parameters.
+The resolver can report each reference before expansion discards it. The editor uses these positions
+to build its index. Only the editor keeps the index and the open documents.
 
 **The editor waits ten seconds for a macro**, and cancels it at once when the text that it reads changes, so that a macro
 that does not end cannot stop the language server. The compiler of the command line waits as long as it takes, because a

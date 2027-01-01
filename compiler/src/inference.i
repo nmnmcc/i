@@ -22,10 +22,12 @@
 )
 
 (
+	constructor,
 	infer,
 	statement,
 )
 
+// constructor gives the function type of a nominal type used as a value.
 constructor = (target : #Node) -> #Node {
 	body = part(target, 0)
 	params = arrays.append(body.parameters, target.parameters)

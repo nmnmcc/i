@@ -70,7 +70,13 @@ evaluate = (m : #Module, p : #Program, dir : String, inputs : String, tc : #Tool
 			directory = @if(folder == "", #None(), #Some(folder)),
 			variables = arrays.of(("I_LEAKS", "0")),
 		)
-		catch(() { commands.run(cmd) })
+		catch(() {
+			@if(tc.expansion_seconds == 0, commands.run(cmd), {
+				tasks.timeout(time.seconds(tc.expansion_seconds), () { commands.run(cmd) })
+				|> (#Some(outcome)) { outcome }
+				 & (#None()) { commands.#Finished(status = 1, output = "", errors = "The compile-time call exceeded " <> show(tc.expansion_seconds) <> " seconds.") }
+			})
+		})
 		|> (#Ok(result)) { result }
 		 & (#Error(commands.#NotStarted(message = reason, ..))) { fail_here("", reason) }
 	})
