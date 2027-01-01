@@ -1,163 +1,184 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Which key of a set goes to which key of a set pattern, or of the input of a function type (Section 4.16 of SPEC.md): a
-// label goes to the key that it is, or else to the position that it names, and the positions fill, in order, the positions
-// that are left.
+// The same placement rule applies to a function type, a call and a pattern [4.16].
+// A destination is an index into the written input. Physical field offsets are a
+// separate choice made only after the keys have been determined.
 
 (
-	(Key) = compiler/core,
-	(#OpenSets, #Parameter, #Sets, Type) = compiler/types,
+	(#Bindings) = compiler/bindings,
+	(#Fault) = compiler/faults,
+	(#Node, Rest, part, synthetic) = compiler/syntax,
+	(combine, expand, field, keys, named, structure) = compiler/types,
 )
 
 (
-	#Others(..),
-	#Case(..),
+	destinations,
 	place,
-	cases,
+	accepted,
+	#Layout(..),
+	layout,
+	same,
+	fixed,
 )
 
-// #Others says what happens with the keys that are left over: whether positions and labels are taken as they are, and
-// whether there can be any others, which nothing takes.
-#Others = (any = Bool, positions = Bool, labels = Bool)
-
-// A #Case is the sets of a type that are taken in the same way, told apart by their keys.
-#Case = (
-	keys = Array[Key],
-	// The key that receives each key, if one does.
-	targets = Array[Option[Key]],
-	// The labels that a set can have or lack, each with the key that receives it.
-	optional = Array[(String, Key)],
-	// The labels that no set has, because its value would go where another one is.
-	absent = Array[String],
-	// Whether the sets can have further positions, and other labels.
-	has_positions = Bool,
-	has_labels    = Bool,
-)
-
-// place returns the key of 'wanted' that receives each of the 'given' keys, if one does, or nothing if the set is not taken.
-// 'parameters' has the names of the wanted keys, and says which of them can be left out.
-place = (parameters : Array[#Parameter], wanted : Array[Key], others : #Others, given : Array[Key]) -> Option[Array[Option[Key]]] {
-	count = types.position_count(wanted)
-	labeled = arrays.map(types.labels_of(given), (label) { target(parameters, wanted, others, label) })
-	free = arrays.filter(arrays.range(0, count), (index) { not(arrays.contains(labeled, #Some(index))) })
-	left = arrays.length(free)
-	filled = arrays.map(arrays.range(0, types.position_count(given)), (index) -> Option[Key] {
-		@if(index < left, #Some(arrays.at(free, index)), @if(others.positions, #Some(count + index - left), #None()))
-	})
-	targets = arrays.append(filled, labeled)
-	is_complete = arrays.all(wanted, (key) { arrays.contains(targets, #Some(key)) || is_optional(parameters, key) })
-	@if(is_complete && { others.any || not(arrays.contains(targets, #None())) }, #Some(targets), #None())
+index = (items : Array[#Node], rest : Rest) -> Int {
+	options.default_value(arrays.find_index(items, (item) { item.rest == rest }), -1)
 }
 
-// The key that receives a label: the label itself, the position with this name, or none.
-target = (parameters : Array[#Parameter], wanted : Array[Key], others : #Others, label : String) -> Option[Key] {
-	named = arrays.find(parameters, (one) {
-		types.is_position(one.key) && one.name == #Some(label) && arrays.contains(wanted, one.key)
-	})
-	named
-	|> (_ ? arrays.contains(wanted, label)) { #Some(label) }
-	 & (#Some(one)) { #Some(one.key) }
-	 & (#None()) { @if(others.labels, #Some(label), #None()) }
-}
-
-is_optional = (parameters : Array[#Parameter], key : Key) -> Bool {
-	arrays.exists(parameters, (one) { one.key == key && one.is_optional })
-}
-
-// cases returns how the sets of a plain set type, or those of a constructor, are taken.
-cases = (parameters : Array[#Parameter], wanted : Array[Key], others : #Others, given : Type) -> Array[#Case] {
-	given
-	|> (#Sets(keys, ..)) {
-		place(parameters, wanted, others, keys)
-		|> options.to_array
-		|> arrays.map((targets) { #Case(..nothing, keys = keys, targets = targets) })
+by_name = (params : Array[#Node], names : Array[String], label : String, labels : Int) -> Int {
+	position = (i : Int, n : Int) -> Int {
+		arrays.get(params, i)
+		|> (#None()) { -1 }
+		 & (#Some(p) ? p.rest != "single" || p.label != "") { position(i + 1, n) }
+		 & (#Some(p)) {
+			name = options.default_value(arrays.get(names, n), p.parameter)
+			@if(name == label, i, position(i + 1, n + 1))
+		 }
 	}
-	 & (sets : #OpenSets) { open_cases(parameters, wanted, others, sets) }
-	 & (_) { arrays.of() }
+	arrays.find_index(params, (p) { p.label == label })
+	|> (#Some(i)) { i }
+	 & (#None()) { @if(labels >= 0, labels, position(0, 0)) }
 }
 
-nothing = #Case(
-	keys          = arrays.of(),
-	targets       = arrays.of(),
-	optional      = arrays.of(),
-	absent        = arrays.of(),
-	has_positions = #False(),
-	has_labels    = #False(),
-)
+// destinations assigns names before positions. A negative destination means that even
+// the rest parameters have no place for this argument.
+destinations = (input : #Node, args : #Node, names : Array[String] = arrays.of()) -> Array[Int] {
+	items = input.parts
+	positions = index(items, "positions")
+	labels = index(items, "labels")
+	reserved = arrays.map(args.parts, (arg) {
+		@if(arg.label == "", -1, by_name(items, names, arg.label, labels))
+	})
+	next = (n : Int) -> Int {
+		arrays.get(items, n)
+		|> (#None()) { positions }
+		 & (#Some(item) ? item.rest != "single" || item.label != "" || arrays.contains(reserved, n)) { next(n + 1) }
+		 & (_) { n }
+	}
+	(_, reversed) = arrays.fold(arrays.indexed(args.parts), (0, #Nil()), ((n : Int, before : List[Int]), (i, arg)) {
+		(j, dest) = arg.rest
+			|> ("others") { (arrays.length(items), -1) }
+			 & ("labels") { (n, labels) }
+			 & ("positions") { (n, positions) }
+			 & (_ ? arg.label != "") { (n, arrays.at(reserved, i)) }
+			 & (_) {
+				k = next(n)
+				(@if(k == positions, arrays.length(items), k + 1), k)
+			 }
+		(j, #Cons(dest, before))
+	})
+	lists.to_array(lists.reverse(reversed))
+}
 
-open_cases = (parameters : Array[#Parameter], wanted : Array[Key], others : #Others, given : #OpenSets) -> Array[#Case] {
-	own = types.labels_of(given.keys)
-	count = types.position_count(wanted)
-	can_have = (label : String) -> Bool { arrays.contains(own, label) || types.further_at(given, label) != types.never }
-	receiver = (label : String) -> Option[Key] { target(parameters, wanted, others, label) }
-	(optional, certain) = types.labels_of(wanted)
-		|> arrays.filter((label) { not(arrays.contains(own, label)) })
-		|> arrays.partition((label) { is_optional(parameters, label) })
-	is_taken = arrays.all(certain, can_have) && { others.any || arrays.all(own, (label) { options.is_some(receiver(label)) }) }
+required = (p : #Node) -> Bool { p.rest == "single" && options.is_none(p.fallback) }
 
-	least = types.position_count(given.keys)
-	has_further = given.positions != types.never
-	// From this number of positions on, every number is taken alike.
-	most = @if(has_further, math.max(least, count) + 1, least)
-	arrays.flat_map(@if(is_taken, arrays.range(least, most + 1), arrays.of()), (number) {
-		arrays.map(filled(parameters, wanted, others, given, 0, number), (case) {
-			labels = arrays.sort(arrays.concat(arrays.of(own, certain, types.labels_of(case.keys))))
-			#Case(
-				keys    = types.keys_of(number, labels),
-				targets = arrays.append(case.targets, arrays.map(labels, receiver)),
-				optional = arrays.append(
-					arrays.map(arrays.filter(optional, can_have), (label) { (label, label) }),
-					case.optional,
-				),
-				absent        = case.absent,
-				has_positions = has_further && number == most,
-				has_labels    = given.labels != types.never && { others.any || others.labels },
-			)
+// place collects the types assigned to each parameter. A hole leaves the default
+// available. The caller supplies the two type operations used during inference.
+place = [N](
+	input : #Node,
+	args  : #Node,
+	fits  : (#Node, #Node) <- (..N) -> Bool,
+	unite : (#Node, #Node) <- (..N) -> #Node,
+) -> (items = Array[#Node], ok = Bool) {
+	dest = destinations(input, args)
+	open = index(input.parts, "others") >= 0
+	labels = index(input.parts, "labels") >= 0
+	(named_args, positional) = arrays.partition(arrays.indexed(args.parts), ((_, item)) { item.label != "" })
+	blank = arrays.repeat(synthetic("hole", ""), arrays.length(input.parts))
+	(placed, _, ok) = arrays.fold(arrays.append(named_args, positional), (blank, open, #True()), (
+		(before : Array[#Node], ignore : Bool, valid : Bool),
+		(i, arg),
+	) {
+		n = arrays.at(dest, i)
+		@if(arg.rest == "others", {
+			filled = arrays.map(before, (t) { @if(t.form == "hole", named("?"), t) })
+			(filled, #True(), valid)
+		}, {
+			allowed = arg.rest != "labels" || arrays.all(arrays.indexed(input.parts), ((k, p)) {
+				{ p.label == "" || arrays.at(before, k).form != "hole" || fits(arg, p) } && { labels || p.parameter == "" }
+			})
+			@if(n < 0, (before, ignore, valid && allowed && ignore), {
+				old = arrays.at(before, n)
+				t = field(arg)
+				value = @if(old.form == "hole", t, unite(old, t))
+				(arrays.set(before, n, value), ignore, valid && allowed)
+			})
 		})
 	})
+	filled = arrays.all(arrays.zip(input.parts, placed), ((p, t)) { not(required(p)) || t.form != "hole" })
+	(items = placed, ok = ok && filled)
 }
 
-// The ways in which the positions from 'index' on receive their values, if 'left' positions of the set are left: from one of
-// them, and otherwise from a label with the name of the position. The keys of these cases are only such labels.
-filled = (
-	parameters : Array[#Parameter],
-	wanted     : Array[Key],
-	others     : #Others,
-	given      : #OpenSets,
-	index      : Int,
-	left       : Int,
-) -> Array[#Case] {
-	rest = (left : Int, change : (#Case) -> #Case) -> Array[#Case] {
-		arrays.map(filled(parameters, wanted, others, given, index + 1, left), change)
-	}
-	name = arrays.find(parameters, (one) { one.key == index })
-		|> options.flat_map((one) { one.name })
-		|> options.filter((name) { not(arrays.contains(wanted, name)) })
-	name
-	|> (_ ? index == types.position_count(wanted)) {
-		targets = arrays.map(arrays.range(index, index + left), (position) -> Option[Key] {
-			@if(others.positions, #Some(position), #None())
-		})
-		@if(left == 0 || others.any || others.positions, arrays.of(#Case(..nothing, targets = targets)), arrays.of())
-	}
-	 & (#Some(name) ? arrays.contains(given.keys, name)) { rest(left, (case) { case }) }
-	 & (_) {
-		possible = options.filter(name, (name) { types.further_at(given, name) != types.never }) |> options.to_array
-		by_name = () -> Array[#Case] {
-			arrays.flat_map(possible, (name) {
-				rest(left, (case) { #Case(..case, keys = arrays.append(arrays.of(name), case.keys)) })
-			})
-		}
-		by_position = () -> Array[#Case] {
-			rest(left - 1, (case) {
-				targets = arrays.append(arrays.of(#Some(index)), case.targets)
-				#Case(..case, targets = targets, absent = arrays.append(possible, case.absent))
-			})
-		}
-		without = () -> Array[#Case] {
-			own = arrays.map(possible, (name) { (name, index) })
-			rest(0, (case) { #Case(..case, optional = arrays.append(own, case.optional)) })
-		}
-		@if(left > 0, arrays.append(by_position(), by_name()), @if(is_optional(parameters, index), without(), by_name()))
+// accepted expresses an overload's domain using the keys supplied by its caller.
+// A generic branch or a spread can prevent this comparison.
+accepted = (type : #Node, args : #Node) <- (_ : #Bindings, _ : #Fail[#Fault]) -> Option[#Node] {
+	fn = expand(type)
+	fn.form
+	|> (_ ? not(arrays.is_empty(fn.parameters)) || args.form != "keys") { #None() }
+	 & ("both") {
+		(accepted(part(fn, 0), args), accepted(part(fn, 1), args))
+		|> ((#Some(a), #Some(b))) { #Some(combine("choice", a, b)) }
+		 & (_) { #None() }
 	 }
+	 & ("arrow" ? arrays.all(args.parts, (item) { item.rest == "single" })) {
+		input = part(fn, 0)
+		dest = destinations(input, args)
+		open = index(input.parts, "others") >= 0
+		missing = arrays.exists(arrays.indexed(input.parts), ((i, p)) { required(p) && not(arrays.contains(dest, i)) })
+		@if(missing || { not(open) && arrays.contains(dest, -1) }, #Some(named("Never")), {
+			#Some(keys(arrays.map_indexed(args.parts, (i, item) {
+				n = arrays.at(dest, i)
+				field(@if(n < 0, named("Any"), part(input, n)), item.label)
+			})))
+		})
+	 }
+	 & (_) { #None() }
+}
+
+// A #Layout lists the source indices in physical order. Bits 0 and 1 denote a further
+// position and label. Bit 2 denotes the untyped remainder of a pattern.
+#Layout = (indices = Array[Int], positions = Int, labels = Int, rest = Int)
+
+// layout puts fixed positions first, then sorted labels, then the two rest fields.
+layout = (set : #Node) -> #Layout {
+	single = arrays.filter(arrays.indexed(set.parts), ((_, item)) { item.rest == "single" })
+	(pos, names) = arrays.partition(single, ((_, item)) { item.label == "" })
+	ordered = arrays.append(pos, arrays.sort_by(names, ((_, item)) { item.label }))
+	extra = index(set.parts, "positions")
+	other = index(set.parts, "labels")
+	tail = arrays.filter(arrays.of(extra, other), (i) { i >= 0 })
+	mask = @if(extra >= 0, 1, 0) + @if(other >= 0, 2, 0) + @if(index(set.parts, "others") >= 0, 4, 0)
+	#Layout(
+		indices   = arrays.append(arrays.map(ordered, (pair) { pair.0 }), tail),
+		positions = arrays.length(pos),
+		labels    = arrays.length(names),
+		rest      = mask,
+	)
+}
+
+// same compares the fixed layouts of two products.
+same = (a : #Node, b : #Node) -> Bool {
+	x = layout(a)
+	y = layout(b)
+	x.rest == 0 && y.rest == 0 && x.positions == y.positions && x.labels == y.labels
+		&& arrays.all(arrays.zip(x.indices, y.indices), ((i, j)) {
+			u = part(a, i)
+			v = part(b, j)
+			u.label == v.label && options.is_none(u.fallback) && options.is_none(v.fallback)
+		})
+}
+
+// fixed describes keys that are known without inspecting a value.
+fixed = (type : #Node) <- (_ : #Bindings, _ : #Fail[#Fault]) -> Option[#Node] {
+	t = structure(type)
+	t.form
+	|> ("except") { fixed(part(t, 0)) }
+	 & ("both") { fixed(part(t, 0)) |> (#None()) { fixed(part(t, 1)) } & (a) { a } }
+	 & ("choice") {
+		(fixed(part(t, 0)), fixed(part(t, 1)))
+		|> ((#Some(a), #Some(b)) ? same(a, b)) { #Some(a) }
+		 & (_) { #None() }
+	 }
+	 & ("keys" ? arrays.all(t.parts, required)) { #Some(t) }
+	 & (_) { #None() }
 }

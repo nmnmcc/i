@@ -174,15 +174,41 @@ def large():
                        False, last == "String", True)
 
 
-def run(lines):
+def boundaries():
+    # Include both values outside Data and data outside the family of constructors.
+    yield "@" + base + ";Tree=#Leaf | #Two[Tree, Tree];Empty=#Box[Empty]"
+    yield question("Tree", "Data", False, True, True, True, True, normalize=True)
+    yield question("Tree", "Any - Data", False, False, False, normalize=True)
+    yield question("Data", "Tree", False, False, True)
+    yield question("Any", "Tree", False, False, True)
+    yield question("Empty", "Tree", True, True, False)
+    yield question("Tree", "#Two[Tree, Tree] | #Leaf", False, True, True)
+    yield question("Tree", "#Two[Tree, Int]", False, False, False)
+    # A recursive type can have more tests than there are bits in a word.
+    names = [f"#C{i}" for i in range(70)]
+    yield "@" + ";".join(name + "=()" for name in names) + ";#Wrap=[A](A);T=#Wrap[T] | " + " | ".join(names)
+    yield question("T", "#C69", False, False, True)
+    yield question("T", "Data", False, True, True)
+    yield question("#Wrap[#C0]", "T", False, True, True)
+
+
+def models():
+    random.seed(1)
+    yield finite(4000)
+    random.seed(1)
+    yield recursive(500)
+    yield list(large())
+    yield list(boundaries())
+
+
+def run(lines, command=None):
     if not lines:
         return
-    name = os.getenv("I_RELATIONS", "bin/relations")
-    subprocess.run([name], input="\n".join(lines) + "\n", text=True, check=True, timeout=60)
+    program = command or [os.getenv("I_RELATIONS", "bin/relations")]
+    subprocess.run(program, input="\n".join(lines) + "\n", text=True, check=True, timeout=60,
+                   env=dict(os.environ, I_LEAKS="1"))
 
 
 if __name__ == "__main__":
-    run(finite(4000))
-    random.seed(1)
-    run(recursive(500))
-    run(list(large()))
+    for batch in models():
+        run(batch)

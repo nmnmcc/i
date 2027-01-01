@@ -8,6 +8,7 @@ import subprocess
 from tempfile import TemporaryDirectory
 
 from cases import cases, sources
+import relations
 
 compiler = Path(os.getenv("I_COMPILER", "bin/i")).absolute()
 seed = Path("bin/reference").absolute()
@@ -131,4 +132,7 @@ with TemporaryDirectory(prefix="i-front-") as work:
     programs = list(resolved(root))
     for index in range(0, len(programs), 20):
         compare(root / "frontend", "resolve", programs[index:index + 20])
-    print(f"Compared definitions, references and diagnostics for {len(programs)} programs")
+    print(f"Compared definitions, references and validation for {len(programs)} programs")
+    for batch in relations.models():
+        relations.run(batch, [root / "frontend", "relations"])
+    print("Checked type relations and normalization against the finite models")

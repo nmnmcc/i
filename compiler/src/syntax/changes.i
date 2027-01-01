@@ -24,14 +24,14 @@ substitute = (tree : #Node, parameters : Array[String], arguments : Array[#Node]
 		 & ("named" ? t.rest == "positions" && item.name == "Never") { arrays.of() }
 		 & (_) { arrays.of(item) }
 	}
-	value = @if(tree.form != "named" || tree.binding != 0, #None(), {
+	value = @if(arrays.is_empty(parameters) || tree.form != "named" || tree.binding != 0, #None(), {
 		arrays.find_index(parameters, (name) { name == tree.name }) |> options.flat_map((i) { arrays.get(arguments, i) })
 	})
 	value
 	|> (#Some(item) ? item.form != "hole") {
 		#Node(..item, label = tree.label, rest = tree.rest, parameter = tree.parameter, fallback = tree.fallback)
 	}
-	 & (_ ? arrays.is_empty(tree.parts) && arrays.is_empty(tree.arguments) && arrays.is_empty(tree.needs)) { tree }
+	 & (_ ? arrays.is_empty(parameters) || { arrays.is_empty(tree.parts) && arrays.is_empty(tree.arguments) && arrays.is_empty(tree.needs) }) { tree }
 	 & (_) {
 		#Node(
 			..tree,

@@ -138,7 +138,13 @@ static void graph(Text mode, Text path) {
     GUARD(
         {
             load(p, path, same(mode, "all") || same(mode, "runner"));
-            if (same(mode, "resolve")) resolve(p);
+            if (same(mode, "resolve")) {
+                resolve(p);
+                each (i, p->order) {
+                    Module *m = p->order.items[i];
+                    if (m->resolved) validate_module(m);
+                }
+            }
             if (same(mode, "runner") && !p->errors.len) tests(p);
         },
         (void) 0);

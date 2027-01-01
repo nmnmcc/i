@@ -14,6 +14,8 @@
 	compiler/source,
 	(#Node, #SourceFile) = compiler/syntax,
 	compiler/tokens,
+	compiler/validation,
+	frontend/relations,
 )
 
 place = (at : #Place) -> String { show(at.line) <> " " <> show(at.column) }
@@ -126,7 +128,13 @@ graph = (mode : String, path : String) <- (process : #Process, defs : #Bindings)
 		(_, errors) = faults.run(() {
 			faults.attempt(() {
 				modules.load(path, mode == "all" || mode == "runner")
-				@if(mode == "resolve", resolution.resolve(((_, x, _)) { panic("Unexpected macro " <> x.name) }), ())
+				@if(mode == "resolve", {
+					resolution.resolve(((_, x, _)) { panic("Unexpected macro " <> x.name) })
+					arrays.each(modules.order(), (m) {
+						u = defs.units.get(m.id)
+						@if(u.state == "done", validation.unit(m.id, u), ())
+					})
+				}, ())
 				@if(mode == "runner" && faults.count() == 0, {
 					_ = modules.runner()
 					()
@@ -165,6 +173,7 @@ graph = (mode : String, path : String) <- (process : #Process, defs : #Bindings)
 main = () <- (process : #Process, files : #Files) {
 	args = process.arguments()
 	mode = arrays.at(args, 0)
+	@if(mode == "relations", relations.run(), ())
 	arrays.each(arrays.skip(args, 1), (path) {
 		catch(() {
 			@if(mode == "load" || mode == "all" || mode == "runner" || mode == "resolve", graph(mode, path) <- (bindings.create()), {

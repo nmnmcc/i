@@ -27,6 +27,12 @@ ancestor directory.
 
 The `resolve` mode identifies each declaration by module and position. It compares the target
 of every reference, constructor and global numbers, service rows, linked libraries and diagnostics.
+It also checks written types and the order in which definitions can be evaluated.
 The inputs include the compiler and programs that use `@if` and `@extern`. The
 [resolution tests](../../compiler/src/resolution_test.i) supply an evaluator to check the order
 of other macro invocations and the scope of the generated code.
+
+The `relations` mode reads the questions from [relations.py](../relations.py) on standard input.
+The generator enumerates finite sets of values and closes recursive constructors over all possible
+membership combinations. Both implementations must agree with these answers. For each normalization
+test, the original type and its simplified form must contain each other.

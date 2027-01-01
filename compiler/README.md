@@ -76,6 +76,14 @@ functions that need repeated inference. A [template](src/templates.i) qualifies 
 defining module and retains insertions for type checking. The [queue](src/invocations.i) orders
 compile-time calls by their dependencies. Its evaluator is supplied by the caller during testing.
 
+The [type algebra](src/algebra.i) uses the [same tree](src/types.i) for written and inferred types.
+A structural proof can establish inclusion directly. The [witness search](src/types/witnesses.i)
+asks whether there is a finite value in the first type but outside the second. For a closed family
+of recursive constructors, [membership tests](src/types/finite.i) can share a table of all answers
+that a finite tree can give. If the table would grow too large, the general search still applies.
+[Normalization](src/types/normalize.i) narrows products without losing the relationships between
+their fields. [Placement](src/types/placements.i) assigns named arguments before positional ones.
+
 Run `make -j8` to build the compiler and package manager, then `bin/i test compiler` for unit tests.
 The [comparison program](../tests/frontend) exercises
 both front ends on whole projects, including its own source. The command line still uses the C front end.
