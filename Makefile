@@ -34,6 +34,8 @@ RUNTIME := $(patsubst runtime/%.c,bin/runtime/%.o,$(wildcard runtime/*.c))
 
 PM := $(shell find tools/pm/src pkgs/std/src -type f ! -name '*_test.*')
 SELF := $(shell find compiler/src -type f ! -name '*_test.*') compiler/i.toml
+ARCHIVES = bin/libi.a bin/libpcre2-16.a bin/libmpdec.a bin/libnghttp2.a bin/libssl.a bin/libcrypto.a
+SEED = bin/bootstrap/bin/i
 
 .PHONY: all clean test install
 all: bin/i bin/pm
@@ -169,15 +171,14 @@ bin/libi.a: $(RUNTIME) bin/toml.o bin/sqlite/sqlite3.o $(addprefix bin/zlib/,$(a
 	$(AR) rcs $@.tmp $(filter %.o,$^) $(if $(CONTEXT),bin/ucontext/arch/$(shell uname -m)/*.o)
 	mv -f $@.tmp $@
 
-# The parser needs only std. Give it an entry point without a package
-# dependency so it can be built before the package manager.
-bin/compiler/service.c: bin/seed compiler/bridge.i $(SELF) $(PM) compiler/foundation.i
+# The self-built compiler supplies the parser for macro evaluators.
+bin/compiler/service.c: bin/i2 compiler/bridge.i
 	rm -rf bin/bootstrap/service
 	mkdir -p bin/bootstrap/service
 	printf '%s\n' '# SPDX-License-Identifier: GPL-3.0-or-later' 'name = "compiler"' > bin/bootstrap/service/i.toml
 	cp -R compiler/src bin/bootstrap/service/
 	cp compiler/bridge.i bin/bootstrap/service/src/main.i
-	bin/seed emit bin/bootstrap/service > $@.tmp
+	I_COMPILER_LEAKS=1 bin/i2 emit bin/bootstrap/service > $@.tmp
 	mv -f $@.tmp $@
 
 bin/compiler/bridge.o: compiler/bridge.c bin/compiler/service.c runtime/i.h runtime/native.h
@@ -220,13 +221,44 @@ bin/ilsp: $(EDITOR) $(filter-out bin/compiler/main.o,$(COMPILER)) bin/toml.o bin
 	$(CC) $(LDFLAGS) $(CFLAGS) $(EDITOR) $(filter-out bin/compiler/main.o,$(COMPILER)) bin/toml.o bin/cjson.o $(CRYPTO) -lm -o $@.tmp
 	mv -f $@.tmp $@
 
-bin/seed: $(COMPILER) bin/toml.o bin/libcrypto.a
+# Give the seed a private installation. Its package manager only reads
+# the source graph and does not need the macro service.
+$(SEED): $(COMPILER) bin/toml.o bin/libcrypto.a Makefile
+	mkdir -p $(@D)
+	for dir in runtime pkgs compiler; do ln -sfn ../../$$dir bin/bootstrap/$$dir; done
+	for name in $(notdir $(ARCHIVES)) openssl toml; do ln -sfn ../../$$name $(@D)/$$name; done
 	$(CC) $(LDFLAGS) $(CFLAGS) $(COMPILER) bin/toml.o $(CRYPTO) -lm -o $@.tmp
 	mv -f $@.tmp $@
 
-bin/i: bin/seed bin/libssl.a bin/libnghttp2.a bin/libi.a bin/libexpand.a bin/libmpdec.a bin/libpcre2-16.a | bin/ilsp
-	cp bin/seed $@.tmp
+bin/bootstrap/bin/pm: $(SEED) $(ARCHIVES) $(PM) tools/pm/i.toml compiler/graph.i compiler/foundation.i
+	rm -rf bin/bootstrap/graph
+	mkdir -p bin/bootstrap/graph
+	cp -R tools/pm/src tools/pm/i.toml bin/bootstrap/graph/
+	cp compiler/graph.i bin/bootstrap/graph/src/main.i
+	I_CACHE=off $(SEED) build -o $(@D) bin/bootstrap/graph
+
+# On glibc a companion can use the host resolver. The compiler's own C
+# inputs are known at build time and can link against a static libc.
+ifeq ($(STATIC_BUILD),yes)
+ifneq ($(MUSL),yes)
+SELF_CC = BOOTSTRAP_CC="$(CC)" STATIC_LIBDIR="$(STATIC_LIBDIR)" CC="$(CURDIR)/build-aux/static-cc.sh"
+endif
+endif
+
+bin/i1: bin/bootstrap/bin/pm $(SELF) bin/compiler/config.h build-aux/static-cc.sh
+	$(SELF_CC) I_CACHE=off $(SEED) publish -o bin/bootstrap/first compiler
+	mv -f bin/bootstrap/first/compiler $@
+
+bin/i2: bin/i1
+	$(SELF_CC) I_CACHE=off I_COMPILER_LEAKS=1 bin/i1 publish -o bin/bootstrap/second compiler
+	mv -f bin/bootstrap/second/compiler $@
+
+bin/i: bin/i2 bin/libexpand.a | bin/ilsp
+	cp bin/i2 $@.tmp
 	mv -f $@.tmp $@
+
+bin/pm: bin/i $(PM) tools/pm/i.toml
+	I_CACHE=off I_COMPILER_LEAKS=1 bin/i publish -o bin tools/pm
 
 bin/assertions bin/style bin/relations bin/reference: bin/%: tests/%.c $(filter-out bin/compiler/main.o,$(COMPILER)) bin/toml.o bin/libcrypto.a
 	$(CC) $(FLAGS) $(LDFLAGS) -Icompiler/native $< $(filter-out bin/compiler/main.o,$(COMPILER)) bin/toml.o $(CRYPTO) -lm -o $@.tmp
@@ -236,37 +268,26 @@ bin/index: tests/index.c bin/editor/index.o bin/editor/protocol.o bin/editor/wor
 	$(CC) $(FLAGS) $(LDFLAGS) -Icompiler/native -Icompiler/editor -Ibin/cjson -Wl,$(if $(filter Darwin,$(shell uname)),-dead_strip,--gc-sections) $(filter-out bin/libcrypto.a,$^) $(CRYPTO) -lm -o $@.tmp
 	mv -f $@.tmp $@
 
-bin/pm: bin/i $(PM) compiler/foundation.i tools/pm/i.toml
-	bin/i publish -o bin tools/pm
-
-# Build two generations with the same command. Neither compiler is
-# installed by this target. Compare the C so linker timestamps don't matter.
-bin/i1: bin/i bin/pm $(SELF) bin/compiler/config.h
-	bin/i publish -o bin/bootstrap compiler
-	mv -f bin/bootstrap/compiler $@
-
-bin/i2: bin/i1
-	I_COMPILER_LEAKS=1 bin/i1 publish -o bin/bootstrap compiler
-	mv -f bin/bootstrap/compiler $@
-
+# Compare the C before the platform linker can add timestamps or build IDs.
 .PHONY: bootstrap
-bootstrap: bin/i2
-	bin/i emit compiler > bin/bootstrap/seed.c
+bootstrap: bin/i bin/pm
+	cmp bin/i2 bin/i
+	$(SEED) emit compiler > bin/bootstrap/seed.c
 	I_COMPILER_LEAKS=1 bin/i1 emit compiler > bin/bootstrap/first.c
 	cmp bin/bootstrap/seed.c bin/bootstrap/first.c
-	I_COMPILER_LEAKS=1 bin/i2 emit compiler > bin/bootstrap/second.c
+	I_COMPILER_LEAKS=1 "$${I_COMPILER:-bin/i}" emit compiler > bin/bootstrap/second.c
 	cmp bin/bootstrap/first.c bin/bootstrap/second.c
-	I_COMPILER_LEAKS=1 bin/i2 emit bin/bootstrap/service > bin/bootstrap/service.c
+	$(SEED) emit bin/bootstrap/service > bin/bootstrap/service.c
 	cmp bin/compiler/service.c bin/bootstrap/service.c
-	I_COMPILER_LEAKS=1 bin/i2 fmt --check compiler
-	bin/i2 run tests/run/hello.i > bin/bootstrap/hello.out
+	I_COMPILER_LEAKS=1 bin/i fmt --check compiler
+	bin/i run tests/run/hello.i > bin/bootstrap/hello.out
 	cmp tests/run/hello.out bin/bootstrap/hello.out
-	I_CACHE=off bin/i2 run examples/languages > bin/bootstrap/languages.out
+	I_CACHE=off bin/i run examples/languages > bin/bootstrap/languages.out
 	cmp examples/languages/expected.out bin/bootstrap/languages.out
-	I_CACHE=off bin/i2 run examples/macros > bin/bootstrap/macros.out
+	I_CACHE=off bin/i run examples/macros > bin/bootstrap/macros.out
 	cmp examples/macros/expected.out bin/bootstrap/macros.out
 
-test: bootstrap bin/i bin/pm bin/assertions bin/style bin/relations bin/index bin/reference
+test: bootstrap bin/assertions bin/style bin/relations bin/index bin/reference
 	python3 tests/repository.py
 	bin/style
 	bin/index compiler tests/frontend/i.toml pkgs/*/i.toml tools/*/i.toml examples/*/i.toml tests/run/*.i tests/process/*.i
@@ -301,7 +322,7 @@ ifneq ($(wildcard /usr/share/doc/libc6/copyright),)
 endif
 endif
 	install -m755 bin/i bin/pm bin/ilsp "$(DESTDIR)$(PREFIX)/lib/i/bin/"
-	install -m644 bin/libi.a bin/libexpand.a bin/libpcre2-16.a bin/libmpdec.a bin/libnghttp2.a bin/libssl.a bin/libcrypto.a "$(DESTDIR)$(PREFIX)/lib/i/bin/"
+	install -m644 $(ARCHIVES) bin/libexpand.a "$(DESTDIR)$(PREFIX)/lib/i/bin/"
 	install -m644 runtime/*.h "$(DESTDIR)$(PREFIX)/lib/i/runtime/"
 	install -m644 bin/mpdecimal/COPYRIGHT.txt "$(DESTDIR)$(PREFIX)/lib/i/MPDECIMAL-COPYRIGHT.txt"
 	install -m644 bin/pcre2/LICENCE.md "$(DESTDIR)$(PREFIX)/lib/i/PCRE2-LICENCE.md"

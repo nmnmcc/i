@@ -17,6 +17,9 @@ expressions, compression, SQLite, HTTP/2 and TLS. The build inputs and licenses 
 | Linux with glibc | Static when the build has a static libc and the program uses neither the resolver nor companion C files. The system resolver can load host-specific name service modules. |
 | macOS on Apple silicon | System libraries from macOS, including libSystem. The toolchain's own libraries are static. |
 
+The compiler's own C files are known at build time. They use no host name services, so the
+compiler itself can link statically with glibc. The package manager uses the host resolver.
+
 The build detects the availability of `libc.a` on Linux. Set `STATIC_LIBC=no` when building with a
 toolchain that requires a shared libc. Rebuild with `make clean` when changing compilers or link settings.
 Use `readelf -d` on Linux or `otool -L` on macOS to inspect the result. Nix builds can retain store references.

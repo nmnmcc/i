@@ -19,9 +19,10 @@ export PKG_CONFIG_PATH="$(brew --prefix libpq)/lib/pkgconfig:$(brew --prefix mar
 - [cases.txt](cases.txt) has accepted and rejected examples for every numbered rule of Sections 3
   through 7. [cases.py](cases.py) checks the rule numbers and runs accepted programs.
   [assertions.c](assertions.c) compares inferred types with the assertions in the examples.
-- `make bootstrap` uses the C compiler and two successive generations of the i compiler to emit
-  C for the compiler project. It checks byte-for-byte agreement for the compiler and its parser
-  service. The last generation builds and runs programs with and without user-defined macros.
+- `make bootstrap` compares the C emitted by the seed and two successive generations of the i
+  compiler. It checks byte-for-byte agreement for the compiler and its parser service. The last
+  generation is `bin/i`. It formats its own sources and runs programs with and without user macros.
+  The remaining command-line tests run with that compiler or the installed copy in `I_COMPILER`.
 - [frontend.py](frontend.py) compares the [compiler written in i](frontend) with the C compiler
   on modules, specification examples, invalid encodings and unfinished programs. It checks tokens,
   syntax trees, macro inputs, module graphs, generated test entries, name resolution, inferred types,

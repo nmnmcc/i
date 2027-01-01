@@ -25,6 +25,12 @@ The [compiler](compiler) checks i, expands macros and emits C. Clang builds the 
 [runtime](runtime) and the libraries that ship with i link statically. The language server is a separate
 program. The package manager is written in i.
 
+The [compiler](compiler/src/main.i) builds itself. Starting with the [C seed](compiler/native),
+Make builds two generations from i sources. The second supplies the parser for macro evaluators
+and builds the full package manager. `make bootstrap` compares generated C across all three
+generations. The [comparison tests](tests/frontend) check the implementations on the same inputs,
+including errors and incomplete programs.
+
 A type is a set of values, so what can be said about sets can be written as a type: `A | B`, `A & B`, and `A - B`, and which
 other keys a set has, as in `(name = String, ..)`. Every rule about types is one question, whether a set has a value, and a
 branch leaves exactly what it does not take. `Data` is the type of the values that can be compared, shown, and written into
@@ -95,20 +101,6 @@ documents of which the first governs the others, and the i code of the repositor
 format its examples, and check the doc comments of the modules.
 
 ## Next
-
-**A compiler written in i.** The [scanner](compiler/src/tokens.i), [parser](compiler/src/parser.i),
-[module loader](compiler/src/modules.i), [resolver](compiler/src/resolution.i),
-[type algebra](compiler/src/algebra.i), [type checker](compiler/src/checking.i),
-[core printer](compiler/src/core/write.i) and [C emitter](compiler/src/emission.i) run alongside the
-C compiler in the [comparison tests](tests/frontend). The [command line](compiler/src/main.i) and
-[build driver](compiler/src/driver/build.i) can build the compiler itself. The
-[macro evaluator](compiler/src/expansion.i) and [parser service](compiler/bridge.i) also run in i.
-The [cache](compiler/src/driver/cache.i) and [watched tests](compiler/src/driver/watch.i) share
-the inputs observed during expansion. `make bootstrap` compares generated C across three generations.
-The [formatter](compiler/src/formatting.i) checks the layout of the compiler's own sources.
-Switch the installed command to the compiler built by i and run the full suite with it.
-
-## Later
 
 **Large projects.** The command line caches native programs and macro expansions. It could also keep checked
 interfaces across invocations, so a change to the body of one function would require less work.

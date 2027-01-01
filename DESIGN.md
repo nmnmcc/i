@@ -255,18 +255,24 @@ The compiler checks the service requirements of the i code. It trusts the C impl
 isolates compiler state and makes cancellation possible. It provides no sandbox. The editor therefore requires a
 trusted workspace before it starts the language server.
 
-**The package manager is written in i.** The native compiler builds it from the bundled packages. The
-compiler asks the package manager for the graph of sources, so there is one implementation of version ranges,
+**The package manager is written in i.** The compiler calls its source graph functions as a library.
+The editor asks the package manager for the graph. Both use one implementation of version ranges,
 resolution and the lock format. An ordinary build can fetch a missing locked package. Changing versions requires
 a package command.
 
 ## The toolchain
 
-**Keep a way to build from source.** A checkout can start with a C toolchain. As each pass moves to
-i, compare both implementations on the same input, including rejected programs. Once the compiler can
-compile itself, have it do so twice and compare the C it emits. This catches differences before the C
-toolchain adds paths or build identifiers. The two builds can still agree on a mistake, so run the
-language and package tests with the resulting compiler as well.
+**Keep a way to build from source.** The compiler is written in i. A checkout can start with a C
+toolchain because the repository includes the source of a seed compiler. A private copy of the
+package manager with only its source graph entry point breaks the cycle between building the compiler
+and expanding the macros of the package manager's command line. The seed builds the first generation,
+which builds the compiler that ships. That compiler supplies the parser for macro expansion and builds
+the full package manager. An installation needs neither the seed nor the private package manager.
+
+Compare the C that the three generations emit before the platform linker adds paths or build identifiers.
+They can agree on a mistake, so also test the resulting compiler against the language rules and packages.
+The editor still uses the C implementation. Compare the two implementations on the same inputs, including
+rejected programs and incomplete edits.
 
 **The editor waits ten seconds for a macro**, and cancels it at once when the text that it reads changes, so that a macro
 that does not end cannot stop the language server. The compiler of the command line waits as long as it takes, because a

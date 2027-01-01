@@ -35,26 +35,25 @@ can build without network access once the toolchain is installed.
 
 ## From source to an executable
 
-1. [Project loading](native/project.c) finds the modules of a package, its dependencies and the
-   [predefined declarations](foundation.i). [Scanning](native/scan.c) and [parsing](native/parse.c) keep
+1. [Project loading](src/modules.i) finds the modules of a package, its dependencies and the
+   [predefined declarations](foundation.i). [Scanning](src/tokens.i) and [parsing](src/parser.i) keep
    source positions for errors, formatting and editor queries.
-2. [Resolution](native/resolve.c) binds names and expands `@extern` declarations. [Type checking](native/check.c) uses
-   [set operations](native/algebra.c) and [type relations](native/emptiness.c) to infer results and needs,
+2. [Resolution](src/resolution.i) binds names and expands `@extern` declarations. [Type checking](src/checking.i) uses
+   [set operations](src/algebra.i) and [type relations](src/types/witnesses.i) to infer results and needs,
    check calls and determine which cases of a match remain possible.
-3. [Expansion](native/macro.c) runs a compile-time call in a separate native process. The
+3. [Expansion](src/expansion.i) runs a compile-time call in a separate native process. The
    [compiler service](bridge.c) is linked into the evaluator. Its result is syntax or a value to include in
    the program. Build only projects whose compile-time code you trust.
-4. The [core printer](native/core.c) and [C emitter](native/emit.c) share the checked bindings, entry
+4. The [core printer](src/core/write.i) and [C emitter](src/emission.i) share the checked bindings, entry
    points and decisions about argument placement. The emitter selects direct calls, constants, field
    offsets, service slots and ownership transfers before execution. An open set can still require a key
    lookup. A call through a function value keeps a uniform calling convention.
-5. The [driver](native/driver.c) invokes Clang with the translation unit, any C companions and static
+5. The [driver](src/driver/build.i) invokes Clang with the translation unit, any C companions and static
    archives. It builds in a private directory before replacing an output file.
 
-## Bootstrap
+## Compiler passes
 
-The [C compiler](native) builds the [compiler project](src) from a clean checkout. It is also the
-reference during the move to i. The [scanner](src/tokens.i) reads UTF-16 code units and records both the
+The [scanner](src/tokens.i) reads UTF-16 code units and records both the
 spelling and the position of each token. It pairs brackets while reversing the token stream. A closing
 bracket contributes an index to the stack and its opener takes the index off it.
 
@@ -106,11 +105,23 @@ Run `make -j8` to build the compiler and package manager, then `bin/i test compi
 The [comparison program](../tests/frontend) compares both compilers on whole projects. It includes
 the emitter itself, so it can reproduce its own C translation unit.
 
-### Building the compiler with itself
+## Building the compiler with itself
 
-Run `make -j8 bootstrap`. The C compiler builds `bin/i1` from [the compiler project](src/main.i).
-That program runs `publish` on the same project to build `bin/i2`. The target compares the C that all
-three emit for the compiler, checks the compiler service and runs programs with the second generation.
+`make -j8` builds the toolchain from source in three stages.
+
+1. Clang builds the [seed](native) in `bin/bootstrap/bin`. The seed builds the package manager with
+   a [small entry point](graph.i) that reads a dependency graph. This step needs no user macros.
+2. The seed builds `bin/i1` from the [compiler project](src/main.i). This first generation uses the
+   package manager as a library. It runs `publish` on the same project to build `bin/i2`.
+3. The second generation emits the parser for macro evaluators. Make copies `bin/i2` to `bin/i`,
+   which builds the full package manager using those evaluators.
+
+Run `make -j8 bootstrap` to compare the C that all three emit for the compiler, check the compiler
+service and run sample programs. The installation includes `i`, `pm` and the language server.
+Only `i` needs to be on `PATH`.
+
+## Building and running programs
+
 The [driver](src/driver/programs.i) releases the module graph before starting Clang or the program.
 It [constructs the command](src/driver/build.i) from the target platform, build mode and the external
 functions that the program uses. The compiler and its children report leaks separately. Set
@@ -131,8 +142,6 @@ The [test driver](src/driver/test_keys.i) uses these inputs when it identifies a
 The [watcher](src/driver/watch.i) tracks them alongside the source files and manifests of the
 project and its local dependencies. Each build and test runs in a new scope. On a change, the
 watcher cancels the current test and waits for cleanup before starting the next build.
-
-The installed command still uses the C compiler. Run `bin/i2` to try the compiler built by i.
 
 ## Layout
 
@@ -173,7 +182,8 @@ expansion. The [test program](../tests/testing.py) checks the report, including 
 
 ## Editor
 
-The language server is a separate executable. Its [protocol process](editor/server.c) owns the open
+The language server is a separate executable. Its analysis uses the [C implementation](native),
+also used for bootstrapping and for [comparison tests](../tests/frontend). Its [protocol process](editor/server.c) owns the open
 documents. Analysis runs in a child process, which can be discarded when an edit invalidates the result.
 Queries use a checked snapshot. A speculative edit cannot modify the graph used by a later query. An
 editor expansion has ten seconds to run. The command-line compiler imposes no such limit.

@@ -1,7 +1,7 @@
 # i
 
-i is a small, statically typed language built from sets and functions. Its compiler translates checked
-programs to C and uses Clang to produce a native executable.
+i is a small, statically typed language built from sets and functions. Its compiler is written in i.
+It translates checked programs to C and uses Clang to produce a native executable.
 
 ```i
 #Circle = (radius = Float)
@@ -38,7 +38,9 @@ main = () {
 Build from a checkout on Linux (x64 or ARM64) or macOS (Apple silicon). You need Clang, a C development
 environment, GNU Make, Perl, curl, tar, gzip, bzip2 and a SHA-256 utility. On macOS install the Xcode Command
 Line Tools. On Windows use a Linux distribution in WSL. The [build inputs](build-aux/sources) have pinned
-versions and hashes. The first build downloads them into `bin`.
+versions and hashes. The first build downloads them into `bin`. A [seed compiler](compiler/native)
+written in C builds the first generation. That compiler builds `bin/i` from the same i sources.
+You can start from a checkout without installing i.
 
 ```console
 $ make -j8
@@ -132,7 +134,8 @@ input to update the toolchain.
 
 ## Development
 
-`make -j8 test` runs the native suite. It needs Python 3, Git, pkg-config and the development files of
+`make -j8 bootstrap` compares the C that three generations emit for the compiler.
+`make -j8 test` includes this check and runs the native suite. It needs Python 3, Git, pkg-config and the development files of
 libpq and MariaDB Connector/C. The [tests](tests/README.md) include executable specification examples,
 the language server, all bundled packages, sample programs and process-level checks. Use
 `bin/i test pkgs/std` for the standard library alone.

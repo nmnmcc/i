@@ -23,6 +23,9 @@ release = Path(sys.argv[1]).resolve()
 platform = sys.argv[2]
 with tarfile.open(release / f"i-{platform}.tar.gz") as archive:
     prefix = "i/lib/i/"
+    tools = {entry.name.removeprefix(prefix + "bin/") for entry in archive
+             if entry.name.startswith(prefix + "bin/") and entry.isfile() and entry.mode & 0o111}
+    assert tools == {"i", "ilsp", "pm"}, tools
     notices = archive.extractfile(prefix + "THIRD-PARTY-NOTICES.md").read().decode()
     assert notices == (root / "THIRD-PARTY-NOTICES.md").read_text()
     licenses = re.findall(r"\| `([^\s`]+)` \|$", notices, re.M)
