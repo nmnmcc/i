@@ -269,9 +269,15 @@ and expanding the macros of the package manager's command line. The seed builds 
 which builds the compiler that ships. That compiler supplies the parser for macro expansion and builds
 the full package manager and language server. Only these three tools are installed.
 
-Compare the C that the three generations emit before the platform linker adds paths or build identifiers.
-They can agree on a mistake, so also test the resulting compiler against the language rules and packages.
-Compare the two implementations on the same inputs, including rejected programs and incomplete edits.
+An existing compiler can take the place of the C seed and its private package manager. Choose
+it explicitly so an unrelated program on the search path cannot affect a build. Use only its
+executable. This keeps the runtime, headers and standard library at the revision being built.
+
+Compare generated C before the platform linker adds paths or build identifiers. The two new
+generations must agree, as must the C seed when building from source. An earlier compiler may
+produce different C. Two generations can agree on a mistake, so also test the resulting compiler
+against the language rules and packages. Compare the two implementations on the same inputs,
+including rejected programs and incomplete edits.
 
 **The editor uses the compiler as a library.** Both resolve names, check types, expand macros and
 format source with the same code. The parser preserves the spelling of labels and type parameters.

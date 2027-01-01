@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Compare the two compilers on the repository, specification and incomplete input."""
 
+from argparse import ArgumentParser
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import os
@@ -11,6 +12,9 @@ from cases import cases, sources
 import relations
 
 compiler = Path(os.getenv("I_COMPILER", "bin/i")).absolute()
+parser = ArgumentParser(description=__doc__)
+parser.add_argument("--bootstrap", type=Path, help="Build the reference with this compiler instead of the C seed.")
+options = parser.parse_args()
 seed = Path("bin/reference").absolute()
 
 
@@ -49,7 +53,7 @@ def files(directory):
 
 
 def projects(directory):
-    yield from (Path("compiler"), Path("tools/pm"), Path("tools/ilsp"), Path("tests/frontend"), Path("tests/index"))
+    yield from (Path("compiler"), Path("tools/pm"), Path("tools/ilsp"), Path("tests/frontend"), Path("tests/inspection"))
     yield from sorted(Path("pkgs").glob("*/i.toml"))
     yield from sorted(path.parent for path in Path("examples").glob("*/i.toml"))
     yield from sorted(Path("tests/run").glob("*.i"))
@@ -98,7 +102,7 @@ def run(tool, mode, paths):
     result = subprocess.run([tool, mode, *paths], capture_output=True, timeout=120,
                             env=dict(os.environ, I_LEAKS="1", I_TOOLCHAIN=str(Path.cwd())))
     assert not result.returncode, (tool, mode, paths[0], result.stderr)
-    if tool != seed:
+    if options.bootstrap or tool != seed:
         assert result.stderr == b"leaks: 0\n", result.stderr
     return result.stdout
 
@@ -122,6 +126,10 @@ def compare(other, mode, paths):
 with TemporaryDirectory(prefix="i-front-") as work:
     root = Path(work)
     subprocess.run([compiler, "publish", "tests/frontend", "-o", root], check=True, timeout=180)
+    if options.bootstrap:
+        previous = root / "previous"
+        subprocess.run([options.bootstrap, "publish", "tests/frontend", "-o", previous], check=True, timeout=180)
+        seed = previous / "frontend"
     paths = list(files(root))
     for mode in ("scan", "layout", "partial", "parse", "statements", "quote", "syntax"):
         for index in range(0, len(paths), 80):
@@ -154,5 +162,7 @@ with TemporaryDirectory(prefix="i-front-") as work:
     print("Compared core and C output for the comparison tool, examples and run tests")
     print("Compared instrumented C for coverage builds")
     for batch in relations.models():
+        if options.bootstrap:
+            relations.run(batch, [seed, "relations"])
         relations.run(batch, [root / "frontend", "relations"])
     print("Checked type relations and normalization against the finite models")

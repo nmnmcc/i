@@ -52,6 +52,10 @@ $ bin/i publish examples/tour -o out
 $ ./out/tour
 ```
 
+To start from a compatible i executable, use `make -j8 BOOTSTRAP=/path/to/i`. Pass the same setting
+to `make bootstrap`, `make test` and `make install`. This [build](compiler/README.md#building-the-compiler-with-itself)
+uses Clang for the generated C and skips the C seed.
+
 Use `make install PREFIX="$HOME/.local"` to install a relocatable tree. Put `$HOME/.local/bin` on your
 `PATH`. The compiler needs Clang to build programs, including those evaluated at compile time. A compiled
 program runs independently of the toolchain. The [runtime guide](runtime/README.md) describes linking,
@@ -134,7 +138,7 @@ input to update the toolchain.
 
 ## Development
 
-`make -j8 bootstrap` compares the C that three generations emit for the compiler.
+`make -j8 bootstrap` compares the C that successive generations emit for the compiler.
 `make -j8 test` includes this check and runs the native suite. It needs Python 3, Git, pkg-config and the development files of
 libpq and MariaDB Connector/C. The [tests](tests/README.md) include executable specification examples,
 the language server, all bundled packages, sample programs and process-level checks. Use

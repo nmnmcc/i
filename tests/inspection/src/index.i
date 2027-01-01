@@ -15,6 +15,10 @@
 	ilsp/views,
 )
 
+(
+	run,
+)
+
 in_path = (m : #Module, p : #Place) -> Bool {
 	arrays.exists(m.tree.imports, (item) {
 		n = p.column - item.path_at.column
@@ -76,9 +80,10 @@ inspect = (tc : #Toolchain, path : String) -> (Int, Int, Int) {
 	})
 }
 
-main = () <- (process : #Process) -> Int {
+// run checks every source in the given projects.
+run = (paths : Array[String]) -> Int {
 	tc = toolchain.find()
-	(files, names, errors) = arrays.fold(process.arguments(), (0, 0, 0), ((files, names, errors), path) {
+	(files, names, errors) = arrays.fold(paths, (0, 0, 0), ((files, names, errors), path) {
 		(f, n, e) = inspect(tc, path)
 		(files + f, names + n, errors + e)
 	})

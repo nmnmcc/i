@@ -12,7 +12,7 @@ import sys
 
 root = Path(__file__).resolve().parent.parent
 compiler = Path(os.environ.get("I_COMPILER", root / "bin/i")).resolve()
-assertions = root / "bin/assertions"
+inspection = root / "bin/inspection"
 
 
 def cases():
@@ -108,7 +108,7 @@ def example(pair):
             else:
                 checks = re.findall(r"^//: (\w+) : (.*)$", program, re.M)
                 if result.returncode == 0 and checks:
-                    result = launch(assertions, file, *chain.from_iterable(checks))
+                    result = launch(inspection, "types", file, *chain.from_iterable(checks))
                 if result.returncode == 0:
                     return
                 reason = f"Exit {result.returncode}"
@@ -117,7 +117,21 @@ def example(pair):
             return f"{header}\n{error}"
 
 
+def check_assertions():
+    # The accepted examples only provide true assertions. Exercise wrong
+    # types, malformed assertions and missing names as well.
+    with TemporaryDirectory(prefix="i-assertions-") as directory:
+        file = Path(directory) / "example.i"
+        write(file, "x = 1\ny = 2\n")
+        result = subprocess.run([inspection, "types", file, "x", "1", "y", "Int", "x", ")", "z", "Int"],
+                                capture_output=True, text=True, timeout=30)
+        assert result.returncode == 1, result
+        assert "y has type 2. Expected Int." in result.stderr, result
+        assert "No type for z." in result.stderr, result
+
+
 if __name__ == "__main__":
+    check_assertions()
     selected = [case for case in cases() if len(sys.argv) == 1 or re.search(sys.argv[1], case[0])]
     assert selected, "No matching examples"
     failures = 0

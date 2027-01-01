@@ -122,6 +122,27 @@ Run `make -j8 bootstrap` to compare the C that all three emit for the compiler, 
 service and run sample programs. The installation includes `i`, `pm` and the language server.
 Only `i` needs to be on `PATH`.
 
+### Starting with an existing compiler
+
+A single compatible i executable can replace the first step. Use the same setting for every
+invocation of Make. For example, to rebuild and test with an installed compiler, run
+
+```sh
+make -j8 BOOTSTRAP="$HOME/.local/bin/i"
+make -j8 BOOTSTRAP="$HOME/.local/bin/i" test
+```
+
+Make copies the executable into a private installation with the libraries and headers from the
+checkout. It follows symbolic links and notices a change of compiler even if the new file has
+an older timestamp. The executable must run on the host, support `publish`, understand the
+compiler sources and emit code compatible with the current runtime. The build still uses Clang.
+It needs neither the C seed nor a separate package manager.
+
+The two new generations must emit identical C for the compiler and the parser service. The
+starting executable may implement an earlier code generator. The [comparison test](../tests/frontend)
+builds the same project with that executable and `bin/i`. Each release archive also has to
+[rebuild the toolchain](../tools/test-release.sh) and reproduce the C from the source build.
+
 ## Building and running programs
 
 The [driver](src/driver/programs.i) releases the module graph before starting Clang or the program.

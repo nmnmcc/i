@@ -27,5 +27,5 @@ Opening a project can fetch its dependencies and run its macros.
 ## Tests
 
 Run `bin/i test tools/ilsp --fresh` for framing and document tests and
-`python3 tests/editor.py` for the public protocol. The [index test](../../tests/index)
+`python3 tests/editor.py` for the public protocol. The [index test](../../tests/inspection)
 checks the names in the repository against the scanner.

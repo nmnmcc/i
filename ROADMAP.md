@@ -26,11 +26,12 @@ The [compiler](compiler) checks i, expands macros and emits C. Clang builds the 
 and [package manager](tools/pm) are separate programs written in i. The editor checks open
 documents with the same compiler modules as the command line.
 
-The [compiler](compiler/src/main.i) builds itself. Starting with the [C seed](compiler/native),
-Make builds two generations from i sources. The second supplies the parser for macro evaluators
-and builds the full package manager and language server. `make bootstrap` compares generated C across all three
-generations. The [comparison tests](tests/frontend) check the implementations on the same inputs,
-including errors and incomplete programs.
+The [compiler](compiler/src/main.i) builds itself. Make starts from the [C seed](compiler/native)
+or a [compatible i executable](compiler/README.md#starting-with-an-existing-compiler) and builds
+two generations from i sources. The second supplies the parser for macro evaluators and builds
+the package manager and language server. `make bootstrap` compares the generated C. Both builds
+can run the full suite. The [comparison tests](tests/frontend) check the implementations on the
+same inputs, including errors and incomplete programs.
 
 A type is a set of values, so what can be said about sets can be written as a type: `A | B`, `A & B`, and `A - B`, and which
 other keys a set has, as in `(name = String, ..)`. Every rule about types is one question, whether a set has a value, and a

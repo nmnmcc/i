@@ -14,6 +14,7 @@
 (
 	above,
 	header,
+	union_of,
 	documentation,
 )
 
@@ -55,13 +56,18 @@ contains = (t : #Node, name : String) -> Bool {
 	 & (_) { #False() }
 }
 
+// union_of finds the documented union that gives a constructor its meaning.
+union_of = (f : #File, name : String) -> Option[#Node] {
+	arrays.find(f.module.tree.body.parts, (x) {
+		x.form == "define" && part(x, 0).form == "choice" && contains(part(x, 0), name) && above(f, x.token.at.line) != ""
+	})
+}
+
 declaration = (m : #Module, target : #Node) -> String {
 	f = views.file(m)
 	own = above(f, target.token.at.line)
 	@if(own != "" || target.form != "define" || not(strings.starts_with(target.name, "#")), own, {
-		parent = arrays.find(m.tree.body.parts, (x) {
-			x.form == "define" && part(x, 0).form == "choice" && contains(part(x, 0), target.name) && above(f, x.token.at.line) != ""
-		})
+		parent = union_of(f, target.name)
 		parent |> (#Some(x)) { above(f, x.token.at.line) } & (#None()) { "" }
 	})
 }

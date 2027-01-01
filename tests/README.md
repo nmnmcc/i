@@ -13,14 +13,19 @@ following environment if pkg-config cannot find the database clients.
 export PKG_CONFIG_PATH="$(brew --prefix libpq)/lib/pkgconfig:$(brew --prefix mariadb-connector-c)/lib/pkgconfig"
 ```
 
+To build and run the suite without the C seed, use `make -j8 BOOTSTRAP=/path/to/i test`.
+The [starting compiler](../compiler/README.md#starting-with-an-existing-compiler) builds the
+reference program from the i sources. The new generations must agree on the C they emit.
+Both builds of the reference program run against the same finite models.
+
 ## What the suite checks
 
 - [repository.py](repository.py) checks source licenses, distribution notices and example files.
 - [cases.txt](cases.txt) has accepted and rejected examples for every numbered rule of Sections 3
   through 7. [cases.py](cases.py) checks the rule numbers and runs accepted programs.
-  [assertions.c](assertions.c) compares inferred types with the assertions in the examples.
-- `make bootstrap` compares the C emitted by the seed and two successive generations of the i
-  compiler. It checks byte-for-byte agreement for the compiler and its parser service. The last
+  [The type check](inspection/src/assertions.i) compares inferred types with the assertions in the examples.
+- By default, `make bootstrap` compares the C emitted by the seed and two successive generations
+  of the i compiler. It checks byte-for-byte agreement for the compiler and its parser service. The last
   generation is `bin/i`. It formats its own sources and runs programs with and without user macros.
   The remaining command-line tests run with that compiler or the installed copy in `I_COMPILER`.
 - [frontend.py](frontend.py) compares the [compiler written in i](frontend) with the C compiler
@@ -33,8 +38,8 @@ export PKG_CONFIG_PATH="$(brew --prefix libpq)/lib/pkgconfig:$(brew --prefix mar
 - [format.py](format.py) checks layout, idempotence, malformed input and file permissions. It also
   scrambles the spacing of all sources and checks that formatting restores each original file.
   [style.py](style.py) checks examples from
-  the style guide. [The index test](index) checks the names in the repository and [editor.py](editor.py)
-  talks to the language server over its public byte stream.
+  the style guide. [The inspection program](inspection) checks documentation, imports and the names in
+  the editor index. [editor.py](editor.py) talks to the language server over its public byte stream.
 - [native.sh](native.sh) checks the compiler, package manager, language server, packages, example tests and
   program outputs. It compares both development and release builds of each file in [run](run) with
   its matching `.out`. Each example project has an
@@ -58,7 +63,7 @@ export PKG_CONFIG_PATH="$(brew --prefix libpq)/lib/pkgconfig:$(brew --prefix mar
 
 After a build, run an individual Python file directly. Set `I_COMPILER` to the absolute path of an
 installed compiler to test it. For example, use `python3 tests/editor.py`. The specification checks
-also need `make bin/assertions`. Run `bin/i test pkgs/std --fresh` to force the standard library tests.
+also need `make bin/inspection`. Run `bin/i test pkgs/std --fresh` to force the standard library tests.
 
 To include live database checks, set `I_POSTGRESQL`, `I_MYSQL` and `I_MARIADB` to connection URLs for
 disposable test databases. See the [PostgreSQL](../pkgs/postgresql) and [MySQL](../pkgs/mysql)

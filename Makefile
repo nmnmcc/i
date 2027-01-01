@@ -198,14 +198,31 @@ bin/runtime/testing.o bin/runtime/hashes.o bin/compiler/cache.o: CPPFLAGS += -Ib
 CRYPTO = bin/libcrypto.a -ldl -pthread
 endif
 
-# Give the seed a private installation. Its package manager only reads
-# the source graph and does not need the macro service.
-$(SEED): $(COMPILER) bin/toml.o bin/libcrypto.a Makefile
+# Start from a compatible i executable when requested. The source
+# bootstrap also builds a private package manager for the C seed.
+ifeq ($(strip $(BOOTSTRAP)),)
+STAGE0 := bin/bootstrap/seed
+SEED_PM := bin/bootstrap/bin/pm
+REFERENCE := bin/relations bin/reference
+$(SEED): $(STAGE0)
+
+bin/bootstrap/seed: $(COMPILER) bin/toml.o bin/libcrypto.a Makefile
 	mkdir -p $(@D)
-	for dir in runtime pkgs compiler; do ln -sfn ../../$$dir bin/bootstrap/$$dir; done
-	for name in $(notdir $(ARCHIVES)) openssl toml; do ln -sfn ../../$$name $(@D)/$$name; done
 	$(CC) $(LDFLAGS) $(CFLAGS) $(COMPILER) bin/toml.o $(CRYPTO) -lm -o $@.tmp
 	mv -f $@.tmp $@
+else
+STAGE0 := $(BOOTSTRAP)
+endif
+
+# Install a copy, even for a symbolic link to a previous installation.
+# The executable must find this checkout's libraries and source files.
+# Switching the seed updates its timestamp only if the contents differ.
+$(SEED): FORCE
+	@test -f "$(STAGE0)" && test -x "$(STAGE0)" || { echo "Expected an executable at $(STAGE0)." >&2; exit 1; }
+	@mkdir -p $(@D)
+	@for dir in runtime pkgs compiler; do ln -sfn ../../$$dir bin/bootstrap/$$dir; done
+	@for name in $(notdir $(ARCHIVES)) openssl toml; do ln -sfn ../../$$name $(@D)/$$name; done
+	@if ! cmp -s "$(STAGE0)" $@; then cp -L "$(STAGE0)" $@.tmp && mv -f $@.tmp $@; fi
 
 bin/bootstrap/bin/pm: $(SEED) $(ARCHIVES) $(PM) tools/pm/i.toml compiler/graph.i compiler/foundation.i
 	rm -rf bin/bootstrap/graph
@@ -214,6 +231,7 @@ bin/bootstrap/bin/pm: $(SEED) $(ARCHIVES) $(PM) tools/pm/i.toml compiler/graph.i
 	cp compiler/graph.i bin/bootstrap/graph/src/main.i
 	I_CACHE=off $(SEED) build -o $(@D) bin/bootstrap/graph
 
+SELF_CC = CC="$(CC)"
 # On glibc a companion can use the host resolver. The compiler's own C
 # inputs are known at build time and can link against a static libc.
 ifeq ($(STATIC_BUILD),yes)
@@ -222,7 +240,7 @@ SELF_CC = BOOTSTRAP_CC="$(CC)" STATIC_LIBDIR="$(STATIC_LIBDIR)" CC="$(CURDIR)/bu
 endif
 endif
 
-bin/i1: bin/bootstrap/bin/pm $(SELF) bin/compiler/config.h build-aux/static-cc.sh
+bin/i1: $(SEED) $(SEED_PM) $(ARCHIVES) $(PM) tools/pm/i.toml compiler/foundation.i $(SELF) bin/compiler/config.h build-aux/static-cc.sh
 	$(SELF_CC) I_CACHE=off $(SEED) publish -o bin/bootstrap/first compiler
 	mv -f bin/bootstrap/first/compiler $@
 
@@ -242,10 +260,10 @@ bin/pm: bin/i $(PM) tools/pm/i.toml
 bin/ilsp: bin/i $(EDITOR)
 	$(SELF_CC) I_CACHE=off I_COMPILER_LEAKS=1 bin/i publish -o bin tools/ilsp
 
-bin/index: bin/i $(EDITOR) tests/index/i.toml $(wildcard tests/index/src/*.i)
-	I_CACHE=off I_COMPILER_LEAKS=1 bin/i publish -o bin tests/index
+bin/inspection: bin/i $(EDITOR) tests/inspection/i.toml $(wildcard tests/inspection/src/*.i)
+	I_CACHE=off I_COMPILER_LEAKS=1 bin/i publish -o bin tests/inspection
 
-bin/assertions bin/style bin/relations bin/reference: bin/%: tests/%.c $(filter-out bin/compiler/main.o,$(COMPILER)) bin/toml.o bin/libcrypto.a
+bin/relations bin/reference: bin/%: tests/%.c $(filter-out bin/compiler/main.o,$(COMPILER)) bin/toml.o bin/libcrypto.a
 	$(CC) $(FLAGS) $(LDFLAGS) -Icompiler/native $< $(filter-out bin/compiler/main.o,$(COMPILER)) bin/toml.o $(CRYPTO) -lm -o $@.tmp
 	mv -f $@.tmp $@
 
@@ -253,12 +271,14 @@ bin/assertions bin/style bin/relations bin/reference: bin/%: tests/%.c $(filter-
 .PHONY: bootstrap
 bootstrap: all
 	cmp bin/i2 bin/i
-	$(SEED) emit compiler > bin/bootstrap/seed.c
 	I_COMPILER_LEAKS=1 bin/i1 emit compiler > bin/bootstrap/first.c
+ifdef SEED_PM
+	$(SEED) emit compiler > bin/bootstrap/seed.c
 	cmp bin/bootstrap/seed.c bin/bootstrap/first.c
+endif
 	I_COMPILER_LEAKS=1 "$${I_COMPILER:-bin/i}" emit compiler > bin/bootstrap/second.c
 	cmp bin/bootstrap/first.c bin/bootstrap/second.c
-	$(SEED) emit bin/bootstrap/service > bin/bootstrap/service.c
+	I_COMPILER_LEAKS=1 $(if $(SEED_PM),$(SEED),bin/i1) emit bin/bootstrap/service > bin/bootstrap/service.c
 	cmp bin/compiler/service.c bin/bootstrap/service.c
 	I_COMPILER_LEAKS=1 bin/i fmt --check compiler
 	bin/i run tests/run/hello.i > bin/bootstrap/hello.out
@@ -268,14 +288,16 @@ bootstrap: all
 	I_CACHE=off bin/i run examples/macros > bin/bootstrap/macros.out
 	cmp examples/macros/expected.out bin/bootstrap/macros.out
 
-test: bootstrap bin/assertions bin/style bin/relations bin/index bin/reference
+test: bootstrap bin/inspection $(REFERENCE)
 	python3 tests/repository.py
-	bin/style
-	bin/index compiler tests/frontend/i.toml tests/index/i.toml pkgs/*/i.toml tools/*/i.toml examples/*/i.toml tests/run/*.i tests/process/*.i
+	bin/inspection style
+	bin/inspection index compiler tests/frontend/i.toml tests/inspection/i.toml pkgs/*/i.toml tools/*/i.toml examples/*/i.toml tests/run/*.i tests/process/*.i
 	python3 tests/editor.py
+ifdef REFERENCE
 	python3 tests/relations.py
+endif
 	python3 tests/format.py
-	python3 tests/frontend.py
+	python3 tests/frontend.py$(if $(REFERENCE),, --bootstrap $(SEED))
 	python3 tests/style.py
 	python3 tests/cases.py
 	python3 tests/diagnostics.py
@@ -328,4 +350,4 @@ clean:
 	rm -rf bin/bootstrap bin/seed bin/i1 bin/i2
 	rm -f bin/reference
 	rm -rf bin/ucontext
-	rm -rf bin/index bin/ilsp bin/pm bin/zlib bin/sqlite bin/toml bin/toml.o bin/assertions bin/style bin/relations bin/nghttp2 bin/libnghttp2.a bin/openssl bin/libssl.a bin/libcrypto.a bin/mpdecimal bin/libmpdec.a bin/pcre2 bin/libpcre2-16.a bin/compiler bin/runtime bin/libi.a bin/libexpand.a bin/i
+	rm -rf bin/inspection bin/ilsp bin/pm bin/zlib bin/sqlite bin/toml bin/toml.o bin/relations bin/nghttp2 bin/libnghttp2.a bin/openssl bin/libssl.a bin/libcrypto.a bin/mpdecimal bin/libmpdec.a bin/pcre2 bin/libpcre2-16.a bin/compiler bin/runtime bin/libi.a bin/libexpand.a bin/i

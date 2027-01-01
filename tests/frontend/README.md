@@ -5,6 +5,11 @@ The [test](../frontend.py) builds this project, runs it and the [C reference](..
 files, and compares their output byte for byte. A difference in a batch triggers a search for the
 smallest failing input in it.
 
+With `make -j8 BOOTSTRAP=/path/to/i test`, both comparison programs use the same i source.
+The previous compiler builds one and the new compiler builds the other. This checks that
+building with the new compiler preserves behavior, including diagnostics. The default source
+build also checks the independent C implementation.
+
 The `scan` mode inserts statement separators, `layout` keeps comments, and `partial` accepts unfinished
 brackets. Each row includes the token kind, line, column, matching bracket index and original spelling.
 Use `count` to time scanning without printing the tokens.

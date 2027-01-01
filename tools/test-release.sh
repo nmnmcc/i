@@ -11,3 +11,10 @@ trap 'rm -rf "$work"' EXIT
 tar -xzf "dist/i-$build.tar.gz" -C "$work"
 export I_COMPILER="$work/i/bin/i" I_LEAKS=1
 make -s -j"${JOBS:-8}" test
+
+# Start again with only the installed executable. Both builds must
+# produce the same C for the compiler.
+cp bin/bootstrap/second.c "$work/installed.c"
+unset I_COMPILER
+make -s -j"${JOBS:-8}" BOOTSTRAP="$work/i/bin/i" bootstrap
+cmp "$work/installed.c" bin/bootstrap/second.c
