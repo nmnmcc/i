@@ -274,10 +274,15 @@ it explicitly so an unrelated program on the search path cannot affect a build. 
 executable. This keeps the runtime, headers and standard library at the revision being built.
 
 Compare generated C before the platform linker adds paths or build identifiers. The two new
-generations must agree, as must the C seed when building from source. An earlier compiler may
-produce different C. Two generations can agree on a mistake, so also test the resulting compiler
-against the language rules and packages. Compare the two implementations on the same inputs,
-including rejected programs and incomplete edits.
+generations must agree. The compiler that builds the first of them, whether the seed or an earlier
+release, may produce different C. Two generations can agree on a mistake, so also test the resulting
+compiler against the language rules and packages. Compare the front ends of the seed and of the
+compiler on the same inputs, including rejected programs and incomplete edits.
+
+**The seed only starts a build.** It has to translate the compiler correctly, not as well as the
+compiler does. Decided against: generating the same C with both. Every improvement of the emitter would
+then need a second implementation in C, or a mode without the improvement, so that the code under test
+would differ from the code that ships. Go builds each release with an earlier one and keeps no C compiler.
 
 **The starting compiler is a build input only.** For a fixed revision and toolchain, a build
 from source and a rebuild with the resulting compiler must install the same files. Compare

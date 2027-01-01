@@ -12,6 +12,7 @@
 (
 	(compare, if, not) = std/core,
 	(#None, #Some, Option) = std/options,
+	(array_push) = std/primitives/values,
 )
 
 (
@@ -160,17 +161,38 @@ range : (first : Int, last : Int) -> Array[Int] = @extern("i_p_array_range", pur
 init : [A, N](count : Int, make : (Int) <- (..N) -> A) <- (..N) -> Array[A] = @extern("i_p_array_init", pure = #True())
 
 // filter returns the elements that satisfy 'keep', in order.
-filter : [A, N](items : Array[A], keep : (A) <- (..N) -> Bool) <- (..N) -> Array[A] =
-	@extern("i_p_array_filter", pure = #True())
+filter = [A, N](items : Array[A], keep : (A) <- (..N) -> Bool) -> Array[A] {
+	filter_from(items, keep, 0, of())
+}
+
+filter_from = [A, N](items : Array[A], keep : (A) <- (..N) -> Bool, index : Int, result : Array[A]) -> Array[A] {
+	@if(index == length(items), result, {
+		item = at(items, index)
+		filter_from(items, keep, index + 1, @if(keep(item), array_push(result, item), result))
+	})
+}
 
 // fold combines the elements from the first to the last, as in
 // 'arrays.fold(prices, 0, (total, price) { total + price })'.
-fold : [A, S, N](items : Array[A], state : S, step : (S, A) <- (..N) -> S) <- (..N) -> S =
-	@extern("i_p_array_fold", pure = #True())
+fold = [A, S, N](items : Array[A], state : S, step : (S, A) <- (..N) -> S) -> S {
+	fold_from(items, state, step, 0)
+}
+
+fold_from = [A, S, N](items : Array[A], state : S, step : (S, A) <- (..N) -> S, index : Int) -> S {
+	@if(index == length(items), state, fold_from(items, step(state, at(items, index)), step, index + 1))
+}
 
 // scan returns every state of 'fold', from the initial one to the last.
-scan : [A, S, N](items : Array[A], state : S, step : (S, A) <- (..N) -> S) <- (..N) -> Array[S] =
-	@extern("i_p_array_scan", pure = #True())
+scan = [A, S, N](items : Array[A], state : S, step : (S, A) <- (..N) -> S) -> Array[S] {
+	scan_from(items, step, 0, of(state))
+}
+
+scan_from = [A, S, N](items : Array[A], step : (S, A) <- (..N) -> S, index : Int, states : Array[S]) -> Array[S] {
+	@if(index == length(items), states, {
+		next = step(at(states, index), at(items, index))
+		scan_from(items, step, index + 1, array_push(states, next))
+	})
+}
 
 // concat returns the elements of all the parts, in order.
 concat : [A](parts : Array[Array[A]]) -> Array[A] = @extern("i_p_array_join", pure = #True())

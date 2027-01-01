@@ -149,18 +149,13 @@ with TemporaryDirectory(prefix="i-front-") as work:
             checks.append(pool.submit(compare, root / "frontend", "details", [project]))
         template = root / "string.i"
         template.write_text(r'main = () { print(show(`"\u{41}\n")) }')
-        targets = [Path("tests/frontend"), template, *(p for p in checked_programs() if p != Path("compiler"))]
-        for target in targets:
-            for mode in ("core", "emit"):
-                checks.append(pool.submit(compare, root / "frontend", mode, [target]))
-        for project in ("examples/tour", "examples/interop", "tests/run/hello.i"):
-            checks.append(pool.submit(compare, root / "frontend", "coverage", [Path(project)]))
+        for target in (Path("tests/frontend"), template, *checked_programs()):
+            checks.append(pool.submit(compare, root / "frontend", "core", [target]))
         for check in checks:
             check.result()
     print(f"Compared references, types and diagnostics for {len(programs)} programs")
     print("Compared local types, numeric operations, exhaustiveness and coverage points")
-    print("Compared core and C output for the comparison tool, examples and run tests")
-    print("Compared instrumented C for coverage builds")
+    print("Compared core programs for the comparison tool, the compiler, examples and run tests")
     for batch in relations.models():
         if options.bootstrap:
             relations.run(batch, [seed, "relations"])

@@ -8,6 +8,7 @@
 	(#Bindings, binding) = compiler/bindings,
 	compiler/construction,
 	compiler/emit/arguments,
+	compiler/emit/callbacks,
 	compiler/emit/entries,
 	(checked, location) = compiler/emit/literals,
 	compiler/emit/records,
@@ -15,7 +16,7 @@
 	(#Fault) = compiler/faults,
 	(#Modules) = compiler/modules,
 	(#Node, part) = compiler/syntax,
-	(#Typing) = compiler/typing,
+	(#Typing, none) = compiler/typing,
 )
 
 (
@@ -24,11 +25,13 @@
 
 reference = (x : #Node) -> Bool { { x.form == "var" || x.form == "get" } && x.binding != 0 }
 
-// Section 3.11 rules out cycles consisting only of aliases.
-function = (x : #Node) <- (_ : #Bindings) -> Option[#Node] {
-	@if(reference(x), options.flat_map(binding(x.binding).value, function), {
-		@if(x.form == "function" || x.form == "foreign", #Some(x), #None())
-	})
+// A temporary belongs to one expression on one path. On a successful
+// transfer it is either empty or was never initialized. An argument or
+// capture can still be live on another path. The failure exit checks all slots.
+cleanup = (f : #Frame) -> String {
+	n = f.slots.get()
+	live = arrays.filter(arrays.init(n, storage.slot), (v) { not(f.transfers.has(v)) })
+	@if(arrays.length(live) < n, storage.clear(live), "i_clear(v," <> show(n) <> ");")
 }
 
 transfer = (f : #Frame, x : #Node, id : String, self : String, values : Array[String]) <- (g : #Generator, _ : #Modules, _ : #Fail[#Fault]) -> #Value {
@@ -38,13 +41,13 @@ transfer = (f : #Frame, x : #Node, id : String, self : String, values : Array[St
 		f.code.add("sites=(sites<<32)|" <> show(g.site_count()) <> "u;\n")
 	})
 	params = arrays.map_indexed(values, (i, v) { ",p" <> show(i) <> "=" <> v })
-	f.code.add("{I callee=" <> self <> strings.concat(params) <> ";\ni_clear(v," <> show(f.slots.get()) <> ");i_drop(self);\n")
+	f.code.add("{I callee=" <> self <> strings.concat(params) <> ";\n" <> cleanup(f) <> "i_drop(self);\n")
 	f.code.add("I_TAIL " <> id <> "(callee,p0,p1,p2,p3,s,sites);}\n")
 	fixed("")
 }
 
 apply = (expression : Expression, f : #Frame, x : #Node, fn : #Node, original : #Node, tail : Bool) <- (_ : #Generator, _ : #Bindings, _ : #Typing, _ : #Modules, _ : #Fail[#Fault]) -> #Value {
-	t = options.map(function(fn), entries.target)
+	t = options.map(callbacks.function(f, fn), entries.target)
 	global = t
 		|> (#Some(target) ? target.binding != 0 && target.binding == fn.binding && reference(fn)) { binding(target.binding).global != 0 }
 		 & (_) { #False() }
@@ -62,19 +65,30 @@ apply = (expression : Expression, f : #Frame, x : #Node, fn : #Node, original : 
 			arrays.set(before, index, move(item))
 		})
 	}, arrays.of(move(expression(f, original, #False())), "0", "0", "0"))
-	@if(positional, {
+	t
+	|> (#None() ? positional) {
 		actual = strings.concat(arrays.map(arrays.take(values, count), (v) { v <> "," }))
 		checked(f, x, "i_apply" <> show(count) <> "(" <> self <> "," <> actual <> "i_keep_services(s))")
-	}, {
-		id = t
-			|> (#Some(target)) { @if(direct, target.id, target.any) }
-			 & (#None()) { "((Function*)callee)->code->any" }
+	}
+	 & (#None() ? tail) { transfer(f, x, "((Function*)callee)->code->any", self, values) }
+	 & (#None()) { checked(f, x, "i_call(" <> self <> "," <> arrays.at(values, 0) <> ",i_keep_services(s))") }
+	 & (#Some(target) ? global && direct && not(tail) && target.native != "") {
+		// C functions take ownership of their arguments and borrow the
+		// current services. No function value or adapter is needed.
+		actual = arrays.take(values, arrays.length(target.layout.items))
+		call = target.native <> "(" <> strings.join(arrays.append(actual, arrays.of("s")), ",") <> ")"
+		storage.temp(f, call, location(x), external = #True())
+	 }
+	 & (#Some(target)) {
+		id = places
+			|> (#Some(indices) ? options.is_none(args.origins)) { callbacks.entry(f, target, keys, indices) }
+			 & (#Some(_)) { callbacks.entry(f, target, none, arrays.of()) }
+			 & (#None()) { target.any }
 		@if(tail, transfer(f, x, id, self, values), {
-			@if(options.is_none(t), {
-				checked(f, x, "i_call(" <> self <> "," <> arrays.at(values, 0) <> ",i_keep_services(s))")
-			}, checked(f, x, id <> "(" <> self <> "," <> strings.join(values, ",") <> ",i_keep_services(s),0)"))
+			services = @if(target.scalar && direct, "NULL", "i_keep_services(s)")
+			checked(f, x, id <> "(" <> self <> "," <> strings.join(values, ",") <> "," <> services <> ",0)")
 		})
-	})
+	 }
 }
 
 // call handles constant factories and constructor calls before ordinary calls.

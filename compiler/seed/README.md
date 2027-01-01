@@ -7,8 +7,10 @@ is no previous compiler. It has a private interface for [Make](../../Makefile).
    It reads the compiler's package graph before the full command line can expand its macros.
 2. `publish -o DIR PROJECT` builds `bin/i1` from the compiler project. That generation builds
    the compiler, which supplies the parser service and builds the other tools.
-3. `emit PROJECT` writes C for comparison with the next two generations. Run `make -j8 reproduce`
-   to check the compiler and the parser service.
+
+Its C only has to work. It can differ from what the compiler writes for the same program, so an
+improvement of the [emitter](../src/emission.i) needs no change here. A change to the language that the
+compiler itself uses does.
 
 The [reference program](../../tests/reference.c) uses the same modules to check the i implementation
 on both valid and invalid programs. The [type tests](../../tests/relations.c) also use the solver.

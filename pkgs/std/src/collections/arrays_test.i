@@ -21,6 +21,8 @@
 	each_element_is_changed,
 	elements_are_visited_in_order,
 	elements_are_combined,
+	traversals_stop_at_the_first_failure,
+	traversals_are_tail_recursive,
 	elements_are_found,
 	arrays_are_joined,
 	parts_are_taken,
@@ -99,6 +101,36 @@ elements_are_combined = () {
 	testing.equal(arrays.scan(arrays.of(1, 2, 3), 0, (s, x) { s + x }), arrays.of(0, 1, 3, 6))
 	testing.equal(arrays.reduce(words, join), #Some("abc"))
 	testing.equal(arrays.reduce(arrays.of(), join), #None())
+}
+
+traversals_stop_at_the_first_failure = () {
+	input = arrays.of("a", "b", "c", "d")
+	seen = coroutines.collect((emit : (String) -> ()) {
+		keep = (x : String) {
+			emit(x)
+			@if(x == "c", raise("stop"), #True())
+		}
+		step = (before : String, x : String) { @if(keep(x), before <> x, before) }
+		testing.equal(testing.raises(() { arrays.filter(input, keep) }), "stop")
+		testing.equal(testing.raises(() { arrays.fold(input, "", step) }), "stop")
+		testing.equal(testing.raises(() { arrays.scan(input, "", step) }), "stop")
+	})
+	testing.equal(seen, arrays.concat(arrays.repeat(arrays.take(input, 3), 3)))
+}
+
+traversals_are_tail_recursive = () {
+	empty = arrays.of[Int]()
+	add = (x : Int, y : Int) { x + y }
+	testing.equal(arrays.scan(empty, 7, add), arrays.of(7))
+	testing.equal(arrays.fold(empty, 7, add), 7)
+	testing.equal(arrays.filter(empty, (_) { panic("unexpected element") }), empty)
+	input = arrays.range(1, 100001)
+	evens = arrays.filter(input, (x) { x % 2 == 0 })
+	states = arrays.scan(evens, 0, add)
+	testing.equal(arrays.length(states), 50001)
+	testing.equal(arrays.at(states, 50000), 2500050000)
+	testing.equal(arrays.fold(input, 0, add), 5000050000)
+	testing.equal(arrays.at(input, 0), 1)
 }
 
 elements_are_found = () {

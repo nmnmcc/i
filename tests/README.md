@@ -24,15 +24,14 @@ Both builds of the reference program run against the same finite models.
 - [cases.txt](cases.txt) has accepted and rejected examples for every numbered rule of Sections 3
   through 7. [cases.py](cases.py) checks the rule numbers and runs accepted programs.
   [The type check](inspection/src/assertions.i) compares inferred types with the assertions in the examples.
-- By default, `make reproduce` compares the C emitted by the seed and two successive generations
-  of the i compiler. It checks byte-for-byte agreement for the compiler and its parser service. The last
-  generation is `bin/i`. It formats its own sources. `make bootstrap` also runs programs with and
-  without user macros.
+- `make reproduce` compares the C emitted by two successive generations of the i compiler. It checks
+  byte-for-byte agreement for the compiler and its parser service. The last generation is `bin/i`. It
+  formats its own sources. `make bootstrap` also runs programs with and without user macros.
   The remaining command-line tests run with that compiler or the installed copy in `I_COMPILER`.
 - [frontend.py](frontend.py) compares the [compiler written in i](frontend) with the C compiler
   on modules, specification examples, invalid encodings and unfinished programs. It checks tokens,
   syntax trees, macro inputs, module graphs, generated test entries, name resolution, inferred types,
-  overloads, numeric operations, exhaustiveness, diagnostics, coverage points, core programs and generated C.
+  overloads, numeric operations, exhaustiveness, diagnostics, coverage points and core programs.
 - [relations.py](relations.py) checks both implementations of the type algebra against finite models. [diagnostics.py](diagnostics.py) checks
   diagnostic messages. [mistakes.py](mistakes.py) makes reproducible edits to projects. Set
   `I_MISTAKES` to change the sample size.

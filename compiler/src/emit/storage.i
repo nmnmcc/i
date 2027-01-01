@@ -21,6 +21,7 @@
 	#Fields(..),
 	#Shape(..),
 	#Target(..),
+	#Variant(..),
 	#Generator(..),
 	#Frame(..),
 	Expression,
@@ -36,6 +37,8 @@
 	frame,
 	slot,
 	reserve,
+	clear,
+	missing,
 	temp,
 )
 
@@ -52,16 +55,21 @@ buffer = () -> #Buffer {
 }
 
 // A #Value is either an immutable C expression or the location of an owned value.
-#Value = (code = String, constant = Bool)
+#Value = (code = String, constant = Bool, transfers = Option[#Table[String, ()]])
 
 // fixed makes an expression that needs no ownership operations.
-fixed = (code : String) -> #Value { #Value(code = code, constant = #True()) }
+fixed = (code : String) -> #Value { #Value(code = code, constant = #True(), transfers = #None()) }
 
 // stored names a value in a slot, a capture or a global.
-stored = (code : String) -> #Value { #Value(code = code, constant = #False()) }
+stored = (code : String, transfers : Option[#Table[String, ()]] = #None()) -> #Value {
+	#Value(code = code, constant = #False(), transfers = transfers)
+}
 
 // move transfers ownership out of a temporary slot and clears the slot.
-move = (v : #Value) -> String { @if(v.constant, v.code, "i_move(&" <> v.code <> ")") }
+move = (v : #Value) -> String {
+	options.each(v.transfers, (slots) { slots.put(v.code, ()) })
+	@if(v.constant, v.code, "i_move(&" <> v.code <> ")")
+}
 
 // keep takes a reference to a borrowed value.
 keep = (v : #Value) -> String { @if(v.constant, v.code, "i_keep(" <> v.code <> ")") }
@@ -89,11 +97,21 @@ fields = (keys : #Node) -> #Fields {
 	layout  = #Fields,
 	names   = Array[String],
 	packed  = #State[Bool],
+	last    = Option[#Map[Int, ()]],
+	higher  = Bool,
+	native  = String,
+	scalar  = Bool,
 )
+
+// A #Variant keeps the closure arguments of a direct call. Only their
+// code addresses are known. Each invocation supplies its own captures.
+#Variant = (id = String, target = #Target, callbacks = #Map[Int, #Node])
 
 // A #Generator holds the decisions and output of one emission.
 #Generator = (
 	selection        = #Selection,
+	variants         = #Table[(Int, Array[(Int, Int)]), String],
+	pending          = #State[List[#Variant]],
 	evaluation       = Bool,
 	next             = () -> Int,
 	declarations     = #Buffer,
@@ -124,6 +142,8 @@ fields = (keys : #Node) -> #Fields {
 create = (selection : #Selection, evaluation : Bool) -> #Generator {
 	#Generator(
 		selection        = selection,
+		variants         = table(),
+		pending          = cell(#Nil()),
 		evaluation       = evaluation,
 		next             = counter(),
 		declarations     = buffer(),
@@ -169,18 +189,21 @@ global = (id : Int) <- (g : #Generator) -> #Value {
 
 // A #Frame records the code, locals and captures of a function being written.
 #Frame = (
-	outer    = Option[#Frame],
-	fn       = #Node,
-	branch   = #Node,
-	code     = #Buffer,
-	bindings = #Table[Int, #Value],
-	captures = #State[List[String]],
-	slots    = #State[Int],
+	outer     = Option[#Frame],
+	fn        = #Node,
+	branch    = #Node,
+	callbacks = #Map[Int, #Node],
+	last      = #Map[Int, ()],
+	code      = #Buffer,
+	bindings  = #Table[Int, #Value],
+	captures  = #State[List[String]],
+	slots     = #State[Int],
+	transfers = #Table[String, ()],
 )
 
 // frame starts the initializer or a nested function.
 frame = (outer : Option[#Frame] = #None(), fn : #Node = none) -> #Frame {
-	#Frame(outer = outer, fn = fn, branch = none, code = buffer(), bindings = table(), captures = cell(#Nil()), slots = cell(0))
+	#Frame(outer = outer, fn = fn, branch = none, callbacks = maps.empty(), last = maps.empty(), code = buffer(), bindings = table(), captures = cell(#Nil()), slots = cell(0), transfers = table())
 }
 
 // slot names a temporary in the current frame.
@@ -193,12 +216,22 @@ reserve = (f : #Frame, count : Int = 1) -> Int {
 	first
 }
 
+// clear releases the indicated slots in the same order as i_clear.
+// Explicit addresses let Clang keep individual values in registers.
+clear = (slots : Array[String]) -> String {
+	strings.concat(arrays.map(arrays.reverse(slots), (v) { "if(" <> v <> ")i_drop(" <> v <> ");" }))
+}
+
+// missing reports a broken C binding that returns neither a value nor an error.
+missing = "if(i_leaving.why==I_STAYS)i_panic(\"A C function returned no value.\");\n"
+
 // temp stores a result. On failure a common exit drops everything still in the frame.
-temp = (f : #Frame, code : String, site : String = "") -> #Value {
+temp = (f : #Frame, code : String, site : String = "", external : Bool = #False()) -> #Value {
 	name = slot(reserve(f))
-	failure = @if(site == "", "goto failed;", "{i_trace(" <> site <> ");goto failed;}")
+	report = @if(external, missing, "") <> @if(site == "", "", "i_trace(" <> site <> ");")
+	failure = @if(report == "", "goto failed;", "{" <> report <> "goto failed;}")
 	f.code.add(name <> "=" <> code <> ";\nif(!" <> name <> ")" <> failure <> "\n")
-	stored(name)
+	stored(name, #Some(f.transfers))
 }
 
 // Expression writes code for an expression. The Boolean indicates a tail position.

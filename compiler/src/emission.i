@@ -150,6 +150,7 @@ generate = (evaluation : Option[#Node], points : Option[#Coverage]) <- (g : #Gen
 		})
 	}, ())
 	start(f, evaluation)
+	closures.variants(expression, f)
 	shapes.finish()
 	unit(f)
 }

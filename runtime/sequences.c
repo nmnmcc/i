@@ -89,48 +89,6 @@ I i_p_array_init(I count, I make, Services *s) {
     return (I) out;
 }
 
-I i_p_array_filter(I items, I keep, Services *s) {
-    Array *a = (Array *) items;
-    Array *out = (Array *) i_array(0, a->length);
-    for (int64_t i = 0; i < a->length; i++) {
-        I value = i_apply1(i_keep(keep), i_keep(a->items[i]), i_keep_services(s));
-        if (!value) {
-            i_drop((I) out);
-            out = NULL;
-            break;
-        }
-        if (value == i_true) out->items[out->length++] = i_keep(a->items[i]);
-        i_drop(value);
-    }
-    i_drop(keep);
-    i_drop(items);
-    return (I) out;
-}
-
-static I fold(I items, I state, I step, Services *s, bool scan) {
-    Array *a = (Array *) items;
-    Array *out = scan ? (Array *) i_array(0, a->length + 1) : NULL;
-    if (scan) out->items[out->length++] = i_keep(state);
-    for (int64_t i = 0; i < a->length; i++) {
-        state = i_apply2(i_keep(step), state, i_keep(a->items[i]), i_keep_services(s));
-        if (!state) break;
-        if (scan) out->items[out->length++] = i_keep(state);
-    }
-    i_drop(items);
-    i_drop(step);
-    if (!scan) return state;
-    if (!state) {
-        i_drop((I) out);
-        return 0;
-    }
-    i_drop(state);
-    return (I) out;
-}
-
-I i_p_array_fold(I items, I state, I step, Services *s) { return fold(items, state, step, s, false); }
-
-I i_p_array_scan(I items, I state, I step, Services *s) { return fold(items, state, step, s, true); }
-
 I i_p_array_join(I parts, Services *s) {
     Array *a = (Array *) parts;
     int64_t n = 0;

@@ -281,9 +281,6 @@ reproduce: all
 	cmp bin/i2 bin/i
 	I_COMPILER_LEAKS=1 bin/i emit compiler > bin/bootstrap/second.c
 	$(call compare_output,bin/i1,first)
-ifdef SEED_PM
-	$(call compare_output,$(SEED),seed)
-endif
 ifdef I_COMPILER
 	$(call compare_output,"$$I_COMPILER",installed)
 endif

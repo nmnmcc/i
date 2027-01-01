@@ -68,7 +68,7 @@ conditional = (f : #Frame, condition : #Node, yes : #Node, no : #Node, tail : Bo
 	f.code.add("}else{\n")
 	arm(no, "i_false")
 	f.code.add("}\n")
-	stored(result)
+	stored(result, #Some(f.transfers))
 }
 
 // hit records the execution of a numbered statement in a coverage build.
@@ -112,7 +112,7 @@ evaluate = (f : #Frame, x : #Node, tail : Bool) <- (g : #Generator, _ : #Binding
 	 & (_ : "var" | "get") {
 		@if(x.binding == 0, records.get(expression, f, x), {
 			v = closures.lookup(expression, f, x.binding)
-			@if(v.constant, v, {
+			@if(v.constant || maps.contains_key(f.last, x.id), v, {
 				source = @if(g.forward.has(x.binding), "((Cell*)" <> v.code <> ")->value", v.code)
 				temp(f, "i_keep(" <> source <> ")")
 			})

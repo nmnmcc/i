@@ -299,10 +299,6 @@ int bootstrap(Text input, Text output, bool publish) {
         print_errors(&program);
         return 1;
     }
-    if (!output) {
-        emit(&program, stdout);
-        return ferror(stdout) != 0;
-    }
     if (!program.project) fatal("Expected a project.");
     Text name = program.project->name;
     if (!*name || strchr(name, '/') || same(name, ".") || same(name, "..")) fatal("Invalid executable name.");

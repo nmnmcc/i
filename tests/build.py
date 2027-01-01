@@ -116,7 +116,7 @@ echo : (Int) -> Int = @extern("sample_echo", "test-1.0", "test+2", pure = #True(
 main = () { print(show(echo(42))) }
 ''')
     code, _ = command("emit", "native.i")
-    assert "extern I sample_echo(I,Services *);" in code and "sample_echo(a0,s)" in code
+    assert "extern I sample_echo(I,Services *);" in code and "=sample_echo(I_SMALL(INT64_C(42)),s);" in code
     assert "unused_entry" not in code
     pkg = write("pkg-config", '#!/bin/sh\nprintf "%s\\n" "$@" > requested\n')
     pkg.chmod(0o700)

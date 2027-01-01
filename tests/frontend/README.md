@@ -45,12 +45,9 @@ for test coverage.
 
 The `core` mode compares the portable [core program](../../compiler/src/core.i) byte for byte,
 including reachable definitions, constructor numbers, tests of recursive types, symbols and source
-locations. The inputs include the comparison program itself and a quoted string with an escape
-whose original spelling must survive expansion.
-
-The `emit` mode compares the complete C translation unit. The comparison program imports the
-emitter and can generate its own C. The `coverage` mode compares instrumented translation units.
-Both comparisons include the declarations, static data, function bodies and the entry point.
+locations. The inputs include the compiler, the comparison program itself and a quoted string with an
+escape whose original spelling must survive expansion. The generated C is not compared. The two
+implementations have different code generators, and the programs in [run](../run) check what it does.
 
 The `relations` mode reads the questions from [relations.py](../relations.py) on standard input.
 The generator enumerates finite sets of values and closes recursive constructors over all possible

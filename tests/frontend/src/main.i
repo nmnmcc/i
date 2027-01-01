@@ -11,7 +11,6 @@
 	compiler/coverage,
 	compiler/driver/cache,
 	(#Toolchain) = compiler/driver/toolchain,
-	compiler/emission,
 	compiler/expansion,
 	compiler/faults,
 	compiler/modules,
@@ -153,12 +152,11 @@ graph = (mode : String, path : String) <- (process : #Process, defs : #Bindings,
 	tc = #Toolchain(..toolchain.find(), root = root, binary = paths.join(root, "bin/i"))
 	layout = packages.open(path, paths.join(root, "pkgs"))
 	modules.run(layout, () {
-		generate = mode == "emit" || mode == "coverage"
-		points = @if(mode == "details" || mode == "coverage", #Some(coverage.create()), #None())
+		points = @if(mode == "details", #Some(coverage.create()), #None())
 		evaluate = expansion.evaluator(tc, points) <- (cache.create(tc))
 		(_, errors) = faults.run(() {
 			faults.attempt(() {
-				@if(mode == "types" || mode == "details" || mode == "core" || generate, {
+				@if(mode == "types" || mode == "details" || mode == "core", {
 					analysis.analyze(path, #False(), #False(), evaluate, points)
 				}, modules.load(path, mode == "all" || mode == "runner"))
 				@if(mode == "resolve", {
@@ -174,10 +172,7 @@ graph = (mode : String, path : String) <- (process : #Process, defs : #Bindings,
 				}, ())
 			}, () { () })
 		})
-		@if(generate && arrays.is_empty(errors), {
-			code = emission.emit(points = points).source
-			strings.take(code, strings.length(code) - 1)
-		}, @if(mode == "core" && arrays.is_empty(errors), write.program(), {
+		@if(mode == "core" && arrays.is_empty(errors), write.program(), {
 			rows = coroutines.collect((emit : (String) -> ()) {
 				project = layout.project |> (#Some(pkg)) { pkg.name } & (#None()) { "-" }
 				entry = modules.main() |> (#Some(m)) { m.path } & (#None()) { "-" }
@@ -212,7 +207,7 @@ graph = (mode : String, path : String) <- (process : #Process, defs : #Bindings,
 				})
 			})
 			strings.join(rows, "\n")
-		}))
+		})
 	})
 }
 
@@ -223,7 +218,7 @@ main = () <- (process : #Process, files : #Files) {
 	arrays.each(arrays.skip(args, 1), (path) {
 		catch(() {
 			mode
-			|> (_ : "load" | "all" | "runner" | "resolve" | "types" | "details" | "core" | "emit" | "coverage") {
+			|> (_ : "load" | "all" | "runner" | "resolve" | "types" | "details" | "core") {
 				scopes.run(() { graph(mode, path) <- (bindings.create(), typing.create()) })
 			}
 			 & (_) {

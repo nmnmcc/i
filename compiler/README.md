@@ -119,9 +119,10 @@ the emitter itself, so it can reproduce its own C translation unit.
 3. The second generation emits the parser for macro evaluators. Make copies `bin/i2` to `bin/i`,
    which builds the package manager and language server using those evaluators.
 
-Run `make -j8 reproduce` to compare the C that all three emit for the compiler and check the
-parser service. `make -j8 bootstrap` adds sample programs. The installation includes `i`, `pm`
-and the language server. Only `i` needs to be on `PATH`.
+Run `make -j8 reproduce` to compare the C that `bin/i1` and `bin/i` emit for the compiler and for the
+parser service. The seed has a simpler code generator, so its C can differ. `make -j8 bootstrap` adds
+sample programs. The installation includes `i`, `pm` and the language server. Only `i` needs to be on
+`PATH`.
 
 ### Starting with an existing compiler
 
