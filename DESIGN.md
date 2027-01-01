@@ -262,6 +262,12 @@ a package command.
 
 ## The toolchain
 
+**Keep a way to build from source.** A checkout can start with a C toolchain. As each pass moves to
+i, compare both implementations on the same input, including rejected programs. Once the compiler can
+compile itself, have it do so twice and compare the C it emits. This catches differences before the C
+toolchain adds paths or build identifiers. The two builds can still agree on a mistake, so run the
+language and package tests with the resulting compiler as well.
+
 **The editor waits ten seconds for a macro**, and cancels it at once when the text that it reads changes, so that a macro
 that does not end cannot stop the language server. The compiler of the command line waits as long as it takes, because a
 slow machine is no reason to fail a build, and Ctrl+C ends it.

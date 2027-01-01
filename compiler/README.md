@@ -51,9 +51,15 @@ can build without network access once the toolchain is installed.
 5. The [driver](native/driver.c) invokes Clang with the translation unit, any C companions and static
    archives. It builds in a private directory before replacing an output file.
 
-The compiler that runs today is in [native](native). The [i modules](src) describe the core language and
-implement parts of syntax and type processing for the work toward self-hosting. They are checked and
-tested as a project. Building from scratch requires no previous i compiler.
+## Bootstrap
+
+The [C compiler](native) builds the [compiler project](src) from a clean checkout. It is also the
+reference during the move to i. The [scanner](src/tokens.i) reads UTF-16 code units and records both the
+spelling and the position of each token. It pairs brackets while reversing the token stream. A closing
+bracket contributes an index to the stack and its opener takes the index off it.
+
+Run `bin/i test compiler` for unit tests. The [comparison program](../tests/frontend) also runs the
+scanner on whole projects, including its own source. The command-line compiler still uses the C scanner.
 
 ## Layout
 

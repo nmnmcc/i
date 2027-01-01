@@ -201,21 +201,17 @@ static Tokens lex(Text file, Text source, bool layout, bool partial) {
         if (kind == SYMBOL && strchr(closes, c)) {
             // An editor often sees an unfinished argument list. Keep the
             // bracket pairs that still have an unambiguous closing token.
-            if (partial) {
+            if (partial)
                 while (stack.len && strchr(opens, out.items[stack.items[stack.len - 1]].text[0]) - opens !=
                                         strchr(closes, c) - closes)
                     out.items[stack.items[--stack.len]].close = out.len;
-                if (!stack.len) {
-                    push(out, t);
-                    here.column++;
-                    continue;
-                }
-            }
-            if (!stack.len) error(here, "3.5", "Unmatched closing bracket.");
-            Token *open = &out.items[stack.items[--stack.len]];
-            if (strchr(opens, open->text[0]) - opens != strchr(closes, c) - closes)
-                error(here, "3.5", "Mismatched brackets.");
-            open->close = out.len;
+            if (stack.len) {
+                Token *open = &out.items[stack.items[--stack.len]];
+                if (strchr(opens, open->text[0]) - opens != strchr(closes, c) - closes)
+                    error(here, "3.5", "Mismatched brackets.");
+                open->close = out.len;
+            } else if (!partial)
+                error(here, "3.5", "Unmatched closing bracket.");
         }
         push(out, t);
         previous = t;

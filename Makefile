@@ -204,6 +204,10 @@ bin/assertions bin/style bin/relations: bin/%: tests/%.c $(filter-out bin/compil
 	$(CC) $(FLAGS) $(LDFLAGS) -Icompiler/native $< $(filter-out bin/compiler/main.o,$(COMPILER)) bin/toml.o $(CRYPTO) -lm -o $@.tmp
 	mv -f $@.tmp $@
 
+bin/reference: tests/frontend.c bin/compiler/scan.o bin/compiler/memory.o
+	$(CC) $(FLAGS) $(LDFLAGS) -Icompiler/native $^ -o $@.tmp
+	mv -f $@.tmp $@
+
 bin/index: tests/index.c bin/editor/index.o bin/editor/protocol.o bin/editor/workspace.o $(filter-out bin/compiler/main.o,$(COMPILER)) bin/toml.o bin/cjson.o bin/libcrypto.a
 	$(CC) $(FLAGS) $(LDFLAGS) -Icompiler/native -Icompiler/editor -Ibin/cjson -Wl,$(if $(filter Darwin,$(shell uname)),-dead_strip,--gc-sections) $(filter-out bin/libcrypto.a,$^) $(CRYPTO) -lm -o $@.tmp
 	mv -f $@.tmp $@
@@ -212,13 +216,14 @@ PM := $(shell find tools/pm/src pkgs/std/src -type f ! -name '*_test.*')
 bin/pm: bin/i $(PM) compiler/foundation.i tools/pm/i.toml
 	bin/i publish -o bin tools/pm
 
-test: bin/i bin/pm bin/assertions bin/style bin/relations bin/index
+test: bin/i bin/pm bin/assertions bin/style bin/relations bin/index bin/reference
 	python3 tests/repository.py
 	bin/style
-	bin/index compiler pkgs/*/i.toml tools/*/i.toml examples/*/i.toml tests/run/*.i tests/process/*.i
+	bin/index compiler tests/frontend/i.toml pkgs/*/i.toml tools/*/i.toml examples/*/i.toml tests/run/*.i tests/process/*.i
 	python3 tests/editor.py
 	python3 tests/relations.py
 	python3 tests/format.py
+	python3 tests/frontend.py
 	python3 tests/style.py
 	python3 tests/cases.py
 	python3 tests/diagnostics.py
@@ -269,5 +274,6 @@ endif
 	ln -sfn ../lib/i/bin/i "$(DESTDIR)$(PREFIX)/bin/i"
 
 clean:
+	rm -f bin/reference
 	rm -rf bin/ucontext
 	rm -rf bin/index bin/ilsp bin/editor bin/cjson bin/cjson.o bin/pm bin/zlib bin/sqlite bin/toml bin/toml.o bin/assertions bin/style bin/relations bin/nghttp2 bin/libnghttp2.a bin/openssl bin/libssl.a bin/libcrypto.a bin/mpdecimal bin/libmpdec.a bin/pcre2 bin/libpcre2-16.a bin/compiler bin/runtime bin/libi.a bin/libexpand.a bin/i

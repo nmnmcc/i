@@ -63,7 +63,7 @@ def files():
 
 
 def repository():
-    folders = ["compiler", "examples", "pkgs", "tests/run", "tests/process", "tools"]
+    folders = ["compiler", "examples", "pkgs", "tests/run", "tests/process", "tests/frontend", "tools"]
     assert not run("--check", *folders)
     with TemporaryDirectory() as temp:
         folder = Path(temp)

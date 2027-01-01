@@ -96,13 +96,13 @@ format its examples, and check the doc comments of the modules.
 
 ## Next
 
-The order is the order of dependence: each item is verified with the tools of the earlier ones. What is called done has
-to work before anything is added. Nothing is chosen yet.
+**A compiler written in i.** The [scanner](compiler/src/tokens.i) runs alongside the C compiler
+in the [front-end tests](tests/frontend). Compare syntax trees next, then name resolution, type
+checking and macro expansion. Use the [core language](compiler/src/core.i) and the output of `i core`
+to check those decisions before moving code generation and the command line to i. Finish by building
+the compiler with itself twice, comparing its output and running the suite with the result.
 
 ## Later
-
-**A compiler written in i.** Move functions of the compiler into i in stages. The [core language](compiler/src/core.i)
-and the output of `i core` provide a common representation for checking each step.
 
 **Large projects.** The command line caches native programs and macro expansions. It could also keep checked
 interfaces across invocations, so a change to the body of one function would require less work.
