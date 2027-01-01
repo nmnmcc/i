@@ -219,7 +219,7 @@ reserve = (f : #Frame, count : Int = 1) -> Int {
 // clear releases the indicated slots in the same order as i_clear.
 // Explicit addresses let Clang keep individual values in registers.
 clear = (slots : Array[String]) -> String {
-	strings.concat(arrays.map(arrays.reverse(slots), (v) { "if(" <> v <> ")i_drop(" <> v <> ");" }))
+	strings.concat(arrays.map(arrays.reverse(slots), (v) { "if(" <> v <> ")i_drop(" <> v <> ");\n" }))
 }
 
 // missing reports a broken C binding that returns neither a value nor an error.

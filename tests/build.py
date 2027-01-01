@@ -3,6 +3,7 @@
 from concurrent.futures import ThreadPoolExecutor
 import os
 from pathlib import Path
+import re
 import select
 import signal
 import subprocess
@@ -118,6 +119,8 @@ main = () { print(show(echo(42))) }
     code, _ = command("emit", "native.i")
     assert "extern I sample_echo(I,Services *);" in code and "=sample_echo(I_SMALL(INT64_C(42)),s);" in code
     assert "unused_entry" not in code
+    # GCC takes a second statement on the line of an 'if' for a mistake, and some packages of i build with it.
+    assert not re.search(r"^if\(.*\);if\(", code, re.M)
     pkg = write("pkg-config", '#!/bin/sh\nprintf "%s\\n" "$@" > requested\n')
     pkg.chmod(0o700)
     path = f"{root}:{env['PATH']}"
