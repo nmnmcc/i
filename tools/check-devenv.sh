@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
-# Uses the devenv module of this repository in a new project, as a user does: builds and runs a program, and links it to
-# a native one. CI runs it. It needs devenv and jq, and reads the sources of the repository that git tracks.
+# Use the devenv module in a new project to build, run, and publish a program.
+# CI runs this check with devenv, jq, and the sources tracked by Git.
 
 set -euo pipefail
 
@@ -28,6 +28,7 @@ mkdir src
 printf 'name = "check"\n' >i.toml
 printf 'main = () { print("ok") }\n' >src/main.i
 
+# shellcheck disable=SC2016 # The new shell expands these commands.
 devenv shell -- bash -euo pipefail -c '
     [ "$(i run .)" = ok ]
     i publish . -o out >/dev/null

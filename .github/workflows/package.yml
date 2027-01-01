@@ -1,6 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Builds the files of a release for every platform, and installs each on a machine of its platform as a user does, from a
-# local mirror. CI runs it on every push, and the release workflow before it publishes.
+# Compile, test and install each archive on its own target before assembling the release.
 name: Package
 on:
   workflow_call:
@@ -8,20 +7,6 @@ permissions:
   contents: read
 jobs:
   build:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - uses: ./.github/actions/devenv
-      - run: devenv shell -- tools/package.sh dist
-      - uses: actions/upload-artifact@v7
-        with:
-          name: release
-          path: dist
-          # The archives are compressed already.
-          compression-level: 0
-  # A container has no .NET: check-install.sh checks that the installer stops there, and installs the SDK.
-  linux:
-    needs: build
     strategy:
       fail-fast: false
       matrix:
@@ -30,76 +15,55 @@ jobs:
           - { runner: ubuntu-24.04-arm, platform: linux-arm64 }
           - { runner: ubuntu-24.04, platform: linux-musl-x64 }
           - { runner: ubuntu-24.04-arm, platform: linux-musl-arm64 }
-    name: install ${{ matrix.platform }}
-    runs-on: ${{ matrix.runner }}
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/download-artifact@v8
-        with:
-          name: release
-          path: dist
-      - env:
-          PLATFORM: ${{ matrix.platform }}
-        run: |
-          tools/mirror.sh dist mirror "$PLATFORM"
-          python3 -m http.server 8765 --bind 127.0.0.1 --directory mirror >/dev/null 2>&1 &
-          case $PLATFORM in
-            *musl*) image=alpine:3.22 prepare="apk add --quiet bash curl icu-libs libstdc++ libgcc" ;;
-            *) image=ubuntu:24.04 prepare="apt-get update -qq && apt-get install -y -qq curl ca-certificates libicu74 >/dev/null" ;;
-          esac
-          docker run --rm --network host -v "$PWD:/repository:ro" "$image" \
-            sh -c "$prepare && bash /repository/tools/check-install.sh http://127.0.0.1:8765 /repository"
-  macos:
-    needs: build
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
           - { runner: macos-latest, platform: osx-arm64 }
           - { runner: macos-15-intel, platform: osx-x64 }
-    name: install ${{ matrix.platform }}
+    name: ${{ matrix.platform }}
     runs-on: ${{ matrix.runner }}
+    env:
+      PLATFORM: ${{ matrix.platform }}
     steps:
       - uses: actions/checkout@v7
-      # The installer does not install the SDK: a user does so first.
-      - uses: actions/setup-dotnet@v6
-        with:
-          dotnet-version: 11.0.x
-      - uses: actions/download-artifact@v8
-        with:
-          name: release
-          path: dist
-      - env:
-          PLATFORM: ${{ matrix.platform }}
+      - if: startsWith(matrix.platform, 'osx-')
         run: |
-          tools/mirror.sh dist mirror "$PLATFORM"
-          python3 -m http.server 8765 --bind 127.0.0.1 --directory mirror >/dev/null 2>&1 &
-          tools/check-install.sh http://127.0.0.1:8765 "$PWD"
-  # Windows PowerShell, which comes with Windows, is what most users run the installer with.
-  windows:
+          brew install libpq mariadb-connector-c pkgconf
+          echo "PKG_CONFIG_PATH=$(brew --prefix libpq)/lib/pkgconfig:$(brew --prefix mariadb-connector-c)/lib/pkgconfig" >> "$GITHUB_ENV"
+      - if: startsWith(matrix.platform, 'linux-') && !contains(matrix.platform, 'musl')
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y clang pkg-config libpq-dev libmariadb-dev
+      - if: "!contains(matrix.platform, 'musl')"
+        run: tools/test-release.sh "$PLATFORM"
+      - if: contains(matrix.platform, 'musl')
+        run: |
+          docker run --rm -v "$PWD:/work" -w /work -e PLATFORM alpine:3.23 sh -ec '
+            apk add --quiet bash binutils gcc musl-dev make clang curl git linux-headers perl python3 tar tzdata \
+              pkgconf mariadb-connector-c-dev libpq-dev
+            tools/test-release.sh "$PLATFORM"
+          '
+      - uses: actions/upload-artifact@v7
+        with:
+          name: binary-${{ matrix.platform }}
+          path: dist/i-${{ matrix.platform }}.tar.gz
+          compression-level: 0
+          if-no-files-found: error
+
+  assemble:
     needs: build
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { runner: windows-latest, platform: win-x64 }
-          - { runner: windows-11-arm, platform: win-arm64 }
-    name: install ${{ matrix.platform }}
-    runs-on: ${{ matrix.runner }}
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-dotnet@v6
-        with:
-          dotnet-version: 11.0.x
       - uses: actions/download-artifact@v8
+        with:
+          pattern: binary-*
+          merge-multiple: true
+          path: dist
+      - run: |
+          cp install.sh VERSION dist/
+          cd dist
+          sha256sum i-*.tar.gz >SHA256SUMS
+          sha256sum -c SHA256SUMS
+      - uses: actions/upload-artifact@v7
         with:
           name: release
           path: dist
-      - shell: bash
-        env:
-          PLATFORM: ${{ matrix.platform }}
-        run: tools/mirror.sh dist mirror "$PLATFORM"
-      - shell: powershell
-        run: |
-          Start-Process python -ArgumentList "-m","http.server","8765","--bind","127.0.0.1","--directory","mirror" -WindowStyle Hidden
-          .\tools\check-install.ps1 -Mirror http://127.0.0.1:8765 -Repository $PWD
+          compression-level: 0

@@ -6,6 +6,7 @@
 (
 	pm/manifests,
 	(#Refused) = pm/refusals,
+	pm/versions,
 )
 
 (
@@ -29,7 +30,11 @@ parse = (text : String, file : String) <- (_ : #Fail[#Refused]) -> Array[#Entry]
 	 }
 	json.get(value, "package")
 	|> (#None()) { arrays.of() }
-	 & (#Some(packages : Array[Json])) { arrays.map(packages, (entry) { parse_entry(entry, file) }) }
+	 & (#Some(packages : Array[Json])) {
+		entries = arrays.map(packages, (entry) { parse_entry(entry, file) })
+		names = arrays.map(entries, (entry) { entry.name })
+		@if(names == arrays.distinct(names), entries, refusals.refuse("Duplicate packages in '" <> file <> "'."))
+	 }
 	 & (#Some(_)) { refusals.refuse("In '" <> file <> "', 'package' must be an array of tables.") }
 }
 
@@ -43,7 +48,8 @@ parse_entry = (entry : Json, file : String) <- (_ : #Fail[#Refused]) -> #Entry {
 	optional = (key : String) -> Option[String] {
 		json.get(entry, key)
 		|> (#Some(written : String) ? written != "") { #Some(written) }
-		 & (_) { #None() }
+		 & (#None()) { #None() }
+		 & (_) { refusals.refuse("Invalid '" <> key <> "' in '" <> file <> "'.") }
 	}
 	package = #Entry(
 		name      = text("name"),
@@ -54,11 +60,12 @@ parse_entry = (entry : Json, file : String) <- (_ : #Fail[#Refused]) -> #Entry {
 		hash      = text("hash"),
 	)
 	// The lock is a file of the project, which can come from anywhere, and what it says becomes paths and arguments.
-	valid = regex.is_match(package.name, "^[a-z][A-Za-z0-9_]*$")
+	valid = manifests.is_name(package.name) && package.name != "std"
+		&& { options.is_none(package.version) || options.is_some(options.flat_map(package.version, versions.parse)) }
 		&& manifests.is_address(package.url)
 		&& { package.directory == "" || manifests.within("", package.directory) == #Some(package.directory) }
 		&& manifests.is_commit(package.commit)
-		&& regex.is_match(package.hash, "^sha256:[0-9a-f]{64}$")
+		&& regex.is_match(package.hash, "^sha256:[0-9a-f]{64}\\z")
 	@if(
 		valid,
 		package,
@@ -85,10 +92,5 @@ entry_text = (package : #Entry) -> String {
 		("hash", package.hash),
 	)
 	written = arrays.filter(fields, ((_, value)) { value != "" })
-	"\n[[package]]\n" <> strings.join(arrays.map(written, ((key, value)) { key <> " = " <> quoted(value) <> "\n" }), "")
-}
-
-// A basic string of TOML. What the lock holds has no control characters.
-quoted = (text : String) -> String {
-	"\"" <> strings.replace(strings.replace(text, "\\", "\\\\"), "\"", "\\\"") <> "\""
+	"\n[[package]]\n" <> strings.join(arrays.map(written, ((key, value)) { key <> " = " <> json.stringify(value) <> "\n" }), "")
 }

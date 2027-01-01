@@ -52,7 +52,6 @@
 	std/data/schemas,
 	std/data/strings,
 	raising = (catch, raise) = std/failures,
-	(csharp) = std/languages,
 	(#None, #Some, Option) = std/options,
 	(#Error, #Ok, Result) = std/results,
 	(#Sql, #Violation, SqlError) = std/sql,
@@ -323,24 +322,14 @@ retry_failed = [A](queue : #Queue[A], id : Int) -> Bool {
 
 Job = (id = Int, data = String, attempts = Int)
 
---- csharp pure
-
-using System;
-using System.Threading.Tasks;
-using I.Runtime;
-
-// Whether the task was told to stop, which tells an end that was asked for from a panic.
-public static bool IsStopped() => Fiber.Current.IsCancelled;
-
-// What 'body' returns, or nothing if it ends as a cancelled task does although its task was not told to stop, because
-// it joined a task that was cancelled, or .NET ended a call of its own this way, such as at a time limit.
-public static async ValueTask<Option<A>> RunToEnd<A>(Func<ValueTask<A>> body)
-{
-    try { return new Some<A>(await body()); }
-    catch (OperationCanceledException) when (!Fiber.Current.IsCancelled) { return new None(); }
-}
+--- c pure
+is_stopped : () -> Bool = i_p_is_stopped
+finished : [A, N](() <- (..N) -> A) <- (..N) -> Array[A] = i_p_run_to_end
 
 --- i
+// Joining a cancelled task interrupts the handler without stopping the worker.
+run_to_end = [A, N](body : () <- (..N) -> A) -> Option[A] { arrays.first(finished(body)) }
+
 read = [A](schema : schemas.#Schema[A], text : String) -> Result[A, String] {
 	catch(() { schemas.validate(schema, json.parse(text)) })
 	|> (#Ok(#Ok(value))) { #Ok(value) }

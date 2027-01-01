@@ -1,100 +1,104 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-#
-# The i toolchain, built from the sources of this repository. 'deps.json' records the NuGet packages of the build. After
-# a change of those, write it again in the root of the repository:
-#
-#     nix build .#default.fetch-deps && ./result nix/deps.json
 {
   lib,
-  stdenv,
+  clangStdenv,
   callPackage,
-  buildDotnetModule,
-  dotnetCorePackages,
-  sqlite,
+  fetchurl,
+  perl,
   tzdata,
-  # The commit of the sources, if known. It is part of the version, as in a release.
   sourceCommit ? null,
 }:
 
 let
-  # 'i' runs 'dotnet' to build programs, so it needs the SDK, not only a runtime.
-  sdk =
-    dotnetCorePackages.sdk_11_0
-      or (throw "i needs the .NET 11 SDK, which this version of nixpkgs does not have.");
-
-  version = lib.head (
-    builtins.match ".*<Version>([^<]*)</Version>.*" (builtins.readFile ../src/I.Cli/I.Cli.fsproj)
+  platform = clangStdenv.hostPlatform;
+  cc = "${clangStdenv.cc}/bin/clang";
+  lines = lib.splitString "\n" (builtins.readFile ../build-aux/sources);
+  archives = builtins.filter (line: line != "" && !(lib.hasPrefix "#" line)) lines;
+  fetch =
+    line:
+    let
+      fields = lib.splitString " " line;
+      name = builtins.elemAt fields 0;
+      sha256 = builtins.elemAt fields 1;
+      url = builtins.elemAt fields 2;
+    in
+    lib.nameValuePair "${name}_SOURCE" (fetchurl {
+      inherit url sha256;
+    });
+  inputs = builtins.listToAttrs (map fetch archives);
+  sources = lib.fileset.fileFilter (
+    file:
+    file.name == "i.toml"
+    || builtins.any file.hasExt [
+      "c"
+      "h"
+      "i"
+    ]
   );
 in
-buildDotnetModule (finalAttrs: {
+clangStdenv.mkDerivation (finalAttrs: {
   pname = "i";
-  version = version + lib.optionalString (sourceCommit != null) "+${sourceCommit}";
+  version =
+    lib.removeSuffix "\n" (builtins.readFile ../VERSION)
+    + lib.optionalString (sourceCommit != null) "+${sourceCommit}";
 
-  src = lib.cleanSourceWith {
-    name = "i-source";
-    src = lib.fileset.toSource {
-      root = ../.;
-      fileset = lib.fileset.unions [
-        ../.editorconfig
-        ../Directory.Build.props
-        ../Directory.Build.targets
-        ../Directory.Packages.props
-        ../LICENSE
-        ../RUNTIME-EXCEPTION
-        ../THIRD-PARTY-NOTICES.md
-        ../SPEC.md
-        ../pkgs
-        ../src
-        ../tools/pm
-      ];
-    };
-    # Outputs of builds in the working tree.
-    filter =
-      path: type:
-      !(
-        type == "directory"
-        && lib.elem (baseNameOf path) [
-          "bin"
-          "obj"
-        ]
-      );
+  src = lib.fileset.toSource {
+    root = ../.;
+    fileset = lib.fileset.unions [
+      ../Makefile
+      ../build-aux
+      ../LICENSE
+      ../RUNTIME-EXCEPTION
+      ../THIRD-PARTY-NOTICES.md
+      ../SPEC.md
+      ../VERSION
+      (sources ../compiler)
+      (sources ../runtime)
+      (sources ../pkgs)
+      (sources ../tools/pm)
+    ];
   };
 
-  # The packages of 'deps.json' record no content hash, which NuGet would compare with that of the lock of the package
-  # manager. Nix checks each package against 'deps.json', and NuGet still takes the versions that the lock records.
-  postPatch = ''
-    sed -i 's|"contentHash": "[^"]*"|"contentHash": ""|' tools/pm/packages.lock.json
-  '';
-
-  projectFile = "src/I.Cli/I.Cli.fsproj";
-  nugetDeps = ./deps.json;
-  dotnet-sdk = sdk;
-  # The same files as the SDK, without the hooks for builds of nixpkgs, which would add perl to the toolchain.
-  dotnet-runtime = sdk.unwrapped;
-
-  # Compiled ahead of time, as a release is, so that it starts faster.
-  dotnetFlags = [ "-p:PublishReadyToRun=true" ];
-
-  executables = [ "i" ];
-
-  # The driver of SQLite, which programs load while they run.
-  runtimeDeps = [ sqlite ];
-
-  # NixOS and other systems have the time zones in different places.
-  makeWrapperArgs = lib.optionals stdenv.hostPlatform.isLinux [
-    "--set-default"
-    "TZDIR"
-    "${tzdata}/share/zoneinfo"
+  nativeBuildInputs = [ perl ];
+  enableParallelBuilding = true;
+  dontConfigure = true;
+  env = removeAttrs inputs (lib.optional (!platform.isMusl) "UCONTEXT_SOURCE") // {
+    I_CACHE = "off";
+  };
+  makeFlags = [
+    "CC=${cc}"
+    "DEFAULT_CC=${cc}"
+    "PREFIX=$(out)"
+    "MUSL=${if platform.isMusl then "yes" else "no"}"
+  ]
+  ++ lib.optional platform.isLinux "ZONEINFO=${tzdata}/share/zoneinfo"
+  ++ lib.optionals platform.isGnu [
+    "STATIC_LIBC=yes"
+    "STATIC_LIBDIR=${clangStdenv.cc.libc.static}/lib"
   ];
 
-  postInstall = ''
-    cp LICENSE RUNTIME-EXCEPTION THIRD-PARTY-NOTICES.md "$out/lib/i/"
+  doInstallCheck = true;
+  installCheckPhase = ''
+    runHook preInstallCheck
+    echo 'main = () { print("ok") }' > "$TMPDIR/hello.i"
+    "$out/bin/i" build "$TMPDIR/hello.i" -o "$TMPDIR/program"
+    test "$("$TMPDIR/program/hello")" = ok
+    ${lib.optionalString platform.isLinux ''
+      for binary in "$out/bin/i" "$out/lib/i/bin/ilsp" "$TMPDIR/program/hello"; do
+        readelf -l "$binary" > "$TMPDIR/headers"
+        if grep -q INTERP "$TMPDIR/headers"; then
+          echo "Expected a static executable at $binary" >&2
+          exit 1
+        fi
+      done
+    ''}
+    runHook postInstallCheck
   '';
 
   passthru.buildProgram = callPackage ./build-program.nix { i = finalAttrs.finalPackage; };
 
   meta = {
-    description = "A statically typed language for .NET";
+    description = "Native compiler and tools for the i programming language";
     homepage = "https://github.com/nmnmcc/i";
     changelog = "https://github.com/nmnmcc/i/releases";
     license = lib.licenses.gpl3Plus;
@@ -102,6 +106,7 @@ buildDotnetModule (finalAttrs: {
     platforms = [
       "x86_64-linux"
       "aarch64-linux"
+      "x86_64-darwin"
       "aarch64-darwin"
     ];
   };

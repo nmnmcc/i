@@ -17,12 +17,9 @@
 	has_directory = (String) -> Bool,
 )
 
---- csharp
-using System;
-using System.IO;
-
-public static long Processors() => Environment.ProcessorCount;
-public static bool HasDirectory(string path) => Directory.Exists(path);
+--- c
+processors : () -> Int = sample_processors
+has_directory : (String) -> Bool = sample_directory
 
 --- i
 // live returns a service that asks this computer. Only who makes it needs the permission, not who uses it.

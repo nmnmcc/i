@@ -1,25 +1,15 @@
-# C#, F#, and HTML
+# Calling C from i
 
-.NET is reached through foreign regions, which start at a line such as `--- csharp`. The public functions of a region are
-names of its module, and a region calls i functions as members of `I`. Names are respelled when they cross, so each
-language keeps its conventions.
+Run `i run examples/interop` from the repository root. Each C region declares the i type and the C symbol of a
+function. The compiler builds the matching `.c` file beside the module and checks the C declarations against a
+generated header.
 
-The compiler cannot see what a function in another language does, so a function of a region needs `#Foreign`, which only
-`main` receives. The word `pure`, as in `--- csharp pure`, is the promise of the author that the type of each function says all
-that it does; such a function needs nothing.
+- [callbacks.i](src/callbacks.i) passes functions to [callbacks.c](src/callbacks.c). A callback can need a service,
+  yield to another task, or fail. A zero result tells the caller to release its references and return zero.
+- [machines.i](src/machines.i) wraps two operating system calls in a service so a test can supply another machine.
+- [native.i](src/native.i) gives a C buffer a private type. Its last reference releases the buffer.
+- [shapes.i](src/shapes.i) passes two nominal types across the boundary. [shapes.c](src/shapes.c) returns a value
+  with the original constructor.
 
-A value of i does not change. .NET shares an array of i as an `ImmutableArray<T>`, and gets a copy that it can change as a
-`T[]`. A nominal type is a struct, so `point with { X = 1 }` in C# is another point. A union with a name is a union of C# 15,
-so a region switches over a `Shape` and returns an `Option`, and a set without labels is a tuple.
-
-| Module | Contents |
-|---|---|
-| [`dotnet`](src/dotnet.i) | functions, types, and interfaces of .NET, wrapped in C# |
-| [`callbacks`](src/callbacks.i) | regions in C# and F# that call i functions, and an HTML page |
-| [`shapes`](src/shapes.i) | a union of i, an `Option`, and a tuple in C# and in F# |
-| [`machines`](src/machines.i) | a service whose functions are not pure |
-| [`main`](src/main.i) | the entry point |
-
-```console
-$ i run examples/interop
-```
+The functions in a `--- c` region need `#Foreign`. Use `--- c pure` only for a function whose type already describes
+all its effects. In both cases a function takes ownership of its arguments and borrows the service list.

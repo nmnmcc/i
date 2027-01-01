@@ -64,7 +64,7 @@ a_name_stands_for_a_type = () {
 	testing.equal(@form[#Map[String, Int]](), "name #Map of String, Int")
 	testing.equal(@form[Sized](), "part of Page[Int]")
 	testing.equal(@form[Option[Shape]](), "either #None, #Some[Shape]")
-	testing.equal(@form[Bytes](), "name I.Runtime.Bytes of ")
+	testing.equal(@form[Bytes](), "name Bytes of ")
 	testing.equal(@form[(Int, ..)](), "other")
 }
 

@@ -2,27 +2,25 @@
   "name": "i",
   "scopeName": "source.i",
   "patterns": [
-    { "include": "#csharp" },
-    { "include": "#fsharp" },
+    { "include": "#c" },
     { "include": "#html" },
     { "include": "#region" },
     { "include": "#divider" },
     { "include": "#code" }
   ],
   "repository": {
-    "csharp": {
-      "begin": "^(---[ \\t]+csharp)\\b(.*)$",
-      "beginCaptures": { "1": { "name": "keyword.control.region.i" } },
+    "c": {
+      "begin": "^(---[ \\t]+c)(?:[ \\t]+(pure)\\b)?(?:[ \\t]+(.*))?$",
+      "beginCaptures": {
+        "1": { "name": "keyword.control.region.i" },
+        "2": { "name": "storage.modifier.i" },
+        "3": { "name": "entity.name.namespace.i" }
+      },
       "end": "(?=^---[ \\t]+\\S)",
-      "contentName": "meta.embedded.block.csharp",
-      "patterns": [{ "include": "source.cs" }]
-    },
-    "fsharp": {
-      "begin": "^(---[ \\t]+fsharp)\\b(.*)$",
-      "beginCaptures": { "1": { "name": "keyword.control.region.i" } },
-      "end": "(?=^---[ \\t]+\\S)",
-      "contentName": "meta.embedded.block.fsharp",
-      "patterns": [{ "include": "source.fsharp" }]
+      "patterns": [
+        { "match": "(?<==)[ \\t]*[a-zA-Z_][a-zA-Z0-9_]*\\b", "name": "support.function.c" },
+        { "include": "#code" }
+      ]
     },
     "html": {
       "begin": "^(---[ \\t]+html)\\b[ \\t]*(\\S*).*$",

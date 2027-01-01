@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Versions, and ranges of them as npm writes them, such as '^1.2.0' or '>=1.0.0 <1.5.0 || 2.x'. The loader of projects
-// reads ranges with the same rules, and 'tests/ranges.txt' holds the cases that both pass.
+// Versions, and ranges of them as npm writes them, such as '^1.2.0' or '>=1.0.0 <1.5.0 || 2.x'. See 'tests/ranges.txt'.
 
 (
 	#Version(..),
@@ -15,7 +14,7 @@
 
 // ---- Versions ----
 
-// A #Version is a version such as 1.2.0 or 1.2.0-rc.1, or one of NuGet with a fourth number, such as 1.0.118.5. 'pre'
+// A #Version is a version such as 1.2.0 or 1.2.0-rc.1, or one with a fourth number, such as 1.0.118.5. 'pre'
 // has the parts of a pre-release, and 'text' is the version without the metadata of a build, which does not count.
 #Version = (major = Int, minor = Int, patch = Int, revision = Option[Int], pre = Array[String], text = String)
 
@@ -273,7 +272,7 @@ matches = (range : #Range, version : #Version) -> Bool {
 }
 
 // raised returns the range that starts at 'newest', which 'written' takes, and takes nothing newer than 'written' does.
-// NuGet takes the oldest version of a range, so this is how a manifest asks it for 'newest'. A range that already
+// A range that already
 // starts there, one with '||', and a text that is not a range stay as they are.
 raised = (written : String, newest : #Version) -> String {
 	parse_range(written)

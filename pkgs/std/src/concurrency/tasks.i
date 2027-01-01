@@ -13,10 +13,6 @@
 // A panic of any task stops the program, after every task has cleaned up. Nothing has to wait for the task to hear of
 // it.
 //
-// A call of .NET in a region that ends with an 'OperationCanceledException' that no cancellation of i caused, such as
-// at a time limit of its own, ends the task as cancellation does, and nothing reports it if nothing waits for the task.
-// A region that makes such calls turns the exception into a failure.
-//
 //     (user, orders) = tasks.both(() { load_user(id) }, () { load_orders(id) })
 
 (
@@ -24,7 +20,6 @@
 	(#Scope) = std/concurrency/scopes,
 	(if, show) = std/core,
 	(catch, raise) = std/failures,
-	(csharp) = std/languages,
 	(#None, #Some, Option) = std/options,
 	(#Error, #Ok) = std/results,
 	(#Clock) = std/system/clock,
@@ -46,217 +41,19 @@
 	timeout,
 )
 
---- csharp pure
-using System;
-using System.Collections.Immutable;
-using System.Runtime.ExceptionServices;
-using System.Runtime.InteropServices;
-using System.Threading;
-using System.Threading.Tasks;
-using I.Runtime;
-
-// What the others are cancelled for: the first failure, the first result, or either.
-private enum Until { Failure, Result, End }
-
-// Runs the tasks 0 to 'count' - 1, at most 'concurrency' of them at the same time, passes their results to 'keep', and
-// returns when all of them have ended. The first failure reaches the caller, unless there is a result that was waited
-// for. A task can also decide before its end that the others are not needed, with the function that it receives.
-private static async ValueTask Supervise<A>(
-    long count, long concurrency, Until until, Func<long, Action, ValueTask<A>> task, Action<long, A> keep)
-{
-    var fibers = new Fiber[(int)Math.Max(0, Math.Min(Math.Min(count, concurrency), Array.MaxLength))];
-    if (fibers.Length == 0) return;
-    var ended = new TaskCompletionSource();
-    var left = fibers.Length;
-    Exception error = null;
-    // The task whose end counts, once that is certain. How the others end means nothing, unless one of them panics.
-    Fiber chosen = null;
-    long next = 0;
-
-    void Stop(Fiber except)
-    {
-        foreach (var fiber in fibers)
-            if (fiber != except) fiber.Cancel();
-    }
-
-    bool Choose()
-    {
-        var current = Fiber.Current;
-        var before = Interlocked.CompareExchange(ref chosen, current, null);
-        if (before == null) Stop(current);
-        return before == null || before == current;
-    }
-
-    async Task Work()
-    {
-        try
-        {
-            while (Volatile.Read(ref chosen) == null)
-            {
-                var index = Interlocked.Increment(ref next) - 1;
-                if (index >= count) break;
-                Fiber.Current.ThrowIfCancelled();
-                var result = await task(index, () => Choose());
-                if (until == Until.Failure || Choose()) keep(index, result);
-            }
-        }
-        catch (Exception e)
-        {
-            // Until there is a result, a failure is only kept.
-            var counts = until == Until.Result ? Volatile.Read(ref chosen) == null : Choose();
-            if (counts || Runtime.IsPanic(e))
-                lock (fibers) error = error == null ? e : Runtime.Worse(error, e);
-            if (Runtime.IsPanic(e)) Stop(null);
-        }
-        if (Interlocked.Decrement(ref left) == 0) ended.SetResult();
-    }
-
-    for (var i = 0; i < fibers.Length; i++) fibers[i] = new Fiber(Work);
-    foreach (var fiber in fibers) fiber.Start();
-    // None outlives this call.
-    using (Fiber.Cancellation.Register(() => Stop(null))) await Bubble.Idle(Bubble.Current, ended.Task);
-    // A failure that came before the result that was waited for is not one.
-    if (error != null && (until != Until.Result || chosen == null || Runtime.IsPanic(error)))
-        ExceptionDispatchInfo.Throw(error);
+run_within = [A, N](wait : () -> (), body : () <- (..N) -> A) -> Option[A] {
+	race_first(arrays.of(() {
+		wait()
+		#None()
+	}, () { #Some(body()) }))
 }
 
-public static async ValueTask<ImmutableArray<A>> RunAll<A>(long count, long concurrency, Func<long, ValueTask<A>> task)
-{
-    var results = new A[count];
-    await Supervise(count, concurrency, Until.Failure, (index, _) => task(index), (index, result) => results[index] = result);
-    return ImmutableCollectionsMarshal.AsImmutableArray(results);
-}
-
-public static async ValueTask<(A, B)> RunBoth<A, B>(Func<ValueTask<A>> first, Func<ValueTask<B>> second)
-{
-    A a = default;
-    B b = default;
-    await RunAll(2, 2, async index =>
-    {
-        if (index == 0) a = await first();
-        else b = await second();
-        return 0;
-    });
-    return (a, b);
-}
-
-// The result of one of the tasks, of which there is at least one: the first that returns one, if 'needsResult', and
-// otherwise the first that ends.
-public static async ValueTask<A> RunRace<A>(long count, bool needsResult, Func<long, Action, ValueTask<A>> task)
-{
-    var winner = default(A);
-    await Supervise(count, count, needsResult ? Until.Result : Until.End, task, (_, value) => winner = value);
-    return winner;
-}
-
-// Starts a task that 'adopt' gives to a scope. The functions wait for its result, and cancel it. A failure that nothing
-// waits for when it happens is reported, or nobody would ever hear of it; 'failure' says it, and is empty otherwise.
-public static (Func<ValueTask<A>>, Func<ValueTask>) Launch<A>(
-    Func<ValueTask<A>> body, Func<ValueTask<A>> cancelled, Func<A, ValueTask<string>> failure,
-    Func<Action, Func<ValueTask>, Action<bool>> adopt)
-{
-    A result = default;
-    var awaited = false;
-    // Decides together with 'awaited' whether anything has heard of a failure.
-    var gate = new object();
-    var unheard = Unheard.Current;
-    Action<bool> ended = null;
-    var home = Bubble.Current;
-    var fiber = new Fiber(async () =>
-    {
-        try
-        {
-            Fiber.Current.ThrowIfCancelled();
-            result = await body();
-            if (!Volatile.Read(ref awaited) && await failure(result) is { Length: > 0 } found)
-                lock (gate)
-                {
-                    if (!awaited)
-                    {
-                        // A test fails with it, unless something waits for the task before the test ends.
-                        if (unheard != null) unheard.Add(gate, found);
-                        // With the line ending of i, which is that of 'print_error' on every system.
-                        else Console.Error.Write($"A task failed, and nothing was waiting for it: {found}\n");
-                    }
-                }
-        }
-        catch (Exception e)
-        {
-            ended(e is not OperationCanceledException);
-            throw;
-        }
-        ended(false);
-    });
-
-    // Returns when the task has ended. An error that is not the end of a cancelled task goes on to whoever waits.
-    async ValueTask End(CancellationToken cancellation)
-    {
-        var end = fiber.Ended;
-        if (!end.IsCompleted)
-            await Bubble.Idle(home, end.WaitAsync(cancellation)).ConfigureAwait(
-                ConfigureAwaitOptions.ContinueOnCapturedContext | ConfigureAwaitOptions.SuppressThrowing);
-        if (!end.IsCompleted) Fiber.Current.ThrowIfCancelled();
-        if (fiber.Ended.IsFaulted) await fiber.Ended;
-    }
-
-    ended = adopt(fiber.Cancel, () => End(CancellationToken.None));
-    fiber.Start();
-    return (
-        async () =>
-        {
-            lock (gate)
-            {
-                Volatile.Write(ref awaited, true);
-                unheard?.Remove(gate);
-            }
-            await End(Fiber.Cancellation);
-            return fiber.Ended.IsCanceled ? await cancelled() : result;
-        },
-        async () =>
-        {
-            fiber.Cancel();
-            await End(Fiber.Cancellation);
-        });
-}
-
-public static R Leave<R>() => throw new OperationCanceledException("A task was joined that had been cancelled.");
-
-// Cancels 'task' when 'wait' returns. If the task ends at the same time, its result counts, so that nothing is lost.
-public static async ValueTask<Option<A>> RunWithin<A>(Func<ValueTask> wait, Func<ValueTask<A>> task)
-{
-    var home = Bubble.Current;
-    A result = default;
-    var late = false;
-    var fiber = new Fiber(async () =>
-    {
-        Fiber.Current.ThrowIfCancelled();
-        result = await task();
-    });
-    var limit = new Fiber(async () =>
-    {
-        Fiber.Current.ThrowIfCancelled();
-        await wait();
-        late = true;
-        fiber.Cancel();
-    });
-
-    Task End(Fiber one) => Bubble.Idle(home, one.Ended);
-
-    using (Fiber.Cancellation.Register(fiber.Cancel))
-    {
-        limit.Start();
-        fiber.Start();
-        await End(fiber).ConfigureAwait(
-            ConfigureAwaitOptions.ContinueOnCapturedContext | ConfigureAwaitOptions.SuppressThrowing);
-    }
-    limit.Cancel();
-    await End(limit).ConfigureAwait(
-        ConfigureAwaitOptions.ContinueOnCapturedContext | ConfigureAwaitOptions.SuppressThrowing);
-    if (limit.Ended.IsFaulted) await limit.Ended;
-    if (late && fiber.Ended.IsCanceled && !Fiber.Cancellation.IsCancellationRequested) return new None();
-    await fiber.Ended;
-    return new Some<A>(result);
-}
+--- c pure
+run_all : [A, N](Int, Int, (Int) <- (..N) -> A) <- (..N) -> Array[A] = i_p_run_all
+run_both : [A, B, N, M](() <- (..N) -> A, () <- (..M) -> B) <- (..N, ..M) -> (A, B) = i_p_run_both
+run_race : [A, N](count : Int, needs_result : Bool, task : (Int, () -> ()) <- (..N) -> A) <- (..N) -> A = i_p_run_race
+launch : [A, N](() <- (..N) -> A, () -> A, (A) -> String, (() -> (), () -> ()) -> (Bool) -> ()) <- (..N) -> (() -> A, () -> ()) = i_p_launch
+leave : [A]() -> A = i_p_leave
 
 --- i
 

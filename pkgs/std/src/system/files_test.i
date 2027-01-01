@@ -11,7 +11,6 @@
 	std/data/bytes,
 	std/data/encoding,
 	std/data/strings,
-	(csharp) = std/languages,
 	(#None, #Some) = std/options,
 	(#Clock) = std/system/clock,
 	(#Files, #IoFailed, #NotFound) = std/system/files,
@@ -230,11 +229,11 @@ until = (changes : queues.#Queue[files.Change], last : files.Change, seen : Arra
 	 & (#None()) { seen }
 }
 
---- csharp
-public static void Protect(string path) => System.IO.File.SetAttributes(path, System.IO.FileAttributes.ReadOnly);
+--- c
+protect : (String) -> () = file_test_protect
 
 --- i
-// Windows removes no read-only file unless its protection is taken away first, which both operations do, as in Go.
+// Deleting a read-only file must work for individual files and directories.
 a_read_only_file_is_removed = () <- (_ : #Foreign) {
 	testing.real(() <- (files : #Files, _ : #Clock) {
 		scopes.run(() {

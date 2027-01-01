@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+BasedOnStyle: LLVM
+IndentWidth: 4
+ContinuationIndentWidth: 4
+ColumnLimit: 120
+SortIncludes: Never
+ReflowComments: false
+AllowShortIfStatementsOnASingleLine: WithoutElse
+AllowShortFunctionsOnASingleLine: All
+AllowShortLoopsOnASingleLine: true
+PointerAlignment: Right
+SpaceAfterCStyleCast: true
+ForEachMacros: [each]
+BreakStringLiterals: false
+SeparateDefinitionBlocks: Always

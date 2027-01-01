@@ -17,6 +17,7 @@
 	#Requirement(..),
 	#Selection(..),
 	resolve,
+	accepts,
 )
 
 // A #Requirement is what a package asks of a repository. 'by' names the package in a message, such as "app" or
@@ -175,7 +176,7 @@ overridden = (requirements : Array[#Requirement], context : #Context) -> Array[#
 		maps.get(context.overrides, required.name)
 		|> (#None()) { arrays.of(required) }
 		 & (#Some(git : manifests.#Git)) { arrays.of(#Requirement(..required, git = git)) }
-		 & (#Some(_ : manifests.#Directory | manifests.#Toolchain | manifests.#NuGet | manifests.#Assembly)) {
+		 & (#Some(_ : manifests.#Directory | manifests.#Toolchain)) {
 			maps.get_or(context.replaced, required.name, arrays.of())
 			|> arrays.map((asked) { #Requirement(..asked, from = required.from) })
 		 }
@@ -228,7 +229,7 @@ takes = (asked : Array[#Requirement], candidate : #Candidate) -> Bool {
 	arrays.all(asked, (required) { accepts(required.git, candidate.version, candidate.commit) })
 }
 
-// Whether what is asked of a repository takes a commit and the version of its release.
+// accepts reports whether a locked version or commit satisfies a request.
 accepts = (git : manifests.#Git, version : Option[versions.#Version], commit : String) -> Bool {
 	git.constraint
 	|> (manifests.#Commit(hash)) { hash == commit }

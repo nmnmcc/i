@@ -9,7 +9,6 @@
 (
 	std/collections/arrays,
 	(show) = std/core,
-	(csharp) = std/languages,
 	(Option) = std/options,
 )
 
@@ -19,16 +18,14 @@
 	fixed,
 )
 
---- csharp
-using System;
-using System.Threading.Tasks;
+environment_value = (name : String) -> Option[String] {
+	environment(name) |> arrays.first
+}
 
-public static string[] CommandLine() => global::I.Runtime.Runtime.Arguments;
-
-public static Option<string> EnvironmentValue(string name) =>
-    Environment.GetEnvironmentVariable(name) is string value ? new Some<string>(value) : new None();
-
-public static void Terminate(long status) => Environment.Exit(checked((int)status));
+--- c pure
+command_line : () <- (#Foreign) -> Array[String] = i_p_arguments
+environment : (String) -> Array[String] = i_p_environment
+terminate : (Int) <- (#Foreign) -> Never = i_p_exit
 
 --- i
 // A #Process is the process of a program: what it was started with, and how it ends.

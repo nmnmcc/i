@@ -15,7 +15,6 @@
 	std/data/strings,
 	(raise) = std/failures,
 	std/http,
-	(csharp) = std/languages,
 	(#None, #Some, Option) = std/options,
 	std/system/time,
 	std/testing,
@@ -53,22 +52,9 @@
 	a_form_is_read_from_the_body,
 )
 
---- csharp pure
-using System;
-using System.IO;
-using System.Threading;
-using System.Threading.Tasks;
-
 // A stream that cannot be read.
-public static Stream Broken() => new BrokenStream();
+broken = () -> ((Bytes) -> ()) -> String { (_) { "The stream is broken." } }
 
-private sealed class BrokenStream : MemoryStream
-{
-    public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellation = default) =>
-        throw new IOException("The stream is broken.");
-}
-
---- i
 // request_to returns a GET request to 'url'.
 request_to = (url : String) -> http.#Request { http.request("GET", url) }
 

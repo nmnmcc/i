@@ -8,7 +8,6 @@
 
 (
 	a_newer_release_is_installed_by_its_installer,
-	the_installer_of_windows_is_run_with_powershell,
 	a_release_that_is_not_newer_is_left,
 	a_named_version_is_installed_even_if_it_is_older,
 	what_cannot_be_done_is_refused,
@@ -56,7 +55,7 @@ refusal = (latest : String, version : Option[String] = #None(), status : Int = 0
 	releasing(serving(latest), () { testing.raises(() { installations.upgrade(linux, mirror, version) }) }, status = status)
 }
 
-linux = #Installation(home = "/home/ada/.i", version = "0.1.0", is_windows = #False())
+linux = #Installation(home = "/home/ada/.i", version = "0.1.0")
 
 a_newer_release_is_installed_by_its_installer = () {
 	upgraded = releasing(serving("0.2.0"), () { installations.upgrade(linux, mirror) })
@@ -68,18 +67,6 @@ a_newer_release_is_installed_by_its_installer = () {
 		"The installer was run as '" <> line <> "'.",
 	)
 	testing.equal(arrays.at(upgraded.ran, 1), "I_HOME=/home/ada/.i I_RELEASE_URL=" <> mirror)
-}
-
-the_installer_of_windows_is_run_with_powershell = () {
-	windows = #Installation(home = "C:/Users/ada/.i", version = "0.1.0", is_windows = #True())
-	upgraded = releasing(serving("0.2.0"), () { installations.upgrade(windows, mirror) })
-	testing.equal(upgraded.output, "")
-	line = arrays.at(upgraded.ran, 0)
-	testing.check(
-		strings.starts_with(line, "powershell -NoProfile -ExecutionPolicy Bypass -File ")
-			&& strings.ends_with(line, "install.ps1 0.2.0"),
-		"The installer was run as '" <> line <> "'.",
-	)
 }
 
 a_release_that_is_not_newer_is_left = () {

@@ -10,7 +10,6 @@
 	std/concurrency/tasks,
 	(show) = std/core,
 	std/data/strings,
-	(csharp) = std/languages,
 	(#Clock, elapsed, virtual) = std/system/clock,
 	std/system/console,
 	std/testing,
@@ -21,32 +20,28 @@
 	a_task_that_waits_for_another_lets_time_pass,
 	a_task_that_waits_for_its_turn_lets_time_pass,
 	a_task_in_the_background_beats,
-	time_passes_in_coroutines_and_in_functions_of_net,
+	time_passes_in_coroutines_and_in_c_callbacks,
 	a_clock_inside_a_clock_has_a_time_of_its_own,
 	the_time_that_passes_is_measured,
 	tasks_that_wait_for_each_other_are_noticed,
-	code_outside_of_the_tasks_can_hold_a_state,
-	code_outside_of_the_tasks_can_sleep,
+	a_callback_in_another_task_can_hold_a_state,
+	a_callback_in_another_task_can_sleep,
 	the_clock_of_the_computer_runs,
 )
 
---- csharp pure
-using System;
-using System.Threading;
-using System.Threading.Tasks;
-
-// Runs a function on a thread that belongs to no task, and returns when the function says that it has started.
-public static Task Elsewhere(Func<Action, ValueTask> body)
-{
-    var started = new TaskCompletionSource();
-    _ = Task.Run(async () => await body(started.SetResult));
-    return started.Task;
+// Calls a function of another task and waits for it to signal that it has started.
+elsewhere = [N](body : (() -> ()) <- (..N, #Fail[Never]) -> ()) <- (_ : scopes.#Scope) -> () {
+	ready = queues.bounded[()](1)
+	_ = tasks.start(() { body(() { ready.offer(()) }) })
+	_ = ready.take()
+	()
 }
 
-public static void Work() => Thread.Sleep(50);
+--- c pure
+twice : [N]((Int) <- (..N) -> Int) <- (..N) -> Int = clock_twice
 
-// Calls a function from .NET code that cannot wait, so that it holds its thread.
-public static long Twice(Func<long, long> body) => body(1) + body(2);
+--- c
+work : () -> () = clock_work
 
 --- i
 say = (text : String) <- (clock : #Clock, _ : console.#Console) -> () {
@@ -124,7 +119,7 @@ a_task_in_the_background_beats = () {
 	testing.equal(lines, arrays.of("1000 beat", "2000 beat", "2500 the scope has ended"))
 }
 
-time_passes_in_coroutines_and_in_functions_of_net = () {
+time_passes_in_coroutines_and_in_c_callbacks = () {
 	lines = heard(() <- (clock : #Clock, _ : console.#Console) {
 		numbers = (pause : (Int) -> ()) <- (clock : #Clock) -> () {
 			clock.sleep(10)
@@ -193,12 +188,12 @@ tasks_that_wait_for_each_other_are_noticed = () {
 }
 
 // A task that waits for the state does not wait for another task.
-code_outside_of_the_tasks_can_hold_a_state = () {
+a_callback_in_another_task_can_hold_a_state = () <- (foreign : #Foreign) {
 	_ = states.run(0, () <- (count : states.#State[Int]) {
 		elsewhere((started) {
 			_ = count.update((n) {
 				started()
-				work()
+				work() <- (foreign)
 				n + 1
 			})
 			()
@@ -209,7 +204,7 @@ code_outside_of_the_tasks_can_hold_a_state = () {
 }
 
 // The time goes on when it has woken such code, which it does not wait for.
-code_outside_of_the_tasks_can_sleep = () <- (clock : #Clock) {
+a_callback_in_another_task_can_sleep = () <- (clock : #Clock) {
 	start = clock.now()
 	elsewhere((started) {
 		started()

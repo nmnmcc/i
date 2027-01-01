@@ -17,6 +17,7 @@
 
 (
 	values_keep_their_order,
+	waiters_keep_their_turn,
 	a_full_queue_lets_offer_wait,
 	a_queue_can_forget_values,
 	a_closed_queue_has_an_end,
@@ -45,6 +46,26 @@ values_keep_their_order = () {
 		() { queues.drain(queue) },
 	)
 	testing.equal(seen, arrays.range(0, 100))
+}
+
+waiters_keep_their_turn = () {
+	// Freeing a slot or offering a value makes the oldest waiter ready.
+	// A second operation in the task that woke it must leave it its turn.
+	queue = queues.bounded[Int](2)
+	(first, second) = tasks.both(queue.take, () {
+		queue.offer(1)
+		queue.offer(2)
+		queue.take()
+	})
+	testing.equal((first, second), (#Some(1), #Some(2)))
+	queue.offer(0)
+	queue.offer(1)
+	_ = tasks.both(() { queue.offer(2) }, () {
+		_ = queue.take()
+		_ = queue.take()
+		queue.offer(3)
+	})
+	testing.equal((queue.take(), queue.take()), (#Some(2), #Some(3)))
 }
 
 a_full_queue_lets_offer_wait = () {

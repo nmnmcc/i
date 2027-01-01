@@ -1,17 +1,13 @@
 # i for Visual Studio Code
 
-Highlighting for i and for the regions of `csharp`, `fsharp`, and `html`, and a client of `i lsp`.
+The extension starts the native language server with `i lsp`. It checks i code, including the signatures in
+`--- c` regions. Clang checks the C implementations in the adjacent `.c` file when you build or run the program.
+For HTML regions, the extension asks the HTML service in Visual Studio Code for completions.
 
-| In | Diagnostics | Completion | Hover | Go to definition | References and rename |
-|---|---|---|---|---|---|
-| i code | all errors | yes | yes | yes | yes, also in the regions that call a function |
-| C# and F# regions | all errors | yes | yes | in the region, and to the i definitions that it calls | of i functions |
-| regions of a language that is written in i | all errors | of the i code in them | of the i names in them | yes | yes, with the i code |
-| `html` regions | | through the HTML support of Visual Studio Code | | | |
+## Editing i programs
 
-In i code, this works for every name, wherever it is written: imports, exports, labels, types, patterns, macros, and
-what `std` defines. There is also:
-
+- Get diagnostics, signature help, completion and hover information. Navigate to definitions or references,
+  or search for a symbol in the document or workspace.
 - Completion offers names that the file does not import yet, and adds the import.
 - Rename tries the change first. It refuses a name that would cause an error or give another name a new meaning, and
   says why.
@@ -23,7 +19,7 @@ what `std` defines. There is also:
   that the compiler inferred.
 - The code of an error is a link to the section of the specification that explains it.
 
-The extension formats a `.i` file when you save it, in the [one layout](../../src/I.Cli/README.md#layout) of `i fmt`,
+The extension formats a `.i` file when you save it, in the [one layout](../../compiler/README.md#layout) of `i fmt`,
 and indents with tabs.
 
 Refactoring and code fixes in regions, analyzers, and debugging are not provided.
@@ -37,7 +33,7 @@ The extension is a package of the pnpm workspace at the root of the repository, 
 dependencies. The development environment installs them when you enter it; without it, run `pnpm install`.
 
 ```console
-$ dotnet build
+$ make -j8
 $ code --extensionDevelopmentPath="$PWD/editors/vscode" examples
 ```
 
@@ -46,7 +42,7 @@ Location...** and choose this directory.
 
 In the development environment, `i` is the compiler of the repository, so the default `i.server.command` works when the
 direnv extension loads the environment. Without it, set `i.server.command` to
-`["dotnet", "<repository>/src/I.Cli/bin/Debug/net11.0/i.dll", "lsp"]`.
+`["<repository>/bin/i", "lsp"]`.
 
 A language that is written in i needs nothing for the editor: it says where its syntax comes from, with `parse` and `at` of
 `#Compiler` (Section 7.1 of the [specification](../../SPEC.md)). Completion offers the names of i, and not the words of the

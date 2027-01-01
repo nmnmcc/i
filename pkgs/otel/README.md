@@ -1,9 +1,9 @@
 # OpenTelemetry
 
 Sends the spans, measurements, and messages of a program to a collector of [OpenTelemetry](https://opentelemetry.io), such
-as the OpenTelemetry Collector, Jaeger, or Grafana, with the protocol OTLP. It is built on the
-[OpenTelemetry SDK for .NET](https://github.com/open-telemetry/opentelemetry-dotnet), comes with the toolchain, and a
-project asks for it in `i.toml`:
+as the OpenTelemetry Collector, Jaeger, or Grafana. The package writes
+[OTLP protobuf messages](https://github.com/open-telemetry/opentelemetry-proto/tree/main/opentelemetry/proto)
+in i and sends them with the standard HTTP client. To use it, add a dependency in `i.toml`.
 
 ```toml
 [dependencies]
@@ -26,15 +26,20 @@ when the function returns:
 | Signal | What is sent |
 |---|---|
 | traces | the spans of `std/system/telemetry`, and those of the requests that the program answers and makes |
-| metrics | the measurements of `std/system/telemetry`, and those of the requests, the server, and the runtime of .NET |
+| metrics | the measurements of `std/system/telemetry`, request durations, and the number of live objects in the i runtime |
 | logs | the messages of `#Log`, with their fields, which also go to standard error as before; those of the level `debug` only if `I_LOG` is `debug` |
 
-The collector is at the address in `endpoint`, or else where the variables of OpenTelemetry say, such as
-`OTEL_EXPORTER_OTLP_ENDPOINT`, and otherwise at `http://localhost:4318`. It is reached over HTTP, unless
-`OTEL_EXPORTER_OTLP_PROTOCOL` says `grpc`.
+The endpoint defaults to `OTEL_EXPORTER_OTLP_ENDPOINT` or `http://localhost:4318` for HTTP/protobuf.
+Set `OTEL_EXPORTER_OTLP_PROTOCOL=grpc` for gRPC on port 4317. The exporter also reads
+`OTEL_EXPORTER_OTLP_HEADERS`, `OTEL_EXPORTER_OTLP_TIMEOUT` (in milliseconds), and
+`OTEL_EXPORTER_OTLP_COMPRESSION=gzip`. Signal-specific values such as `OTEL_EXPORTER_OTLP_LOGS_ENDPOINT`
+take precedence over the common values. An explicit `endpoint` overrides all endpoint variables.
 
-A request carries its trace: the program at the other end continues it, because .NET sends and reads the header
-`traceparent` of W3C. So the spans of a request that one of your programs makes to another are parts of one trace.
+The exporter sends a batch every second or after 512 records. While a collector is slow, it buffers up to
+2,048 more records. It drops excess records and does not retry failed exports. On return or failure, it
+waits for the final batch.
+
+HTTP requests carry a W3C `traceparent` header so that the receiving server can continue the trace.
 
 ## Tests
 

@@ -1,6 +1,2 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 name = "otel"
-
-[dependencies]
-"OpenTelemetry" = "^1.22.0"
-"OpenTelemetry.Exporter.OpenTelemetryProtocol" = "^1.22.0"

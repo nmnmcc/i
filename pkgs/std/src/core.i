@@ -1,13 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-i-runtime-exception
 // See RUNTIME-EXCEPTION for the additional permission for your programs.
 
-// What nearly every program uses: the conditional, values as text, order, and conversion between numbers.
-//
-//     label = @if(compare(first, second) < 0, "before", "not before")
-
-(
-	(csharp) = std/languages,
-)
+// Values as text, order, and conversion between numbers.
 
 (
 	if,
@@ -29,37 +23,25 @@ if = (condition : #Syntax, yes : #Syntax, no : #Syntax) -> #Syntax {
 // not returns the other Boolean.
 not : (Bool) -> Bool = (#True()) { #False() } & (#False()) { #True() }
 
+--- c pure
 // compare returns -1, 0, or 1, as 'first' orders before, equal to, or after 'second'. Numbers order by value and
 // strings by their UTF-16 code units. A set orders by constructor, in the order of definition, and then element by
 // element. Values of different kinds order as numbers, strings, bytes, sets, and arrays.
-compare = (first : Data, second : Data) -> Int { order(first, second) }
+compare : (Data, Data) -> Int = i_p_order
 
 // hash returns a number that equal values share. It is the same in every run.
-hash = (value : Data) -> Int { hash_of(value) }
-
---- csharp pure
-using System;
-using System.Threading.Tasks;
-using I.Runtime;
+hash : (Data) -> Int = i_p_hash
 
 // show returns 'value' written as i source text, such as '#Some("a")'. The module of a nominal type can say what is
 // written for its values, with a function 'to_source'.
-public static string Show<A>(A value) => global::I.Runtime.Runtime.Show(value);
-
-public static long Order(object first, object second) => Operations.Order(first, second);
-
-public static long HashOf(object value) => Operations.Hash(value);
+show : [A](A) -> String = i_p_show
 
 // to_float returns the Float that is nearest to 'value'.
-public static double ToFloat(long value) => value;
+to_float : (Int) -> Float = i_p_to_float
 
 // to_int returns the integer part of 'value', rounded toward zero. A value that is not in the range of Int stops the
 // program.
-public static long ToInt(double value) =>
-    value >= long.MinValue && value < 9223372036854775808.0
-        ? (long)value
-        : throw new ProgramStoppedException($"core.to_int: {Show(value)} is not in the range of Int.");
+to_int : (Float) -> Int = i_p_truncate
 
-// bound returns a function that calls 'function' with the services of the caller of 'bound', whoever calls it. A region
-// calls a function that it receives with the services of its own call, so the delegate that it returns keeps them.
-public static Func<A, ValueTask<B>> Bound<A, B>(Func<A, ValueTask<B>> function) => value => function(value);
+// bound captures the services that a function needs. Calling the result supplies those services.
+bound : [A, B, N]((A) <- (..N) -> B) <- (..N) -> (A) -> B = i_p_bound

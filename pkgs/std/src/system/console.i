@@ -14,7 +14,6 @@
 	std/concurrency/states,
 	(if) = std/core,
 	std/data/strings,
-	(csharp) = std/languages,
 	(#None, #Some, Option) = std/options,
 )
 
@@ -27,93 +26,13 @@
 	silent,
 )
 
---- csharp
-using System;
-using System.IO;
-using System.Threading.Tasks;
-using I.Runtime;
+line = () <- (_ : #Foreign) -> Option[String] { read_line() |> arrays.first }
 
-public static ValueTask Write(string text) => Write(global::System.Console.Out, text);
-
-public static ValueTask WriteError(string text) => Write(global::System.Console.Error, text);
-
-// As in Go, the tasks that write take turns, so at most one thread waits for whoever reads. Both streams have the same
-// turn, because .NET writes to one of them at a time.
-private static readonly Permits writing = new(1);
-
-private static async ValueTask Write(TextWriter stream, string text)
-{
-    await writing.Take();
-    try
-    {
-        stream.Write(text);
-    }
-    finally
-    {
-        writing.Give();
-    }
-}
-
-public static async ValueTask<Option<string>> Line() =>
-    await Input.Take(true) is string line ? new Some<string>(line) : new None();
-
-public static async ValueTask<string> ReadToEnd() => await Input.Take(false) ?? "";
-
-// Standard input. Reading it blocks a thread, so one task reads at a time, on a thread that is not of the scheduler. A
-// task that is cancelled stops waiting, and what arrives later is for the next one that asks.
-private static class Input
-{
-    private static readonly Permits turn = new(1);
-    // Each wait for input crosses to another thread and back, so each takes as much as there is, up to this.
-    private const int Chunk = 64 * 1024;
-    private static readonly StreamReader stream =
-        new(global::System.Console.OpenStandardInput(), global::System.Console.InputEncoding, false, Chunk);
-    private static char[] buffer = new char[Chunk];
-    private static int start, end;
-    private static Task<int> reading;
-
-    // The next line or all that is left, or null at the end.
-    public static async ValueTask<string> Take(bool line)
-    {
-        await turn.Take();
-        try
-        {
-            var searched = 0;
-            while (true)
-            {
-                var at = line ? Array.IndexOf(buffer, '\n', start + searched, end - start - searched) : -1;
-                searched = end - start;
-                if (at < 0 && await More()) continue;
-                if (start == end) return null;
-                var stop = at < 0 ? end : at;
-                var text = new string(buffer, start, stop - start);
-                start = at < 0 ? end : at + 1;
-                return line && text.EndsWith('\r') ? text[..^1] : text;
-            }
-        }
-        finally
-        {
-            turn.Give();
-        }
-    }
-
-    // Waits for more of the input, and says whether there was any.
-    private static async ValueTask<bool> More()
-    {
-        if (reading == null)
-        {
-            Array.Copy(buffer, start, buffer, 0, end - start);
-            end -= start;
-            start = 0;
-            if (end == buffer.Length) Array.Resize(ref buffer, 2 * end);
-            reading = Task.Run(() => stream.Read(buffer, end, buffer.Length - end));
-        }
-        var count = await reading.WaitAsync(Fiber.Cancellation);
-        reading = null;
-        end += count;
-        return count > 0;
-    }
-}
+--- c pure
+write : (String) <- (#Foreign) -> () = i_p_write
+write_error : (String) <- (#Foreign) -> () = i_p_write_error
+read_line : () <- (#Foreign) -> Array[String] = i_p_read_line
+read_to_end : () <- (#Foreign) -> String = i_p_read_to_end
 
 --- i
 // A #Console is standard input, output, and error.

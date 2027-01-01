@@ -1,0 +1,60 @@
+# Testing i
+
+Run `make -j8 test` from the repository root. Use Clang and the platform linker for the compiler,
+the runtime and the programs under test. The suite also uses Python 3.10 or later, Git, pkg-config,
+libpq and MariaDB Connector/C. Only the live database cases require database servers.
+
+On Debian or Ubuntu, the development packages include `clang`, `libc6-dev`, `libpq-dev` and
+`libmariadb-dev`. On Alpine, install `musl-dev`, `linux-headers`, `libpq-dev`,
+`mariadb-connector-c-dev` and `tzdata` with the build tools. On macOS with Homebrew, use the
+following environment if pkg-config cannot find the database clients.
+
+```sh
+export PKG_CONFIG_PATH="$(brew --prefix libpq)/lib/pkgconfig:$(brew --prefix mariadb-connector-c)/lib/pkgconfig"
+```
+
+## What the suite checks
+
+- [repository.py](repository.py) checks source licenses, distribution notices and example files.
+- [cases.txt](cases.txt) has accepted and rejected examples for every numbered rule of Sections 3
+  through 7. [cases.py](cases.py) checks the rule numbers and runs accepted programs.
+  [assertions.c](assertions.c) compares inferred types with the assertions in the examples.
+- [relations.py](relations.py) exercises the type algebra. [diagnostics.py](diagnostics.py) checks
+  diagnostic messages. [mistakes.py](mistakes.py) makes reproducible edits to projects. Set
+  `I_MISTAKES` to change the sample size.
+- [format.py](format.py) checks layout and idempotence. [style.py](style.py) checks examples from
+  the style guide. [index.c](index.c) checks the names in the repository and [editor.py](editor.py)
+  talks to the language server over its public byte stream.
+- [native.sh](native.sh) checks the compiler project, package manager, packages, example tests and
+  program outputs. It compares both development and release builds of each file in [run](run) with
+  its matching `.out`. Each example project has an
+  `expected.out`. Set `I_ACCEPT=1` to update the outputs, then review the changes.
+- [core.py](core.py) reads the checked core form. [static.py](static.py) checks decisions in the
+  generated code, runs debug and optimized binaries, checks a tail-call trace and inspects links.
+- [values.py](values.py) compiles the source produced by `show` for 400 generated values, checks
+  floating-point boundaries and compiles a 70,000-character string.
+- [build.py](build.py), [packages.py](packages.py), [testing.py](testing.py) and [watch.py](watch.py)
+  run the CLI in temporary projects. They cover compiler replacement, cache eviction, package locks, compile-time reads,
+  coverage, isolated outputs and cancellation.
+- [http_client.py](http_client.py) runs a separate HTTP peer. [process.py](process.py) exercises
+  streams, task scheduling, SQLite writers and shutdown. The last program opens many connections.
+  Allow 30 seconds before starting another network test on that host.
+
+## Running a subset
+
+After a build, run an individual Python file directly. Set `I_COMPILER` to the absolute path of an
+installed compiler to test it. For example, use `python3 tests/editor.py`. The specification checks
+also need `make bin/assertions`. Run `bin/i test pkgs/std --fresh` to force the standard library tests.
+
+To include live database checks, set `I_POSTGRESQL`, `I_MYSQL` and `I_MARIADB` to connection URLs for
+disposable test databases. See the [PostgreSQL](../pkgs/postgresql) and [MySQL](../pkgs/mysql)
+guides for details. The [CI workflow](../.github/workflows/ci.yml) also runs the
+[club example](../examples/club) against each service.
+
+## Release checks
+
+`tools/test-release.sh <platform>` builds a host archive and runs the public installer against a local
+mirror on a free port. A temporary home isolates the install, upgrade, failed compiler check and rollback.
+The suite then runs against the extracted archive. Choose the platform of the current host from
+`linux-x64`, `linux-arm64`, `linux-musl-x64`, `linux-musl-arm64`, `osx-x64` and `osx-arm64`.
+The [package workflow](../.github/workflows/package.yml) assembles the tested archives and their checksums.

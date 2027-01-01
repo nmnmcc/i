@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# A tag 'v<version>', with the version of src/I.Cli, publishes a release once every platform has installed it. The
+# A tag 'v<version>', with the version in VERSION, publishes a release once every platform has installed it. The
 # installers and 'i upgrade' take the latest release that is not a pre-release.
 name: Release
 on:
@@ -25,7 +25,7 @@ jobs:
         run: |
           version=$(cat dist/VERSION)
           if [ "v$version" != "$GITHUB_REF_NAME" ]; then
-            echo "The tag $GITHUB_REF_NAME does not name the version $version of src/I.Cli." >&2
+            echo "The tag $GITHUB_REF_NAME does not name the version $version in VERSION." >&2
             exit 1
           fi
           kind=()

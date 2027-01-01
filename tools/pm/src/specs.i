@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// What 'i add' takes: a directory, a git repository, a NuGet package, or a package of the toolchain, the last three
-// with the version that is asked for, if any.
+// 'i add' accepts a directory, a repository, a package of the toolchain or the name of an existing dependency.
 
 (
 	pm/manifests,
@@ -11,7 +10,6 @@
 	Spec,
 	#Directory(..),
 	#Repository(..),
-	#NuGet(..),
 	#Package(..),
 	#Toolchain(..),
 	parse,
@@ -24,26 +22,20 @@
 // 'host.example/path', which is over HTTPS; with '@<range>' or '@<commit>'.
 #Repository = (url = String, constraint = Option[manifests.Constraint])
 
-// A #NuGet is a NuGet package, given as 'nuget:Name', with '@<range>'.
-#NuGet = (id = String, range = Option[String])
-
-// A #Package is the dependency of a name, or else a NuGet package, given as 'Newtonsoft.Json', with '@<range>'.
+// A #Package names a repository that the project already uses.
 #Package = (name = String, range = Option[String])
 
 // A #Toolchain is a package that comes with the toolchain, given by its name.
 #Toolchain = (name = String)
 
 // Spec is what a text that 'i add' takes asks for.
-Spec = #Directory | #Repository | #NuGet | #Package | #Toolchain
+Spec = #Directory | #Repository | #Package | #Toolchain
 
 // parse returns what a text asks for. 'is_toolchain' reports whether the toolchain has a package of a name.
 parse = [N](text : String, is_toolchain : (String) <- (..N) -> Bool) -> Spec {
 	(written, version) = split_version(text)
 	text
 	|> (_ ? is_path(text)) { #Directory(path = text) }
-	 & (_ ? strings.starts_with(written, "nuget:")) {
-		#NuGet(id = strings.skip(written, strings.length("nuget:")), range = version)
-	 }
 	 & (_ ? strings.contains(written, "/")) { repository(written, version) }
 	 & (_ ? options.is_none(version) && is_toolchain(written)) { #Toolchain(name = written) }
 	 & (_) { #Package(name = written, range = version) }

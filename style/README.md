@@ -37,9 +37,9 @@ the change. Rules do not replace good judgment.
 
 ## Scope
 
-The documents apply to i code, including the foreign regions in it as far as their exports are seen from i: a region is
-written in the style of C# or F#, and what it exports follows these documents. The F#, C#, TypeScript, and shell code of
-the toolchain itself follows the conventions of its own language and [`AGENTS.md`](../AGENTS.md).
+These documents cover i code, including the i names and types that a foreign region declares. C definitions follow
+the C conventions of the compiler and runtime. Other source files in the toolchain follow the conventions of their
+languages and [`AGENTS.md`](../AGENTS.md).
 
 Every i example in these documents is compiled and formatted by the tests of the repository. An example leaves out what
 does not concern its point, such as the module comment and the license header.

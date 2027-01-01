@@ -14,9 +14,9 @@
 (
 	std/collections/arrays,
 	(#Cons, #Nil, List) = std/collections/lists,
+	std/collections/maps,
 	std/concurrency/states,
-	(if) = std/core,
-	(csharp) = std/languages,
+	(if, show) = std/core,
 	(#Some) = std/options,
 	(#Console) = std/system/console,
 	(#Process) = std/system/process,
@@ -33,20 +33,11 @@
 	capture,
 )
 
---- csharp pure
-using System.Text;
-using I.Runtime;
-
-// The line of a message, with its fields as 'name=value'.
-public static string Line(string level, string message, object fields)
-{
-    var set = (SetValue)fields;
-    var line = new StringBuilder(level).Append(": ").Append(message);
-    for (var i = 0; i < set.Shape.Labels.Length; i++)
-        line.Append(' ').Append(set.Shape.Labels[i]).Append('=').Append(Runtime.Show(set.Fields[set.Shape.Positions + i]));
-    return line.Append('\n').ToString();
+line = (level : String, message : String, fields : (.. = Any)) -> String {
+	entries = maps.to_array(maps.of(..fields))
+	arrays.fold(entries, level <> ": " <> message, (text, (label, value)) { text <> " " <> label <> "=" <> show(value) }) <> "\n"
 }
---- i
+
 // A #Log takes messages about what a program does.
 #Log = (
 	// A message that helps to find a mistake. 'live' writes it only when the environment variable 'I_LOG' is 'debug'.

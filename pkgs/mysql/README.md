@@ -1,7 +1,8 @@
 # MySQL and MariaDB
 
 The driver of MySQL and MariaDB for [`std/sql` and `std/sql/orm`](../std#database), on
-[MySqlConnector](https://mysqlconnector.net). It comes with the toolchain, and a project asks for it in `i.toml`:
+[MariaDB Connector/C](https://mariadb.com/docs/connectors/mariadb-connector-c). Install its headers and library so that
+`pkg-config --cflags --libs libmariadb` finds them. The i package comes with the toolchain. Add it to `i.toml` as follows.
 
 ```toml
 [dependencies]
@@ -22,7 +23,9 @@ main = () {
 
 A URL has the form `mysql://user:password@host:3306/database`. It can end with parameters, which have the names that the
 programs of MySQL give them: `ssl-mode`, `ssl-ca`, `ssl-cert`, `ssl-key`, `tls-version`, `get-server-public-key`,
-`connect-timeout`, `compression`, and `socket`. An unknown one is an error.
+`connect-timeout`, `compression`, and `socket`. The driver rejects unknown settings. Connector/C manages the server's public key
+and accepts only `true` for `get-server-public-key`. Connections prefer TLS by default. Use `ssl-mode=VERIFY_IDENTITY`
+and set `ssl-ca` to the path of a trusted CA certificate to require TLS and verify the identity of the server.
 
 ## What to know
 
@@ -46,8 +49,8 @@ programs of MySQL give them: `ssl-mode`, `ssl-ca`, `ssl-cert`, `ssl-key`, `tls-v
 - **Values.** Integers, booleans (as 0 or 1), floating-point numbers, texts, and binary data have the types that they
   have in i. Times are texts of ISO 8601 in UTC, and a `decimal` is a text, which `decimals.schema` reads with every
   digit. A value that is a `decimals.#Decimal` is sent as a number, and the column of the ORM for it is `decimal(65, 30)`.
-- **Prepared statements.** A connection prepares a statement that it runs for the second time, up to 100 of them. Pass
-  `prepared = #False()` to prepare none.
+- **Prepared statements.** The driver binds parameters separately from the SQL on every execution. A connection
+  keeps up to 100 statements for reuse from their second execution. Pass `prepared = #False()` to disable reuse.
 
 ## Tests
 

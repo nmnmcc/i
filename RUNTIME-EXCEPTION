@@ -10,17 +10,17 @@ choose. i itself remains free software.
 
 "Runtime Material" means:
 
-  (a) the runtime library (the files in src/I.Runtime);
+  (a) the runtime library (the files in runtime);
   (b) the standard library and the other packages of the toolchain (the files in pkgs);
-  (c) the predefined declarations that the compiler embeds (in src/I.Compiler/Check.fs); and
+  (c) the predefined declarations that the compiler embeds (in compiler/foundation.i); and
   (d) any code that the compiler generates or copies into its output.
 
 "Your Program" means a work that you write in i or in any other language and that is compiled with, references, or
 runs on the Runtime Material. It does not include the Runtime Material, and a work that is a modified version of the
 i compiler or of the Runtime Material is not Your Program merely because it is written in i.
 
-"Output" means an assembly or other file that the compiler produces from Your Program, together with the files that
-it copies beside that assembly so that the assembly can run.
+"Output" means an executable or other file that the compiler produces from Your Program, together with the files that
+it copies beside that file so that the program can run.
 
 2. Grant.
 

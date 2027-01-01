@@ -13,17 +13,17 @@ their types: everything is data and functions.
 - **One description of data.** A schema is written once. JSON, the HTTP interface and its documentation, the database
   table, and the GraphQL type follow from it.
 - **A macro only where a type has to come from syntax**, such as the type of a record from the list of its fields.
-- **Compiles ahead of time.** Every module publishes as a native executable without warnings, so no module depends on
-  reflection or on code generated at run time. A test checks it.
-- **Pay for what you use.** What a program does not mention is neither checked nor compiled.
+- **Compile ahead of time.** Each program builds as a native executable. An operation that can be resolved
+  from the types and bindings of the program belongs in the compiler.
+- **Pay for what you use.** Compile reachable definitions. Keep unused code and data out of the executable.
 - **Finished means finished.** A part is done when it handles its edge cases, has tests, is used by an example project,
   and is documented. Its known limits are listed below until they are gone.
 
 ## Done
 
-The language with types as sets, inferred needs, macros, and regions in other languages; `i run`, `build`, `publish`,
-`test`, `check`, `types`, `fmt`, and `lsp`; and `std` with effects, data, concurrency, HTTP on both sides, and SQL
-with typed queries.
+The [compiler](compiler) checks i, expands macros and emits C. Clang builds the executable. The
+[runtime](runtime) and the libraries that ship with i link statically. The language server is a separate
+program. The package manager is written in i.
 
 A type is a set of values, so what can be said about sets can be written as a type: `A | B`, `A & B`, and `A - B`, and which
 other keys a set has, as in `(name = String, ..)`. Every rule about types is one question, whether a set has a value, and a
@@ -32,30 +32,22 @@ a program. `@` calls any function while the program compiles, also one that read
 the program. A schema follows from a type that is written once. A foreign function needs `#Foreign`, unless its region is
 marked `pure`.
 
-A region is a call of `@` with a text, and a language is the function that it calls. `csharp`, `fsharp`, and `html` are functions
-of `std`, and a program can define others in the same way. Such a function has the parser of i and the compilers of C# and F#
-as the service `#Compiler`, which is the step towards a compiler that is written in i: what is a function of this service today
-can become a function of a package, one at a time, and no program notices.
+A region calls a function at compile time and passes it the text of the region. A program can define a language
+as `std` defines `html`. The `#Compiler` service exposes the parser. A `c` region declares the types of external
+functions and their link names. A C source file next to the module can implement them.
 
-Waiting costs no thread, and computing does not stop others (Section 5.6 of the specification). The functions that can
-wait, which the compiler finds, are runtime-async methods of .NET 11, on a scheduler that preempts as that of Go does.
-Measured on an M5 Pro: a program with 100,000 tasks that wait on a queue runs in 0.14 s and 95 MB, of which an empty
-program takes 41 MB. Resources and tasks live in scopes, as those of ZIO and Effect do, and a panic in any task stops
-the program after the cleanups. `queues.select` waits for several queues, and `clock.virtual` tests all of it without
-waiting.
+A single scheduler runs the tasks of a program. A wait frees it to run another task. The compiler inserts checks
+so a computation can yield or respond to cancellation. Resources and tasks live in scopes, as in ZIO and Effect.
+A panic stops the program after the cleanups. `queues.select` waits for several queues, and `clock.virtual` tests
+the program without waiting for real time to pass.
 
-A test is a function that a module exports whose name ends with `_test`. `i test` runs all of them at the same time,
-each with services of its own, and reports failures with their places. A service that no test receives is a compile
-error. `testing.property` tries a function with values that a schema accepts, and finds the simplest one that fails.
-`testing.snapshot` compares a text with a file that `i test --update` writes, and `i test --bench` measures the time and
-the memory that a `testing.benchmark` takes. `i test --coverage` lists the statements that no test has reached, down to
-the branches of a line. `i test --watch` shows the result about a second after a source is saved. As with `go test`, a
-test that has passed runs again only when its code, a file of the project, or an environment variable on which it depends
-has changed.
+A test is a function exported by a module whose name ends in `_test`. Each test receives its own services.
+`testing.property` tries values accepted by a schema and simplifies a failing case. `i test --update` writes
+snapshots. `--bench` measures benchmarks, `--coverage` reports the statements that tests missed and `--watch`
+reruns tests when inputs change. `--fresh` runs tests even when their results are cached.
 
-The editor knows every name: `i lsp` explains it, finds its definition and its uses, completes it, and renames it,
-wherever it is written, including imports, labels, types, patterns, `std`, the calls in foreign regions, and the i code in regions
-of other languages. A test asks these questions about names from all i code of this repository.
+`i lsp` provides diagnostics, completion, hover text, navigation, references and rename. The tests check
+names throughout the repository and exercise the Language Server Protocol against a running server.
 
 A procedure is data: its name, input, output, errors, and whether it streams. `std/rpc` describes it, and a protocol is
 a function from a list of handlers to a server, and one that makes a client: `std/rpc/api` over HTTP with an OpenAPI
@@ -76,11 +68,10 @@ as a scope, and reports changes, and all of it also works in memory.
 arguments of a command, and from its schema follow the parser, the help, the messages about wrong arguments, and the
 completions of bash, zsh, and fish.
 
-The package manager, the first large program that is written in i, is in `tools/pm`. All dependencies are in
-`[dependencies]`, with versions as npm writes them, and come from NuGet, git repositories, directories, or the
-toolchain; a program has one version of each. `i add`, `i remove`, and `i update` change `i.toml`, `i lock` and `i fetch`
-keep `i.lock`, `packages.lock.json`, and a shared cache, to which builds and the editor keep, and `i list` and `i why`
-show what a build takes. A call of `@` in a package of a repository reads only the files of that package.
+The [package manager](tools/pm) resolves one version of each dependency from the toolchain, Git repositories
+and local directories. `i add`, `i remove` and `i update` change `i.toml`. `i lock` and `i fetch` maintain `i.lock`
+and the package cache. `i list` and `i why` show what a build uses. A compile-time call in a cached package can
+read only files of that package.
 
 A server knows who is asking. Passwords are kept as salted hashes, and it reads and sets cookies, lets the pages of other
 sites call it where it allows them, signs and verifies tokens with `jose`, and remembers browsers in sessions, in memory
@@ -93,9 +84,9 @@ a request from one program to the next. The package `otel` sends them to a colle
 Work outlives a program. `std/jobs` keeps jobs in the database until they are done, adds them at the times of a cron
 schedule, and lets a job take steps that are not repeated and wait for days; `caches` keeps what a program computes.
 
-One command installs a release of `i` for Linux (glibc and musl), macOS, or Windows on x64 or ARM64, and `i upgrade`
-installs the latest one. Pushing a tag `v<version>` publishes a release once every platform has installed it. Nix builds
-`i` from source on Linux and macOS: a flake runs it and builds projects with it, and a devenv module adds it to a shell.
+The installer and `i upgrade` use releases for Linux (glibc and musl) and macOS on x64 and ARM64.
+Pushing a tag `v<version>` publishes a release once every platform has installed it. Nix builds the toolchain
+from source. A flake runs i and builds projects with it, and a devenv module adds it to a shell.
 
 The [style guide](style/README.md) says how i code is written. It is modeled on the Go Style Guide of Google, in three
 documents of which the first governs the others, and the i code of the repository follows it. The tests compile and
@@ -108,34 +99,26 @@ to work before anything is added. Nothing is chosen yet.
 
 ## Later
 
-**A compiler that is written in i.** The one in F# is the step before it, and the functions of `#Compiler` can move into
-i one at a time (see [Done](#done)).
+**A compiler written in i.** Move functions of the compiler into i in stages. The [core language](compiler/src/core.i)
+and the output of `i core` provide a common representation for checking each step.
 
-**The command line on large projects.** With 42,000 generated lines, `i check` takes 10 s and a build after a change of
-one line 20 s; the editor shows the errors of such a change after 0.4 s, because it analyzes only what has changed. This
-is fast enough for now. The command line could keep what it knows of each module, as the editor does, and what each
-package compiles to, which matters more with packages from elsewhere.
+**Large projects.** The command line caches native programs and macro expansions. It could also keep checked
+interfaces across invocations, so a change to the body of one function would require less work.
 
 ## Known limits
 
-### From .NET
+### Native toolchain
 
-- `i publish` fails on ARM64 for a program with a method that has more than 256 places where it waits, because of a
-  defect of Native AOT in .NET 11. .NET 12 has the fix, and a backport to .NET 11 is
-  [requested](https://github.com/dotnet/runtime/issues/139825).
-- A function that waits in many places takes long to start: .NET 11 compiles one with 200 calls of `print` in 1.2 s, and
-  one with 400 in 8.2 s. A method of C# that waits 400 times takes 1.2 s as well, and one that waits 800 times 7.8 s.
-- A module whose definitions become a method of more than 1 MB of ARM64 code can get wrong floating-point constants with
-  `i publish`: in a method of 2.3 MB, Native AOT of .NET 11 loaded them from an address in the code. No module of this
-  repository comes near that size.
-- While nobody reads standard output, nothing can be written to standard error either, because .NET writes to one of them
-  at a time on Linux and macOS. A task that is in the middle of writing is cancelled when that has ended, as in Go.
-- A recursion that never ends is reported after 6 s, because .NET unwinds and lists the millions of calls that the stack
-  of 256 MB holds.
-- A loop of a foreign region that checks for no cancellation, such as `while (true)` in C#, cannot be stopped, because
-  .NET cannot end a thread. When the editor gives up such a macro, its thread goes on until the server ends.
-- On Windows, .NET cannot ask a program to end, and a program that `std/system/commands` cancels is ended at once, with
-  the programs that it has started and that still know it: one that has ended by then leaves its own behind.
+- The runtime uses POSIX descriptors, signals and process groups. Native Windows builds need a port of those
+  operations. On Windows, use the Linux tools in WSL.
+- Clang and the platform's C development files must be present to compile a program. A macOS executable
+  uses the system libraries. A glibc build that can use the system resolver keeps the host libc. PostgreSQL,
+  MySQL and MariaDB use external client libraries. See [linking](runtime/README.md#linking).
+- A task running synchronous foreign code can delay other tasks. Such code must return or cooperate with the
+  scheduler before cancellation can take effect. The editor runs macro expansions in a separate process
+  with a time limit.
+- The scheduler runs on one thread. A task with an active stack reserves virtual address space, and pages it
+  touches count towards the process's memory use.
 
 ### Behavior
 
@@ -144,58 +127,14 @@ package compiles to, which matters more with packages from elsewhere.
 - The editor cannot rename a parameter alone where a type elsewhere names it as well, such as that of an operation of a
   service: the names of the parameters are a part of the type of a function, so it refuses, with the type that would not
   fit.
-- A set with labels, such as `(x = Int)`, crosses to .NET only if its type has a name.
-- A value that a region passes to a generic function of i keeps its .NET form: `show` writes the fields of a struct, not
-  what `to_source` of its module says, and `==` does not find it equal to a value that i made. Converting it there would
-  need reflection, which a native executable does not have.
-- At most 1,000 more tasks than there are processors take turns at computing in functions that cannot wait; beyond
-  that, other tasks wait until one of them returns. Each such task holds a thread, and many of them slow down garbage
-  collection (see [the scheduler](src/I.Runtime/README.md#the-scheduler)).
 - `protobuf.document` writes one file for each package, so two packages that use each other's types cannot be written: the
   definitions of Protocol Buffers do not allow files that import each other. Definitions that follow from schemas have
   one package.
 - A gRPC method that takes a stream of messages cannot be called or offered, because a procedure has one input.
 - Only `clock.virtual` notices that all tasks wait for each other. Without it, such a program does not end and does not
   say why. Go reports such a deadlock.
-- A call of `fail.raise` in tail position leaves its line out of the trace that a test report shows, because a call in
-  tail position does not use up the stack (SPEC 5.2). `raise` does not call in tail position.
 - A generic function that is passed where the type of the parameter still has an undetermined type parameter is not
   instantiated, such as a function that is generic over needs in `coroutines.start`. Write the type arguments of the
   call.
-- The regions of the database drivers are marked `pure` although a connection reads the certificate files that its URL
-  names, and Npgsql also reads `PG*` variables and the password file.
-
-### Speed and size
-
-i has to be fast enough, not the fastest.
-
-- A call of a function that can wait costs about twice as much as that of one that cannot: a naive `fib(32)` takes
-  0.27 s instead of 0.16 s when it calls a function value at its leaves. A function that takes a function can wait even
-  when the function that it is given cannot, so higher-order code pays this: the ray tracer of the examples takes 11%
-  longer with `dotnet` and 28% longer as a native executable than before functions could wait. Compiling such functions
-  twice, as Koka does, would repay it.
-- `queues.select` of two queues takes 1.8 µs if both have a value, and 7 µs if one has, because the task that waits for
-  the other is cancelled, which takes an exception of .NET. ZIO, which also starts a fiber for each side, takes 1.7 to
-  2.7 µs for `raceFirst`; Go 1.27.4, which starts none, 35 to 124 ns.
-- `tasks.timeout` takes 3.6 µs around a task that ends at once, and 8.4 µs around one that waits (ZIO: 2.5 and 3.9),
-  because the clock is waited for by a task, which has to be cancelled.
-- A schema reads JSON, so a row of a database becomes JSON before it becomes a value of the program: the ORM takes 1.1 µs
-  longer than `sql.rows` for each row of five columns, of which reading a time takes 0.2 µs.
-- A JSON object takes 3 times as long to read as an array of the same values, because it becomes a map, whose members
-  each cost a node.
-- Reading long lines from standard input takes 5 times as long as in CPython, and sorting strings twice as long: .NET
-  keeps two bytes for each character, where CPython keeps one for ASCII.
-- A program that starts very many small tasks spends most of its time in garbage collection: with 64 MB for the youngest
-  generation (`DOTNET_GCgen0size=0x4000000`), 100,000 tasks in a tree take 135 ns each instead of 504.
-- A task that is started in a scope and joined takes 1 µs, about four times as long as one of `tasks.map`: its handle
-  consists of functions, which each cost memory.
-- Each part of a body or of a file passes between a thread of .NET and one of i, which costs a transfer on one computer
-  dearly: 1 GiB over the loopback takes about 1 s each way, and twice the processor time of calls that hold their
-  threads. Go avoids this because its scheduler waits for the network itself.
-- `i run` checks and compiles the whole program each time: `i check examples/library` takes 1.3 s. A program of one line
-  takes 0.43 s, and 0.22 s with a compiler that is itself compiled ahead of time (ReadyToRun).
-- Every program compiles all the services that `main` can need. Those of `#Commands` and the operations of `#Files` that
-  came with it added 15% to the time that `i run` takes for one line, and the allocations of compiling it went from 70 to
-  129 MB. Keeping what the library compiles to between runs would remove most of it.
-- A native executable is larger than it need be: 4.4 MB for one line of output, and 16 MB for `examples/library`, which
-  includes a web server, in part for the code of each place that can wait.
+- Database connections can read client configuration, environment variables and certificate files even though
+  their external declarations use `pure`. Use an explicit connection configuration when these inputs matter.

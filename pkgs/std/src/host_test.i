@@ -12,7 +12,6 @@
 	std/data/encoding,
 	std/data/strings,
 	(catch, raise) = std/failures,
-	(csharp) = std/languages,
 	(#None, #Some) = std/options,
 	(#Error) = std/results,
 	(#Files) = std/system/files,
@@ -29,19 +28,10 @@
 	random_numbers_differ,
 )
 
---- csharp
-using System.IO;
-
-public static string MakeDirectory() => Directory.CreateTempSubdirectory("i-test-").FullName.Replace('\\', '/');
-
-public static void RemoveDirectory(string path) => Directory.Delete(path, true);
-
---- i
 // Runs 'body' with the path of a new directory on the disk.
 on_disk = [A, E](body : (String) <- (#Fail[E], files.#Files) -> A) <- (_ : testing.#Test, _ : #Foreign) -> A {
-	testing.real(() {
-		directory = make_directory()
-		scopes.ensure(() { body(directory) }, () { remove_directory(directory) })
+	testing.real(() <- (files : #Files) {
+		scopes.run(() { body(files.temporary_directory("i-test-")) })
 	})
 }
 

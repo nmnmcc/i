@@ -1,6 +1,7 @@
 # i
 
-A small, statically typed language for .NET, in which a program is sets and functions.
+i is a small, statically typed language built from sets and functions. Its compiler translates checked
+programs to C and uses Clang to produce a native executable.
 
 ```i
 #Circle = (radius = Float)
@@ -24,57 +25,54 @@ main = () {
 - **Functions state what they need.** Dependencies, failures, and effects such as reading a file or the time are
   inferred and checked, so a test provides its own console, files, or clock. See [`std`](pkgs/std#effects).
 - **One primitive suspends a function.** Generators, scripts, and asynchronous code are libraries.
-- **The standard library has no privileges.** [`std`](pkgs/std) is i and C#, written as you would write them.
-- **`@` calls a function earlier**, while the program compiles: `small = @primes(1000)` is a constant. A macro is such a
-  function that takes and returns syntax.
-- **C#, F#, HTML, and your own languages can be written inline**, after a divider line. A language is a function, and those that
-  come with i are no exception. See [`examples/interop`](examples/interop) and [`examples/languages`](examples/languages).
-- **Files are modules.** A project is an `i.toml` file and a `src` directory.
-- **Packages** of NuGet, of git repositories, of directories, and of the toolchain stand in one table of `i.toml`, with
-  versions as npm writes them. `i add` writes them, and a lock file records what is built. The
-  [package manager](tools/pm) is written in i.
-- **Native executables.** `i publish` compiles a program with [Native AOT](src/I.Cli/README.md#native-executables)
-  to one file of a few megabytes that runs without .NET.
-- **One spelling for names.** Values are `snake_case` and types are `PascalCase`. Names are respelled at the boundary
-  with C# and F#, where the i functions are members of `I`.
-- **No keywords.**
-- **One layout.** `i fmt` writes it, and there is nothing to configure. As in Go, tabs indent and spaces align.
-
-This is a redesign of the original i, implemented in F# as the step before self-hosting. It is experimental.
+- **The standard library is an ordinary package.** Its modules use i and the same C interface as your code.
+- **`@` calls a function while the program compiles.** A macro is a function that receives and returns syntax.
+  You can use it to define a [language for a region](examples/languages).
+- **Files are modules.** A project has an `i.toml` file and a `src` directory. Dependencies can come from
+  Git repositories, local directories or the toolchain.
+- **The compiler chooses layouts and calls ahead of time.** It assigns offsets to known fields, slots to
+  services and direct calls to known functions. See the [design](DESIGN.md#native-code).
 
 ## Getting started
 
-`i` needs the [.NET 11 SDK](https://dotnet.microsoft.com/download/dotnet/11.0). Install it, and then install `i` on
-Linux or macOS:
+Build from a checkout on Linux or macOS. Use a 64-bit x86 or Arm host with Clang, a C development
+environment, GNU Make, Perl, curl, tar, gzip, bzip2 and a SHA-256 utility. On macOS install the Xcode Command
+Line Tools. On Windows use a Linux distribution in WSL. The [build inputs](build-aux/sources) have pinned
+versions and hashes. The first build downloads them into `bin`.
 
 ```console
-$ curl -fsSL https://github.com/nmnmcc/i/releases/latest/download/install.sh | bash
+$ make -j8
+$ bin/i run tests/run/hello.i
+Hello, world
+$ bin/i check examples/tour
+$ bin/i run examples/tour
+$ bin/i publish examples/tour -o out
+$ ./out/tour
 ```
 
-Or on Windows, in PowerShell:
+Use `make install PREFIX="$HOME/.local"` to install a relocatable tree. Put `$HOME/.local/bin` on your
+`PATH`. The compiler needs Clang to build programs, including those evaluated at compile time. A compiled
+program runs independently of the toolchain. The [runtime guide](runtime/README.md) describes linking,
+system data and database clients.
 
-```console
-> irm https://github.com/nmnmcc/i/releases/latest/download/install.ps1 | iex
-```
-
-The installer puts `i` into your home directory, without root, and links it to your .NET SDK; without an SDK, it stops
-and says where to get it. `i upgrade` installs the latest version, and `i upgrade 0.1.0` a given one. On Linux, .NET
-needs ICU (`libicu`, or `icu-libs` on Alpine). `i publish` needs the
-[tools to link a native executable](src/I.Cli/README.md#native-executables), and packages of git repositories need git.
-To remove `i`, delete `~/.i` and `~/.local/bin/i`; on Windows, run `cmd /c rmdir %USERPROFILE%\.i\dotnet`, which
-removes the link and not the SDK, then delete `%USERPROFILE%\.i` and take its directory out of your `PATH`.
+To test an archive without changing your installation, run `tools/package.sh dist` followed by
+`python3 tools/check-release.py dist <platform>`. See [the test guide](tests/README.md) for platform
+names and prerequisites. When installing from a native release, `install.sh` verifies the archive and
+compiles a sample project before switching `~/.i/versions/current`. Run `i upgrade` to select the latest
+release or `i upgrade <version>` to select a specific one.
 
 ### Nix and devenv
 
-On Linux (x64 and Arm64), and on macOS with Apple silicon, Nix provides `i` with its .NET SDK. It builds `i` from source,
-which takes a few minutes the first time.
+The flake builds both the toolchain and a sample program from source on x64 and ARM64 Linux and ARM64
+macOS. For Intel Macs use the native release or Make. The pinned Nixpkgs no longer builds packages for
+Intel Macs. From a checkout, use
 
 ```console
-$ nix run github:nmnmcc/i -- --version
-$ nix profile add github:nmnmcc/i
+$ nix run . -- --version
+$ nix flake check
 ```
 
-With [devenv](https://devenv.sh), add `i` to `devenv.yaml`:
+With [devenv](https://devenv.sh), add the following input and import to `devenv.yaml`.
 
 ```yaml
 inputs:
@@ -85,7 +83,7 @@ imports:
   - i/nix/devenv
 ```
 
-and enable it in `devenv.nix`:
+Enable i in `devenv.nix`.
 
 ```nix
 {
@@ -93,7 +91,7 @@ and enable it in `devenv.nix`:
 }
 ```
 
-The shell then has `i`, git, and on Linux what `i publish` links with. `devenv update i` takes a newer `i`. To format the
+The shell provides `i`, Git and pkg-config. Use `devenv update i` to update the compiler. To format the
 files of `i` that each commit changes, add `git-hooks.hooks.i-fmt.enable = true;`, after
 `devenv inputs add git-hooks github:cachix/git-hooks.nix --follows nixpkgs`.
 
@@ -112,10 +110,9 @@ builds one of Go:
       pkgs = nixpkgs.legacyPackages.x86_64-linux.extend i.overlays.default;
     in
     {
-      # 'nix develop': i, git, and zlib, which 'i publish' links with.
+      # Use the toolchain in a development shell.
       devShells.x86_64-linux.default = pkgs.mkShell {
         packages = [ pkgs.i-lang pkgs.git ];
-        buildInputs = [ pkgs.zlib ];
       };
 
       # 'nix build': the program of the project beside this file.
@@ -123,35 +120,23 @@ builds one of Go:
         pname = "hello";
         version = "1.0.0";
         src = ./.;
-        # The hash of what the project depends on, or null if it depends on nothing. With a dependency, set
-        # pkgs.lib.fakeHash, build, and take the hash that the error names.
+        # For Git dependencies, start with pkgs.lib.fakeHash and use the hash from the first build.
         depsHash = null;
       };
     };
 }
 ```
 
-A program that `buildIProgram` builds runs on the .NET of Nix. A native program that `i publish` links in a Nix shell
-uses the libraries of the Nix store, so publish outside Nix for other machines. Visual Studio Code finds the `i` of a
-shell that it loads, such as with the direnv extension. `i upgrade` does not update an `i` of Nix: update it as you
-added it.
+The builder installs the executable in `$out/bin`. It fetches locked Git packages in a separate derivation.
+Programs built against the libraries of a Nix store can retain references to that store. Update the flake
+input to update the toolchain.
 
-### From a clone of the repository
+## Development
 
-With [devenv](https://devenv.sh):
-
-```console
-$ devenv shell
-$ i run examples/tour
-```
-
-Or with the .NET 11 SDK alone:
-
-```console
-$ dotnet run --project src/I.Cli -c Release -- run examples/tour
-```
-
-Run the tests with `dotnet test`. They include those of the packages, which `i test pkgs/std` runs alone.
+`make -j8 test` runs the native suite. It needs Python 3, Git, pkg-config and the development files of
+libpq and MariaDB Connector/C. The [tests](tests/README.md) include executable specification examples,
+the language server, all bundled packages, sample programs and process-level checks. Use
+`bin/i test pkgs/std` for the standard library alone.
 
 ## Documentation
 
@@ -164,16 +149,16 @@ Run the tests with `dotnet test`. They include those of the packages, which `i t
 | [`DESIGN.md`](DESIGN.md) | why i is as it is, and what was decided against |
 | [`style/`](style/README.md) | how to write i code, modeled on the Go Style Guide |
 | [`ROADMAP.md`](ROADMAP.md) | what exists, and what comes next |
-| [`src/README.md`](src/README.md) | how the implementation works, written to be learned from |
+| [Compiler](compiler/README.md) | commands, build stages and the language server |
+| [Runtime](runtime/README.md) | representation, ownership and linking |
+| [Tests](tests/README.md) | running and extending the suite |
 | [`editors/vscode`](editors/vscode) | the Visual Studio Code extension, a client of `i lsp` |
 | [`AGENTS.md`](AGENTS.md) | how to contribute |
 
-## Limitations
+## Current scope
 
-- Values are boxed. i is meant to be fast enough, not the fastest.
-- A call of a function value, or of a function that can wait, costs more than a plain .NET call.
-- There is no registry of packages of i.
-- A set with labels crosses to .NET only if its type has a name.
+The compiler targets Linux and macOS. Use a [C companion](examples/interop) for a native library.
+Read the [known limits](ROADMAP.md#known-limits) before moving an existing project.
 
 ## License
 

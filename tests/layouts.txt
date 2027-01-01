@@ -1,0 +1,264 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+== spaces between tokens
+f=(x:Int,y:Int){x+y * -x - -1}
+g = [ A ] ( ..items : A ) -> Array [ A ] { items }
+h = (p){ p . 0 . 1 + q ( - p ) }
+#W=[O,I,A](O,(I)->Step[O,I,A])
+=>
+f = (x : Int, y : Int) { x + y * -x - -1 }
+g = [A](..items : A) -> Array[A] { items }
+h = (p) { p.0.1 + q(-p) }
+#W = [O, I, A](O, (I) -> Step[O, I, A])
+== tabs for indentation
+f = (x) {
+    g((y) {
+  y
+        })
+  z = x ||
+  x
+a = x
+- x
+a
+  }
+=>
+f = (x) {
+	g((y) {
+		y
+	})
+	z = x ||
+		x
+	a = x
+		- x
+	a
+}
+== branches and pipelines
+area = (#Circle(r)) { r }
+  & (#Square(s)) { s }
+f = (xs) {
+total = xs
+|> sum
+xs |> (#Nil()) { total }
+& (_) {
+0
+}
+}
+g : (Int) -> Int =
+(0) { 1 } & (n) { n }
+=>
+area =
+	  (#Circle(r)) { r }
+	& (#Square(s)) { s }
+
+f = (xs) {
+	total = xs
+		|> sum
+	xs
+	|> (#Nil()) { total }
+	 & (_) {
+		0
+	 }
+}
+
+g : (Int) -> Int =
+	(0) { 1 } & (n) { n }
+== branches that follow one another on a line
+f = (o) { o |> (#Some(v)) {
+v } & (#None()) { 0 } }
+=>
+f = (o) {
+	o |> (#Some(v)) {
+		v
+	} & (#None()) { 0 }
+}
+== a chain of branches among the items of a list
+a = fold(xs, (0) { 1 }
+& (n) { n })
+=>
+a = fold(
+	xs,
+	  (0) { 1 }
+	& (n) { n },
+)
+== brackets that share a line indent once
+f = (x) { x +
+x }
+g = () { h((a) {
+a }) }
+=>
+f = (x) {
+	x +
+		x
+}
+
+g = () {
+	h((a) {
+		a
+	})
+}
+== a list is on one line or has one item on each line
+a = (1, 2,)
+b = (1,
+2, 3)
+c = f[Int,
+String](x = 1
+)
+d = (x ? x > 0
+) { x }
+e = (
+)
+=>
+a = (1, 2)
+
+b = (
+	1,
+	2,
+	3,
+)
+
+c = f[
+	Int,
+	String,
+](
+	x = 1,
+)
+
+d = (
+	x ? x > 0
+) { x }
+
+e = ()
+== one statement on each line
+a = 1; b = 2;
+f = () { a; b }
+g = () { h(); -1 }
+=>
+a = 1
+b = 2
+
+f = () {
+	a
+	b
+}
+
+g = () {
+	h();
+	-1
+}
+== aligned labels and comments
+r = () {
+(
+a=1,   // one
+longer = 20, // two
+f = (n) {
+n
+},
+b = 3,
+cc = 4
+)
+}
+s = (host : String,
+port : Int) { host }
+=>
+r = () {
+	(
+		a      = 1,  // one
+		longer = 20, // two
+		f = (n) {
+			n
+		},
+		b  = 3,
+		cc = 4,
+	)
+}
+
+s = (
+	host : String,
+	port : Int,
+) { host }
+== imports and exports
+// A.
+(strings = std/data/strings, (not, compare) = std/core, // order
+std/collections/arrays,
+
+  // Local.
+  geometry/shapes)
+(main, #T(..), helper)
+main = () { print(show(4 / 2)) }
+=>
+// A.
+(
+	std/collections/arrays,
+	(compare, not) = std/core, // order
+	strings = std/data/strings,
+
+	// Local.
+	geometry/shapes,
+)
+
+(
+	main,
+	#T(..),
+	helper,
+)
+
+main = () { print(show(4 / 2)) }
+== blank lines and comments on their own lines
+
+
+  // A.
+a = 1
+
+
+
+f = () {
+
+a
+// B.
+
+}
+
+
+=>
+// A.
+a = 1
+
+f = () {
+	a
+	// B.
+}
+== foreign regions are kept
+a=1
+--- markup
+  <p>  Leave   this. </p>
+
+
+--- i
+b=2
+=>
+a = 1
+--- markup
+  <p>  Leave   this. </p>
+
+
+--- i
+b = 2
+== a ',' that an import gains or loses moves nothing after it
+((#None,
+#Some) = std/options, (print,) = std/system/console)
+f = () {
+  a = #Some(1)
+  print(show((a, #None())))
+}
+=>
+(
+	(
+		#None,
+		#Some,
+	) = std/options,
+	(print) = std/system/console,
+)
+
+f = () {
+	a = #Some(1)
+	print(show((a, #None())))
+}

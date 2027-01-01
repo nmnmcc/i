@@ -1,5 +1,2 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 name = "jose"
-
-[dependencies]
-"Microsoft.IdentityModel.JsonWebTokens" = "^8.26.0"

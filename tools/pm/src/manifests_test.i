@@ -32,6 +32,11 @@ a_manifest_without_a_usable_name_is_refused = () {
 }
 
 a_dependency_that_is_not_understood_is_refused = () {
+	testing.each(arrays.of("../x", "std", "X", "app/other", "x\\n"), (name) {
+		text = "name = 'app'\n[dependencies]\n\"" <> name <> "\" = { toolchain = true }\n"
+		testing.contains(refusal(text).message, "Invalid dependency name")
+	})
+	testing.contains(refusal(with_dependency("{ path = \"lib\\u0000name\" }")).message, "not known")
 	testing.equal(refusal(with_dependency("true")), of_dependency("has a form that is not known."))
 	testing.equal(refusal(with_dependency("{ path = 1 }")), of_dependency("has a form that is not known."))
 }

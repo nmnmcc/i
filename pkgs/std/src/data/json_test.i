@@ -108,7 +108,7 @@ a_mistake_has_a_place = () {
 	})
 }
 
-// A text from outside can write one. .NET throws an exception when it reads such a string.
+// A JSON escape can name a single surrogate. It must be part of a pair.
 half_of_a_surrogate_pair_is_no_text = () {
 	expected = (column : Int) { json.#InvalidJson(message = "The string is not valid text.", line = 1, column = column) }
 	testing.equal(testing.raises(() { json.parse("[\"\\ud83d\"]") }), expected(2))

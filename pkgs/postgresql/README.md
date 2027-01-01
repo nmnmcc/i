@@ -1,7 +1,8 @@
 # PostgreSQL
 
-The driver of PostgreSQL for [`std/sql` and `std/sql/orm`](../std#database), on [Npgsql](https://www.npgsql.org). It comes
-with the toolchain, and a project asks for it in `i.toml`:
+The driver of PostgreSQL for [`std/sql` and `std/sql/orm`](../std#database), on [libpq](https://www.postgresql.org/docs/current/libpq.html).
+Install the PostgreSQL client library and headers so that `pkg-config --cflags --libs libpq` finds them. The i package
+comes with the toolchain. Add it to `i.toml` as follows.
 
 ```toml
 [dependencies]
@@ -20,10 +21,9 @@ main = () {
 }
 ```
 
-A URL has the form `postgresql://user:password@host:5432/database`. It can end with parameters, which have the names that
-`libpq` gives them: `sslmode`, `sslrootcert`, `sslcert`, `sslkey`, `sslpassword`, `sslnegotiation`, `channel_binding`,
-`connect_timeout`, `application_name`, `options`, `host`, `port`, `user`, `password`, and `dbname`. An unknown one is an
-error, so that a mistake in the name of a setting is not a connection without encryption.
+A URL has the form `postgresql://user:password@host:5432/database`. The driver passes the URL to `libpq`, which checks
+its connection parameters and rejects unknown names. By default, the driver waits up to 15 seconds for a connection.
+To change the timeout, append `?connect_timeout=30` for 30 seconds or `?connect_timeout=0` for no timeout.
 
 ## What to know
 

@@ -2,7 +2,7 @@
 #
 # i for Nix. See the README for how to use it.
 {
-  description = "i, a statically typed language for .NET";
+  description = "i, a statically typed language with a native compiler";
 
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
 
@@ -11,11 +11,10 @@
     let
       inherit (nixpkgs) lib;
 
-      # The systems of Nix for which nixpkgs has the .NET SDK. Nix does not run on Windows, for which there is the
-      # installer.
-      systems = [
+      systems = lib.intersectLists lib.systems.flakeExposed [
         "x86_64-linux"
         "aarch64-linux"
+        "x86_64-darwin"
         "aarch64-darwin"
       ];
       forEachSystem = f: lib.genAttrs systems (system: f nixpkgs.legacyPackages.${system});
@@ -36,8 +35,7 @@
         buildIProgram = final.i-lang.buildProgram;
       };
 
-      # The toolchain, and a program that it builds, with a dependency on NuGet, which does what its tests expect. Both
-      # come from the overlay, as in a project that takes it.
+      # Build a program with a bundled package through the public overlay.
       checks = forEachSystem (
         pkgs:
         let
@@ -54,7 +52,6 @@
               ];
             };
             projectRoot = "examples/bookmarks";
-            depsHash = "sha256-nPUy2da7mTKkoMETufYiVIa5OFb4XZafMGhiKEagugM=";
           };
         in
         {

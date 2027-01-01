@@ -8,7 +8,6 @@
 	pm/edits,
 	pm/locks,
 	pm/manifests,
-	(#Sources) = pm/nuget,
 	(#Refused) = pm/refusals,
 	(#InvalidPackage, #Package, #Repositories) = pm/repositories,
 	(Spec) = pm/specs,
@@ -30,7 +29,6 @@
 // be locked.
 add = [N](directory : String, asked : Array[String], subdirectory : String, is_shipped : (String) <- (..N) -> Bool) <- (
 	_       : #Repositories,
-	_       : #Sources,
 	_       : #Files,
 	console : #Console,
 	_       : #Fail[#Refused],
@@ -68,15 +66,12 @@ remove = (directory : String, names : Array[String]) <- (
 	arrays.each(keys, (key) { console.write_error("Removed '" <> key <> "' from i.toml\n") })
 }
 
-// update takes the newest versions that 'i.toml' allows, of the named packages or of all. The lock takes those of git
-// repositories, and the manifest those of NuGet packages, whose ranges NuGet takes the oldest version of. It raises
-// '#Refused' for a name that the project does not have, and where the project cannot be locked.
+// update unlocks just the named packages, or all packages when no names are given.
 update = (directory : String, names : Array[String]) <- (
-	_       : #Repositories,
-	sources : #Sources,
-	_       : #Files,
-	console : #Console,
-	_       : #Fail[#Refused],
+	_ : #Repositories,
+	_ : #Files,
+	_ : #Console,
+	_ : #Fail[#Refused],
 ) -> () {
 	before = manifest_text(directory)
 	manifest = manifests.parse(before, paths.join(directory, "i.toml"))
@@ -85,29 +80,9 @@ update = (directory : String, names : Array[String]) <- (
 		is_known = options.is_some(key_of(manifest, name)) || arrays.exists(previous, (entry) { entry.name == name })
 		@if(is_known, (), refusals.refuse("'" <> name <> "' is neither a dependency of '" <> manifest.name <> "' nor in i.lock."))
 	})
-	is_named = (key : String) -> Bool {
-		arrays.is_empty(names) || arrays.exists(names, (name) { strings.to_lower(name) == strings.to_lower(key) })
-	}
-	(after, messages) = arrays.fold(manifest.dependencies, (before, arrays.of()), (
-		(text : String, messages : Array[String]),
-		(key, source),
-	) {
-		source
-		|> (manifests.#NuGet(range = written) ? is_named(key)) {
-			raised = newest(arrays.choose(sources.versions(key).versions, versions.parse), #Some(parse_range(written)))
-				|> (#Some(version)) { versions.raised(written, version) }
-				 & (#None()) { written }
-			@if(raised == written, (text, messages), {
-				message = "Changed '" <> key <> "' from '" <> written <> "' to '" <> raised <> "'"
-				(edits.set(text, key, quoted(raised)), arrays.append(messages, arrays.of(message)))
-			})
-		}
-		 & (_) { (text, messages) }
-	})
 	// Without what the lock has of them, the resolver takes the newest versions of those that are named.
 	kept = arrays.filter(previous, (entry) { not(arrays.is_empty(names) || arrays.contains(names, entry.name)) })
-	change(directory, before, after, previous, kept = kept)
-	arrays.each(messages, (message) { console.write_error(message <> "\n") })
+	change(directory, before, before, previous, kept = kept)
 }
 
 // Writes the new manifest and locks it, or restores the old one where it cannot be locked. 'previous' is the lock, and
@@ -147,7 +122,6 @@ locked_packages = (directory : String) <- (_ : #Files, _ : #Fail[#Refused]) -> A
 // What the manifest gets for a spec.
 entry_of = (directory : String, manifest : manifests.#Manifest, spec : Spec, subdirectory : String) <- (
 	_ : #Repositories,
-	_ : #Sources,
 	_ : #Files,
 	_ : #Fail[#Refused],
 ) -> #Entry {
@@ -156,7 +130,6 @@ entry_of = (directory : String, manifest : manifests.#Manifest, spec : Spec, sub
 	spec
 	|> (specs.#Directory(path = path)) { directory_entry(directory, path) }
 	 & (specs.#Toolchain(name = name)) { toolchain_entry(name) }
-	 & (specs.#NuGet(id = id, range = range)) { nuget_entry(manifest, id, range) }
 	 & (specs.#Package(name = name, range = range)) { named_entry(manifest, name, range) }
 	 & (specs.#Repository(url = url, constraint = constraint)) { repository_entry(url, subdirectory, constraint) }
 }
@@ -175,43 +148,16 @@ toolchain_entry = (name : String) <- (_ : #Fail[#Refused]) -> #Entry {
 	#Entry(key = name, value = "{ toolchain = true }", message = "Added '" <> name <> "' of the toolchain")
 }
 
-// A name that the manifest has from a repository keeps its source; any other is that of a NuGet package.
 named_entry = (manifest : manifests.#Manifest, name : String, range : Option[String]) <- (
 	_ : #Repositories,
-	_ : #Sources,
 	_ : #Fail[#Refused],
 ) -> #Entry {
 	arrays.find(manifest.dependencies, ((other, _)) { other == name })
 	|> (#Some((_, manifests.#Git(url = url, directory = directory, ..)))) {
 		repository_entry(url, directory, options.map(range, manifests.constraint))
 	}
-	 & (#Some((_, manifests.#NuGet(..)))) { nuget_entry(manifest, name, range) }
-	 & (#Some((_, _ : manifests.#Directory | manifests.#Toolchain | manifests.#Assembly))) {
-		refusals.refuse(
-			"'" <> name <> "' is a dependency already, from elsewhere. Remove it, or write 'nuget:" <> name
-				<> "' for a NuGet package.",
-		)
-	 }
-	 & (#None()) { nuget_entry(manifest, name, range) }
-}
-
-nuget_entry = (manifest : manifests.#Manifest, id : String, range : Option[String]) <- (
-	sources : #Sources,
-	_       : #Fail[#Refused],
-) -> #Entry {
-	parsed = options.map(range, parse_range)
-	range
-	|> (#Some(written) ? strings.contains(written, "||")) {
-		refusals.refuse("A version of a NuGet package is one range, without '||'.")
-	}
-	 & (_) { () }
-	listing = sources.versions(id)
-	taken = newest(arrays.choose(listing.versions, versions.parse), parsed)
-		|> (#Some(version)) { version }
-		 & (#None()) { refuse_none(listing.id, listing.versions, range) }
-	written = range |> (#None()) { "^" <> taken.text } & (#Some(asked)) { versions.raised(asked, taken) }
-	key = options.default_value(key_of(manifest, listing.id), listing.id)
-	#Entry(key = key, value = quoted(written), message = "Added '" <> key <> "' '" <> written <> "'")
+	 & (#Some(_)) { refusals.refuse("'" <> name <> "' is already a dependency from another source.") }
+	 & (#None()) { refusals.refuse("No dependency '" <> name <> "'. Give a git repository or a path.") }
 }
 
 repository_entry = (url : String, subdirectory : String, constraint : Option[manifests.Constraint]) <- (
@@ -296,12 +242,8 @@ parse_range = (written : String) <- (_ : #Fail[#Refused]) -> versions.#Range {
 	 & (#None()) { refusals.refuse("'" <> written <> "' is not a range of versions.") }
 }
 
-// The key of the dependency of a name. NuGet takes a name whatever its case.
 key_of = (manifest : manifests.#Manifest, name : String) -> Option[String] {
-	arrays.find(manifest.dependencies, ((key, source)) {
-		key == name
-			|| { source |> (manifests.#NuGet(..)) { strings.to_lower(key) == strings.to_lower(name) } & (_) { #False() } }
-	})
+	arrays.find(manifest.dependencies, ((key, _)) { key == name })
 	|> options.map(((key, _)) { key })
 }
 
@@ -310,7 +252,5 @@ git_value = (url : String, subdirectory : String, kind : "version" | "commit", v
 	"{ git = " <> quoted(url) <> inside <> ", " <> kind <> " = " <> quoted(value) <> " }"
 }
 
-// A string of TOML.
-quoted = (text : String) -> String {
-	"\"" <> strings.replace(strings.replace(text, "\\", "\\\\"), "\"", "\\\"") <> "\""
-}
+// Escape control characters in paths as well as quotes and backslashes.
+quoted = (text : String) -> String { json.stringify(text) }

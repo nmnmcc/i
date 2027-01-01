@@ -1,0 +1,92 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# A caret marks the first character of a call diagnostic.
+== I0405 'text' must be String, but it is 1.
+print(^1)
+== I0314 The module 'sql' does not export 'script'. It is a function of '#Sql' and of '#Connection'. Name the service in the function that uses it, as in '<- (sql : #Sql)'.
+sql^.script("create table t (n integer)")
+== I0405 'text' must be String, but it is (1). Parentheses make a set. Group expressions with '{ }'.
+print(^{ (1) })
+== I0405 The argument is (), but the function is (text : String) <- (#Console) -> (). 'text' has no argument.
+print^()
+== I0405 The argument is (1), but the function is (milliseconds = Int) -> #Duration. The parameter 'milliseconds' has a label, so write 'milliseconds = ...'.
+time.#Duration^(1)
+== I0408 The member 'milliseconds' of '#Duration' has a label, so write 'milliseconds' or 'milliseconds = ...'.
+time.seconds(1) |> (^time.#Duration(n)) { n }
+== I0408 '#Duration' has no member 'millis'. It has 'milliseconds'.
+time.seconds(1) |> (time.#Duration(millis = ^n)) { n }
+== I0408 The pattern leaves out 'milliseconds' of '#Duration'. Write '..' for the remaining members.
+time.seconds(1) |> (^time.#Duration()) { 1 }
+== I0405 'handler' needs #Fail[String], but it is called with #Fail[#Response]. Handle the other failures in the function with 'catch'.
+http.fixed(^(_) { testing.property(schemas.int, (_) { raise("" <> "") }); http.text("") }, () { () })
+== I0405 The argument is ("a", "b"), but the function is (text : String) <- (#Console) -> (). There are more arguments than parameters.
+print^("a", "b")
+== I0405 'items' must be Array[A], but it is "abc".
+arrays.map(^"abc", (x) { x })
+== I0405 'change' must be (1) <- (..N) -> String, but it is (x : String) -> String.
+arrays.map(arrays.of(1), ^(x : String) { x })
+== I0405 'keep' must be (1 | 2) <- (..N) -> Bool, but it is (1 | 2) -> 1 | 2.
+arrays.of(1, 2) |> arrays.filter(^(x) { x })
+== I0405 'concurrency' must be Int, but it is "a".
+tasks.map(arrays.of(1), (x) { x }, concurrency = ^"a")
+== I0405 'items' must be Array[A], but it is 1.
+arrays.fold(^1, 2, (a, b) { a + b })
+== I0405 Argument 1 must be Never, but it is "a". No value has type Never. If a type argument cannot be inferred, write it explicitly.
+queues.unbounded().offer(^"a")
+== I0405 Argument 3 must be Value, but it is (text : String) <- (#Console) -> ().
+sql.all(schemas.int, "select ?", ^print)
+== I0405 'action' must be (1) <- (..N) -> (), but it is (1) -> 1.
+arrays.each(arrays.of(1), ^(x) { x })
+== I0309 Expected Bool, found (Bool). Parentheses make a set. Group expressions with '{ }'.
+(a : Bool) { @if(a && ^(a || a), 1, 2) }
+== I0314 The module 'decimals' exports the type '#Decimal'. Its constructor is private.
+(
+	std/data/decimals,
+)
+
+main = () {
+	_ = decimals.#Decimal(1, 1, "1")
+	()
+}
+== I0405 'length' must be #Duration, but it is time.#Duration.
+#Duration = (seconds = Int)
+
+wait = (length : #Duration) { length.seconds }
+
+main = () {
+	_ = wait(time.seconds(1))
+	()
+}
+== I0407 This branch is unreachable. '#Cell' has no values because its 'next' has the empty type #Cell.
+#End = ()
+#Cell = (value = Int, next = #Cell)
+first = (list : #Cell | #End) { list |> (#Cell(value = v, next = _)) { v } & (#End()) { 0 } }
+main = () { print(show(first(#End()))) }
+== I0310 'unknown' is not an imported module.
+made = () -> String {
+	found = #Some(1)
+	found |> (unknown.#Some(n)) { show(n) } & (_) { "" }
+}
+
+main = () { print(@made()) }
+== I0701 '@schemas.of' takes a type, as in '@schemas.of[#User]()', a set such as '(name = schemas.string)', or constructors such as '#User(name = schemas.string)'.
+main = () {
+	_ = @schemas.of((a = schemas.int, schemas.string))
+	()
+}
+== I0701 @schemas.of: '#User' has no key 'age'.
+#User = (name = String)
+
+main = () {
+	_ = @schemas.of[#User](age = schemas.int)
+	()
+}
+== I0701 @orm.table: the columns are a set with labels, such as '(title = schemas.string)'.
+main = () {
+	_ = @orm.table("person", schemas.int)
+	()
+}
+== I0701 @orm.table: 'key' is the name of a further column, so it cannot be 'id'.
+main = () {
+	_ = @orm.table("person", (id = schemas.int), key = "id")
+	()
+}

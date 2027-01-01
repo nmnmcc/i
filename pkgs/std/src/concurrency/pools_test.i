@@ -4,6 +4,8 @@
 (
 	std/collections/arrays,
 	std/concurrency/pools,
+	std/concurrency/queues,
+	std/concurrency/scopes,
 	std/concurrency/states,
 	std/concurrency/tasks,
 	(if, show) = std/core,
@@ -27,6 +29,7 @@
 	all_are_closed_at_the_end,
 	a_failure_gives_back_what_it_used,
 	a_task_that_is_cancelled_gives_back_what_it_used,
+	a_cancelled_borrower_keeps_no_permit,
 	nothing_is_lent_after_the_end,
 	a_pool_of_nothing_is_a_mistake,
 )
@@ -183,6 +186,24 @@ a_task_that_is_cancelled_gives_back_what_it_used = () {
 		pool.use((_) { testing.equal(tasks.timeout(time.milliseconds(5), late), #None()) })
 		testing.equal(pool.use((item) { item }), 1)
 	}, size = 1)
+}
+
+a_cancelled_borrower_keeps_no_permit = () {
+	pools.run(() { 1 }, (_) { () }, (pool) {
+		scopes.run(() {
+			begun = queues.unbounded[()]()
+			borrower = tasks.start(() {
+				begun.offer(())
+				pool.use((_) { () })
+			})
+			_ = begun.take()
+			// Cancel after the permit is taken, before the borrower uses it.
+			_ = tasks.start(() { borrower.cancel() })
+			_ = borrower.await()
+			()
+		})
+		testing.equal(pool.use((item) { item }), 1)
+	}, size = 1, patience = time.milliseconds(50))
 }
 
 nothing_is_lent_after_the_end = () {

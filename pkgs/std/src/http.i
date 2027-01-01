@@ -21,7 +21,7 @@
 //     }
 //
 // A body is a text, bytes, or parts. 'send' gives a response whole: a text if its content type says so and names no
-// encoding that .NET does not know, and bytes otherwise. A server receives the body of a request in parts, and so does
+// encoding that the client does not know, and bytes otherwise. A server receives the body of a request in parts, and so does
 // 'receive' that of a response. 'body_text' and 'body_bytes' give the whole body, whichever it is, and 'each_chunk',
 // 'each_line', and 'each_event' take it as it comes, without keeping it.
 //
@@ -77,9 +77,9 @@
 	std/data/strings,
 	(catch, raise) = std/failures,
 	(#Network) = std/host,
-	(csharp) = std/languages,
+	std/http/tracing,
 	(#None, #Some, Option) = std/options,
-	(#Error, #Ok, Result) = std/results,
+	(#Error, #Ok) = std/results,
 	std/system/time/time,
 )
 
@@ -241,751 +241,69 @@ Handler = [N](#Request) <- (..N, #Fail[#Response]) -> #Response
 	connect = [A, N](#Request, (#Socket) <- (..N) -> A) <- (..N, #Fail[HttpError]) -> A,
 )
 
---- csharp pure
-using System;
-using System.Buffers;
-using System.Collections.Concurrent;
-using System.Collections.Generic;
-using System.Collections.Immutable;
-using System.IO;
-using System.Linq;
-using System.Net;
-using System.Net.Http;
-using System.Net.Http.Headers;
-using System.Net.WebSockets;
-using System.Runtime.ExceptionServices;
-using System.Security.Authentication;
-using System.Security.Cryptography.X509Certificates;
-using System.Text;
-using System.Threading;
-using System.Threading.Channels;
-using System.Threading.Tasks;
-using I.Runtime;
+Headers = Array[(String, String)]
+Payload = String | Bytes | { ((Bytes) -> ()) -> Headers }
+Reader = ((Bytes) -> ()) -> String
 
-// How long a request waits for its answer, once all of it has been sent.
-private static readonly TimeSpan Patience = TimeSpan.FromSeconds(100);
-
-// One client for each set of authorities that the program trusts, so that connections are used again. An empty text
-// stands for the authorities of the system.
-private static readonly ConcurrentDictionary<string, Lazy<HttpClient>> Clients = new();
-
-private static HttpClient Client(string authority) => Clients.GetOrAdd(authority, pem => new Lazy<HttpClient>(() =>
-{
-    var handler = new SocketsHttpHandler
-    {
-        AutomaticDecompression = DecompressionMethods.All,
-        PooledConnectionLifetime = TimeSpan.FromMinutes(2),
-        // What is left of a response that is not read to its end is read so that the connection can be used again, but
-        // only if that is less work than a new connection. The limits are those of Go.
-        MaxResponseDrainSize = 256 * 1024,
-        // A server allows only so many requests at the same time on one connection, and some never end.
-        EnableMultipleHttp2Connections = true,
-        ResponseDrainTimeout = TimeSpan.FromMilliseconds(50),
-        RequestHeaderEncodingSelector = (_, _) => Encoding.UTF8,
-        ResponseHeaderEncodingSelector = (_, _) => Encoding.UTF8,
-        // Otherwise the client keeps the cookies of every response and sends them with other requests, also with those
-        // that the program makes for somebody else.
-        UseCookies = false,
-    };
-    if (pem.Length > 0)
-    {
-        var roots = new X509Certificate2Collection();
-        roots.ImportFromPem(pem);
-        if (roots.Count == 0)
-            throw new ProgramStoppedException("http.live: 'authority' holds no certificate in PEM.");
-        var policy = new X509ChainPolicy
-        {
-            TrustMode = X509ChainTrustMode.CustomRootTrust,
-            RevocationMode = X509RevocationMode.NoCheck,
-        };
-        policy.CustomTrustStore.AddRange(roots);
-        handler.SslOptions.CertificateChainPolicy = policy;
-    }
-    return new HttpClient(handler) { Timeout = System.Threading.Timeout.InfiniteTimeSpan };
-})).Value;
-
-// ---- What is sent ----
-
-// What HTTP calls a token: a method, or the name of a header.
-private static readonly SearchValues<char> Token =
-    SearchValues.Create("!#$%&'*+-.^_`|~0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz");
-
-private static bool IsToken(string text) => text.Length > 0 && !text.AsSpan().ContainsAnyExcept(Token);
-
-// Why the receiver would read a method or headers as something else, or "" if it would not. .NET does not look at it.
-// The value of a header can be a secret, so it is not a part of the reason.
-public static string FlawOfMethod(string method) => IsToken(method) ? "" : $"'{method}' is not a method.";
-
-public static string FlawOfHeaders(ImmutableArray<(string Name, string Value)> headers)
-{
-    foreach (var (name, _) in headers)
-        if (!IsToken(name)) return $"'{name}' is not the name of a header.";
-    foreach (var (name, value) in headers)
-        if (value.Any(c => char.IsControl(c) && c != '\t'))
-            return $"The value of the header '{name}' has a line break or another control character.";
-    return "";
-}
-
-// An address as a header can hold it: what is not visible ASCII is percent-encoded.
-public static string ToLocation(string address)
-{
-    var result = new StringBuilder();
-    foreach (var value in Encoding.UTF8.GetBytes(address))
-        if (value is > 0x20 and < 0x7f) result.Append((char)value);
-        else result.Append('%').Append(value.ToString("X2"));
-    return result.ToString();
-}
-
-// What is sent: a text, bytes, or a function that writes the parts of a body to its argument and returns the trailers.
-public union Payload(string, Bytes, Func<Func<Bytes, ValueTask>, ValueTask<ImmutableArray<(string, string)>>>);
-
-private static HttpContent Content(ReadOnlyMemory<byte> data, string mediaType)
-{
-    var content = new ReadOnlyMemoryContent(data);
-    content.Headers.TryAddWithoutValidation("Content-Type", mediaType);
-    return content;
-}
-
-private sealed class Producer : HttpContent
-{
-    private readonly Func<Func<Bytes, ValueTask>, ValueTask<ImmutableArray<(string, string)>>> produce;
-
-    // Runs when the last part has been sent, and holds what stopped the function that writes them.
-    public Action Sent = () => { };
-    public ExceptionDispatchInfo Failure;
-
-    public Producer(Func<Func<Bytes, ValueTask>, ValueTask<ImmutableArray<(string, string)>>> produce)
-    {
-        this.produce = produce;
-        Headers.TryAddWithoutValidation("Content-Type", "application/octet-stream");
-    }
-
-    // The client calls this on a thread of .NET, whose stack is not deep enough for a function of i.
-    protected override async Task SerializeToStreamAsync(
-        Stream stream, TransportContext context, CancellationToken cancellation)
-    {
-        var fiber = new Fiber(async () =>
-        {
-            Exception broken = null;
-            try
-            {
-                await produce(async part =>
-                {
-                    if (part.Length == 0) return;
-                    try
-                    {
-                        await stream.WriteAsync(part.Memory, cancellation);
-                        await stream.FlushAsync(cancellation);
-                    }
-                    catch (IOException e)
-                    {
-                        broken = e;
-                        throw;
-                    }
-                });
-                Sent();
-            }
-            catch (Exception e) when (e != broken)
-            {
-                // The client would report its own failure in place of this one.
-                Failure = ExceptionDispatchInfo.Capture(e);
-                throw new IOException("The function that writes the body failed.", e);
-            }
-        });
-        using var abandoned = cancellation.Register(fiber.Cancel);
-        fiber.Start();
-        await fiber.Ended;
-    }
-
-    protected override Task SerializeToStreamAsync(Stream stream, TransportContext context) =>
-        SerializeToStreamAsync(stream, context, CancellationToken.None);
-
-    protected override bool TryComputeLength(out long length)
-    {
-        length = 0;
-        return false;
-    }
-}
-
-private static HttpRequestMessage Build(string method, string url, ImmutableArray<(string, string)> headers, Payload body)
-{
-    HttpContent content = body switch
-    {
-        string text => Content(Encoding.UTF8.GetBytes(text), "text/plain; charset=utf-8"),
-        Bytes data => Content(data.Memory, "application/octet-stream"),
-        Func<Func<Bytes, ValueTask>, ValueTask<ImmutableArray<(string, string)>>> parts => new Producer(parts),
-    };
-    // Without HTTPS a server cannot say that it speaks HTTP/2, so the address does.
-    var known = url.StartsWith("h2c://", StringComparison.OrdinalIgnoreCase);
-    var request = new HttpRequestMessage(new HttpMethod(method), known ? "http://" + url[6..] : url)
-    {
-        Version = HttpVersion.Version20,
-        VersionPolicy = known ? HttpVersionPolicy.RequestVersionExact : HttpVersionPolicy.RequestVersionOrLower,
-    };
-    var kind = content.Headers.ContentType;
-    content.Headers.ContentType = null;
-    var empty = content.Headers.ContentLength == 0;
-    if (!empty || method is "POST" or "PUT" or "PATCH") request.Content = content;
-    foreach (var (name, value) in headers)
-        if (!request.Headers.TryAddWithoutValidation(name, value))
-        {
-            // A header that is about the content.
-            request.Content ??= content;
-            request.Content.Headers.TryAddWithoutValidation(name, value);
-        }
-    // A body that says nothing about its content is what it was made of.
-    if (!empty && request.Content is { Headers.ContentType: null } untyped) untyped.Headers.ContentType = kind;
-    return request;
-}
-
-private static async Task<HttpResponseMessage> Perform(
-    string authority, HttpRequestMessage request, HttpCompletionOption completion, CancellationTokenSource limit)
-{
-    if (request.Content is Producer producer)
-    {
-        producer.Sent = () => limit.CancelAfter(Patience);
-        try
-        {
-            var response = await Client(authority).SendAsync(request, completion, limit.Token);
-            producer.Failure?.Throw();
-            return response;
-        }
-        catch (Exception) when (producer.Failure != null)
-        {
-            producer.Failure.Throw();
-            throw;
-        }
-    }
-    limit.CancelAfter(Patience);
-    return await Client(authority).SendAsync(request, completion, limit.Token);
-}
-
-// Whether an exception is about the request, and the failure that it stands for: no answer came, or the request cannot
-// be sent at all. A cancelled task abandons the request.
-private static bool IsFailure(Exception exception, string url, CancellationToken cancellation, out HttpError error)
-{
-    HttpError? found = exception switch
-    {
-        UriFormatException or InvalidOperationException or NotSupportedException or ArgumentException or FormatException =>
-            new InvalidUrl(url),
-        OperationCanceledException when !cancellation.IsCancellationRequested =>
-            new Unreachable(url, "The request took too long."),
-        HttpRequestException { InnerException: AuthenticationException cause } => new Unreachable(url, cause.Message),
-        WebSocketException => new Unreachable(url, exception.InnerException?.Message ?? exception.Message),
-        HttpRequestException or IOException => new Unreachable(url, exception.Message),
-        _ => null,
-    };
-    error = found.GetValueOrDefault();
-    return found.HasValue;
-}
-
-private static ImmutableArray<(string, string)> Flat(IEnumerable<KeyValuePair<string, IEnumerable<string>>> headers) =>
-    [.. from header in headers from value in header.Value select (header.Key, value)];
-
-// Whether .NET can read a text of this content type. It takes one that names no encoding for UTF-8.
-private static bool IsReadable(HttpContent content)
-{
-    var name = content.Headers.ContentType?.CharSet?.Trim('"');
-    if (string.IsNullOrEmpty(name)) return true;
-    try
-    {
-        Encoding.GetEncoding(name);
-        return true;
-    }
-    catch (ArgumentException)
-    {
-        return false;
-    }
-}
-
-// Sends a request and waits for the whole answer: its status, its headers, and its body.
-public static async ValueTask<Result<(long, ImmutableArray<(string, string)>, Body), HttpError>> Exchange(
-    string authority,
-    string method,
-    string url,
-    ImmutableArray<(string, string)> headers,
-    Payload payload,
-    Func<string, ValueTask<bool>> isTextual,
-    [Need] Network network)
-{
-    var cancellation = global::I.Runtime.Fiber.Cancellation;
-    using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
-    try
-    {
-        using var request = Build(method, url, headers, payload);
-        using var response = await Perform(authority, request, HttpCompletionOption.ResponseContentRead, limit);
-        var received = await response.Content.ReadAsByteArrayAsync(limit.Token);
-        var isText = received.Length == 0
-            || await isTextual(response.Content.Headers.ContentType?.ToString() ?? "") && IsReadable(response.Content);
-        Body body = isText ? await response.Content.ReadAsStringAsync(limit.Token) : Bytes.Own(received);
-        var given = Flat(response.Headers.Concat(response.Content.Headers));
-        return new Ok<(long, ImmutableArray<(string, string)>, Body)>(((long)response.StatusCode, given, body));
-    }
-    catch (Exception e) when (IsFailure(e, url, cancellation, out var error))
-    {
-        return new Error<HttpError>(error);
-    }
-}
-
-// Sends a request and calls 'action' when the answer starts to arrive, while the connection is open. It receives the
-// status, the headers, and the two ways to read the body, as 'BodyReaders' gives them. 'lost' says that the body cannot
-// be read further. Once 'action' has returned, the body is gone.
-public static async ValueTask<Result<R, HttpError>> Open<R>(
-    string authority,
-    string method,
-    string url,
-    ImmutableArray<(string, string)> headers,
-    Payload payload,
-    Func<string, ValueTask> lost,
-    Func<long, ImmutableArray<(string, string)>, Func<Func<Bytes, ValueTask>, ValueTask<ImmutableArray<(string, string)>>>, Func<ValueTask<Bytes>>, ValueTask<R>> action,
-    [Need] Network network)
-{
-    var cancellation = global::I.Runtime.Fiber.Cancellation;
-    using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
-    HttpResponseMessage response;
-    Stream source;
-    try
-    {
-        using var request = Build(method, url, headers, payload);
-        response = await Perform(authority, request, HttpCompletionOption.ResponseHeadersRead, limit);
-        // A body that goes on for hours, such as a stream of events, is not late.
-        limit.CancelAfter(System.Threading.Timeout.InfiniteTimeSpan);
-        source = await response.Content.ReadAsStreamAsync(limit.Token);
-    }
-    catch (Exception e) when (IsFailure(e, url, cancellation, out var error))
-    {
-        return new Error<HttpError>(error);
-    }
-    using (response)
-    using (source)
-    {
-        // The whole body is as long as the server makes it.
-        var body = new Arriving(source, long.MaxValue, lost, () => ValueTask.CompletedTask);
-        try
-        {
-            return new Ok<R>(await action(
-                (long)response.StatusCode,
-                Flat(response.Headers.Concat(response.Content.Headers)),
-                async emit =>
-                {
-                    await body.Each(emit);
-                    // The trailers are known when the body has been read to its end.
-                    return Flat(response.TrailingHeaders);
-                },
-                body.Whole));
-        }
-        finally
-        {
-            body.Close();
-        }
-    }
-}
-
-// ---- What arrives ----
-
-// The two ways to read a body that has not arrived yet: in parts, which returns the trailers, and whole. 'lost' says
-// that it cannot be read further, and 'oversized' that it is longer than 'bodySize' and was asked for whole. Neither
-// returns.
-public static (Func<Func<Bytes, ValueTask>, ValueTask<ImmutableArray<(string, string)>>>, Func<ValueTask<Bytes>>) BodyReaders(
-    Stream source,
-    long bodySize,
-    Func<string, ValueTask> lost,
-    Func<ValueTask> oversized,
-    Func<ImmutableArray<(string, string)>> trailers)
-{
-    var body = new Arriving(source, bodySize, lost, oversized);
-    return (
-        async emit =>
-        {
-            await body.Each(emit);
-            return trailers();
-        },
-        body.Whole);
-}
-
-// It is read in parts once, or whole any number of times. Once its connection has been closed, only what was read whole
-// is left.
-private sealed class Arriving(Stream source, long bodySize, Func<string, ValueTask> lost, Func<ValueTask> oversized)
-{
-    // Tasks of a handler share the body.
-    private readonly global::I.Runtime.Permits free = new(1);
-    private Bytes kept;
-    private bool taken;
-    private volatile bool closed;
-
-    public void Close() => closed = true;
-
-    public async ValueTask Each(Func<Bytes, ValueTask> action)
-    {
-        Bytes known;
-        await free.Take();
-        try
-        {
-            known = kept;
-            if (known == null) Take();
-        }
-        finally
-        {
-            free.Give();
-        }
-        if (known != null)
-        {
-            if (known.Length > 0) await action(known);
-            return;
-        }
-        var buffer = new byte[64 * 1024];
-        for (var count = await Read(buffer); count > 0; count = await Read(buffer))
-            await action(Bytes.Own(buffer.AsSpan(0, count).ToArray()));
-    }
-
-    public async ValueTask<Bytes> Whole()
-    {
-        await free.Take();
-        try
-        {
-            if (kept != null) return kept;
-            Take();
-            var all = new MemoryStream();
-            var buffer = new byte[64 * 1024];
-            for (var count = await Read(buffer); count > 0; count = await Read(buffer))
-            {
-                if (all.Length + count > bodySize) await oversized();
-                all.Write(buffer, 0, count);
-            }
-            return kept = Bytes.Own(all.ToArray());
-        }
-        finally
-        {
-            free.Give();
-        }
-    }
-
-    private void Take()
-    {
-        if (taken) throw new ProgramStoppedException("http.each_chunk: the body has been read in parts already.");
-        taken = true;
-    }
-
-    private async ValueTask<int> Read(byte[] buffer)
-    {
-        if (closed) throw Gone();
-        string broken;
-        try
-        {
-            return await source.ReadAsync(buffer, global::I.Runtime.Fiber.Cancellation);
-        }
-        catch (ObjectDisposedException)
-        {
-            throw Gone();
-        }
-        // Closing the connection breaks a read that another task still waits for.
-        catch (Exception e) when (e is IOException or HttpRequestException)
-        {
-            if (closed) throw Gone();
-            broken = e.Message;
-        }
-        await lost(broken);
-        throw new ProgramStoppedException("http.arriving: " + broken);
-    }
-
-    private static ProgramStoppedException Gone() =>
-        new("http.arriving: the body is gone, because its connection has been closed.");
-}
-
-// ---- WebSockets ----
-
-// The ways to use a connection: send a message, receive the next one, ask whether it is open, close it, and ask what
-// the other side said when it closed it.
-public static (
-    Func<Message, ValueTask>,
-    Func<ValueTask<Option<Message>>>,
-    Func<bool>,
-    Func<long, string, ValueTask>,
-    Func<Option<(long, string)>>) Wrap(WebSocket socket, long messageSize)
-{
-    var link = new Link(socket, messageSize);
-    return (
-        link.Send,
-        link.Receive,
-        () => socket.State == WebSocketState.Open,
-        link.Close,
-        () => socket.CloseStatus is { } status
-            ? new Some<(long, string)>(((long)status, socket.CloseStatusDescription ?? ""))
-            : new None());
-}
-
-// The beginning of a reason that has room in the message that closes a connection.
-public static string Truncated(string reason)
-{
-    var (bytes, length) = (0, 0);
-    foreach (var rune in reason.EnumerateRunes())
-    {
-        bytes += rune.Utf8SequenceLength;
-        if (bytes > 123) break;
-        length += rune.Utf16SequenceLength;
-    }
-    return reason[..length];
-}
-
-// The connection is read from the start, one message ahead of those who receive, so that it is known at once when the
-// other side closes or goes away. One message can be sent while another is received.
-private sealed class Link
-{
-    private readonly WebSocket socket;
-    private readonly long messageSize;
-    private readonly global::I.Runtime.Permits sending = new(1);
-    private readonly Channel<(WebSocketMessageType Kind, byte[] Content)> arrived =
-        Channel.CreateBounded<(WebSocketMessageType, byte[])>(1);
-
-    public Link(WebSocket socket, long messageSize)
-    {
-        this.socket = socket;
-        this.messageSize = messageSize;
-        _ = Task.Run(Read);
-    }
-
-    // A message that has begun is sent as a whole, because .NET ends the connection, which other tasks use as well,
-    // when it cannot finish one. A task that is cancelled meanwhile does not wait for that.
-    public async ValueTask Send(Message message)
-    {
-        var (data, kind) = message switch
-        {
-            string text => (Encoding.UTF8.GetBytes(text), WebSocketMessageType.Text),
-            Bytes bytes => (bytes.Memory, WebSocketMessageType.Binary),
-        };
-        await sending.Take();
-        await Finish(data, kind).WaitAsync(global::I.Runtime.Fiber.Cancellation);
-    }
-
-    private async Task Finish(ReadOnlyMemory<byte> data, WebSocketMessageType kind)
-    {
-        try
-        {
-            // A message that is sent after the connection has closed is lost.
-            if (socket.State is WebSocketState.Open or WebSocketState.CloseReceived)
-                await socket.SendAsync(data, kind, true, CancellationToken.None).ConfigureAwait(false);
-        }
-        catch (Exception e) when (e is WebSocketException or IOException or ObjectDisposedException)
-        {
-        }
-        finally
-        {
-            sending.Give();
-        }
-    }
-
-    // The next message, unless the connection has closed. A wait that is cancelled loses nothing: the message is the
-    // next one that is received.
-    public async ValueTask<Option<Message>> Receive()
-    {
-        try
-        {
-            // The message goes to the task that has waited longest.
-            var (kind, content) = await arrived.Reader.ReadAsync(global::I.Runtime.Fiber.Cancellation);
-            return new Some<Message>(
-                kind == WebSocketMessageType.Text ? Encoding.UTF8.GetString(content) : Bytes.Own(content));
-        }
-        catch (ChannelClosedException)
-        {
-            return new None();
-        }
-    }
-
-    // Says that nothing more will be sent, and waits a moment for the other side to say the same. What arrives until
-    // then is not wanted.
-    public async ValueTask Close(long status, string reason)
-    {
-        using var patience = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-        try
-        {
-            await SendClose((WebSocketCloseStatus)status, reason, patience.Token);
-            while (await arrived.Reader.WaitToReadAsync(patience.Token))
-                arrived.Reader.TryRead(out _);
-        }
-        catch (Exception e) when (e is OperationCanceledException or WebSocketException or IOException
-            or ObjectDisposedException)
-        {
-        }
-    }
-
-    private async Task SendClose(WebSocketCloseStatus status, string reason, CancellationToken cancellation)
-    {
-        await sending.Take(cancellation).ConfigureAwait(false);
-        try
-        {
-            if (socket.State is WebSocketState.Open or WebSocketState.CloseReceived)
-                await socket.CloseOutputAsync(status, reason, cancellation).ConfigureAwait(false);
-        }
-        finally
-        {
-            sending.Give();
-        }
-    }
-
-    private async Task Read()
-    {
-        var content = new MemoryStream();
-        var buffer = new byte[16 * 1024];
-        try
-        {
-            while (true)
-            {
-                var part = await socket.ReceiveAsync(buffer.AsMemory(), CancellationToken.None).ConfigureAwait(false);
-                if (part.MessageType == WebSocketMessageType.Close)
-                {
-                    await SendClose(WebSocketCloseStatus.NormalClosure, "", CancellationToken.None).ConfigureAwait(false);
-                    break;
-                }
-                if (content.Length + part.Count > messageSize)
-                {
-                    await SendClose(WebSocketCloseStatus.MessageTooBig, "", CancellationToken.None).ConfigureAwait(false);
-                    break;
-                }
-                content.Write(buffer, 0, part.Count);
-                if (!part.EndOfMessage) continue;
-                await arrived.Writer.WriteAsync((part.MessageType, content.ToArray())).ConfigureAwait(false);
-                content.SetLength(0);
-            }
-        }
-        catch (Exception e) when (e is WebSocketException or IOException or ObjectDisposedException
-            or OperationCanceledException)
-        {
-        }
-        finally
-        {
-            arrived.Writer.TryComplete();
-        }
-    }
-}
-
-// Connects, calls 'talk' with the connection, and closes it afterwards.
-public static async ValueTask<Result<R, HttpError>> Dial<R>(
-    string authority,
-    string url,
-    ImmutableArray<(string, string)> headers,
-    Func<WebSocket, ValueTask<R>> talk,
-    [Need] Network network)
-{
-    var cancellation = global::I.Runtime.Fiber.Cancellation;
-    using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
-    using var socket = new ClientWebSocket();
-    try
-    {
-        // A header that occurs more than once is the same as one with all the values.
-        foreach (var header in headers.GroupBy(header => header.Item1, header => header.Item2, StringComparer.OrdinalIgnoreCase))
-        {
-            var value = string.Join(", ", header);
-            // .NET compares the protocols with the one that the server chooses, so it has to know them.
-            if (header.Key.Equals("Sec-WebSocket-Protocol", StringComparison.OrdinalIgnoreCase))
-                foreach (var protocol in value.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
-                    socket.Options.AddSubProtocol(protocol);
-            else
-                socket.Options.SetRequestHeader(header.Key, value);
-        }
-        // A server that no longer answers is found out.
-        socket.Options.KeepAliveInterval = TimeSpan.FromSeconds(30);
-        socket.Options.KeepAliveTimeout = TimeSpan.FromSeconds(30);
-        // The address of an HTTP server is that of its WebSockets.
-        var address = url.StartsWith("http", StringComparison.OrdinalIgnoreCase) ? "ws" + url[4..] : url;
-        if (url.StartsWith("h2c://", StringComparison.OrdinalIgnoreCase))
-        {
-            address = "ws" + url[3..];
-            socket.Options.HttpVersion = HttpVersion.Version20;
-            socket.Options.HttpVersionPolicy = HttpVersionPolicy.RequestVersionExact;
-        }
-        limit.CancelAfter(Patience);
-        await socket.ConnectAsync(new Uri(address), Client(authority), limit.Token);
-    }
-    catch (Exception e) when (IsFailure(e, url, cancellation, out var error))
-    {
-        return new Error<HttpError>(error);
-    }
-    return new Ok<R>(await talk(socket));
-}
-
-// ---- Lines and events ----
-
-// The lines of UTF-8 that 'source' writes, without their ends, which are '\n' and '\r\n'. If 'accepts_bare_returns',
-// '\r' alone is one too.
-public static async ValueTask ReadLines(
-    Func<Func<Bytes, ValueTask>, ValueTask> source, bool acceptsBareReturns, Func<string, ValueTask> action)
-{
-    var ends = acceptsBareReturns ? "\n\r"u8.ToArray() : "\n"u8.ToArray();
-    // Whether '\r' has ended the last line, so that a '\n' after it belongs to the same end.
-    var returned = false;
-    var pending = new MemoryStream();
-    string Take()
-    {
-        var length = (int)pending.Length;
-        var buffer = pending.GetBuffer();
-        if (length > 0 && buffer[length - 1] == '\r') length--;
-        var line = Encoding.UTF8.GetString(buffer, 0, length);
-        pending.SetLength(0);
-        return line;
-    }
-    await source(async part =>
-    {
-        var rest = part.Memory;
-        while (rest.Length > 0)
-        {
-            if (returned && rest.Span[0] == '\n') rest = rest[1..];
-            returned = false;
-            var end = rest.Span.IndexOfAny(ends);
-            if (end < 0)
-            {
-                pending.Write(rest.Span);
-                return;
-            }
-            returned = rest.Span[end] == '\r';
-            pending.Write(rest.Span[..end]);
-            rest = rest[(end + 1)..];
-            await action(Take());
-        }
-    });
-    if (pending.Length > 0) await action(Take());
-}
-
-// The events of a stream of 'text/event-stream', as browsers read them.
-public static async ValueTask ReadEvents(
-    Func<Func<Bytes, ValueTask>, ValueTask> source, Func<string, string, string, ValueTask> action)
-{
-    var data = new StringBuilder();
-    var name = "";
-    var id = "";
-    var any = false;
-    var started = false;
-    await ReadLines(source, true, async line =>
-    {
-        // The stream can start with the mark of UTF-8.
-        if (!started && line.StartsWith('\uFEFF')) line = line[1..];
-        started = true;
-        if (line.Length == 0)
-        {
-            var whole = data.ToString();
-            var kind = name.Length == 0 ? "message" : name;
-            var complete = any;
-            data.Clear();
-            name = "";
-            any = false;
-            if (complete) await action(whole, kind, id);
-            return;
-        }
-        var colon = line.IndexOf(':');
-        var field = colon < 0 ? line : line[..colon];
-        var value = colon < 0 ? "" : line[(colon + 1)..];
-        if (value.StartsWith(' ')) value = value[1..];
-        if (field == "data")
-        {
-            if (any) data.Append('\n');
-            data.Append(value);
-            any = true;
-        }
-        else if (field == "event") name = value;
-        else if (field == "id" && !value.Contains('\0')) id = value;
-    });
-}
+--- c pure
+to_location : (String) -> String = i_p_http_location
+truncated : (String) -> String = i_p_ws_truncated
+read_lines : (source : ((Bytes) -> ()) -> (), accepts_bare_returns : Bool, action : (String) -> ()) -> () = i_p_http_lines
+decoded_text : (Bytes, String) -> Bytes | String = i_p_http_text
+client_of : (String) -> Any = i_p_http_client
+exchange : [A, N](Any, String, String, Headers, Payload, (String) -> Never, (Int, Headers, Reader, () -> Headers) <- (..N) -> A) <- (..N, #Network) -> A = i_p_http_request
+dial : [A](Any, String, Headers, (String) -> Never, (Any) -> A) <- (#Network) -> A = i_p_http_dial
+wrap : (Any, Int) -> ((Message) -> (), () -> Array[Message], () -> Bool, (Int, String) -> (), () -> Array[(Int, String)]) = i_p_http_wrap
 
 --- i
+// A token is made up of visible ASCII characters other than the HTTP separators.
+token = (value : String) -> Bool {
+	value != "" && not(regex.is_match(value, "[^!#$%&'*+.^_|~0-9A-Za-z\u{60}-]"))
+}
+
+flaw_of_method = (method : String) -> String {
+	@if(token(method), "", "'" <> method <> "' is not a method.")
+}
+
+// A header value can be a secret. A diagnostic only says which header.
+flaw_of_headers = (headers : Headers) -> String {
+	arrays.find(headers, ((name, _)) { not(token(name)) })
+	|> (#Some((name, _))) { "'" <> name <> "' is not the name of a header." }
+	 & (#None()) {
+		arrays.find(headers, ((_, value)) { regex.is_match(value, "[^\\t\\P{Cc}]") })
+		|> (#Some((name, _))) { "The value of the header '" <> name <> "' has a line break or another control character." }
+		 & (#None()) { "" }
+	 }
+}
+
+// Server-sent events can span several lines. Only the id survives an empty line.
+read_events = (source : ((Bytes) -> ()) -> (), action : (String, String, String) -> ()) -> () {
+	Fields = (data = Option[String], name = String, id = String, first = Bool)
+	empty : Fields = (data = #None(), name = "", id = "", first = #True())
+	states.cell(empty, (get, put, _) {
+		read_lines(source, #True(), (raw : String) {
+			seen = get()
+			line = @if(seen.first && strings.starts_with(raw, "\u{feff}"), strings.skip(raw, 1), raw)
+			fields = (..seen, first = #False())
+			@if(line == "", {
+				put((..empty, first = #False(), id = fields.id))
+				options.each(fields.data, (data) { action(data, @if(fields.name == "", "message", fields.name), fields.id) })
+			}, {
+				at = strings.index_of(line, ":") |> options.default_value(strings.length(line))
+				value = strings.skip(line, at + 1)
+				text = @if(strings.starts_with(value, " "), strings.skip(value, 1), value)
+				strings.take(line, at)
+				|> ("data") {
+					more = fields.data |> (#Some(before)) { before <> "\n" <> text } & (#None()) { text }
+					put((..fields, data = #Some(more)))
+				}
+				 & ("event") { put((..fields, name = text)) }
+				 & ("id" ? not(strings.contains(text, "\u{0}"))) { put((..fields, id = text)) }
+				 & (_) { put(fields) }
+			})
+		})
+	})
+}
 
 // ---- Sending requests ----
 
@@ -1142,18 +460,23 @@ from_chunks = (chunks : ((Bytes) -> ()) -> Array[(String, String)]) -> #Stream {
 	#Stream(chunks = chunks, whole = whole)
 }
 
-// arriving returns the body that a stream of .NET holds, which is read when it is asked for. 'lost' says that it cannot
-// be read further, and 'oversized' that it was asked for whole and is longer than 'body_size' bytes. Neither returns.
-// 'trailers' gives the headers that came after the body, once it has been read.
+// arriving returns a body that reads its source on demand. The source returns
+// an empty string on success. 'lost' and 'oversized' end an unsuccessful read.
 arriving = (
-	source    : System.IO.Stream,
+	source    : Reader,
 	body_size : Int,
 	lost      : (String) -> (),
 	oversized : () -> (),
-	trailers  : () -> Array[(String, String)],
+	trailers  : () -> Headers,
 ) -> #Stream {
-	(chunks, whole) = body_readers(source, body_size, lost, oversized, trailers)
-	#Stream(chunks = chunks, whole = whole)
+	stream = from_chunks((emit : (Bytes) -> ()) -> Headers {
+		message = source(emit)
+		@if(message == "", trailers(), {
+			lost(message)
+			panic("http.arriving: " <> message)
+		})
+	})
+	once(stream, body_size, oversized).0
 }
 
 // ---- Headers ----
@@ -1613,16 +936,16 @@ each_message = [N](socket : #Socket, action : (Message) <- (..N) -> ()) -> () {
 	 & (#None()) { () }
 }
 
-// from_websocket returns the WebSocket of .NET as one of i. A message of more than 'message_size' bytes closes the
+// from_websocket returns the native WebSocket as one of i. A message of more than 'message_size' bytes closes the
 // connection.
-from_websocket = (socket : System.Net.WebSockets.WebSocket, message_size : Int) -> #Socket {
+from_websocket = (socket : Any, message_size : Int) -> #Socket {
 	(send, receive, is_open, close, closed) = wrap(socket, message_size)
 	#Socket(
 		send    = send,
-		receive = receive,
+		receive = () { arrays.first(receive()) },
 		is_open = is_open,
 		close   = (status : Int = 1000, reason : String = "") { close(closing_status(status), truncated(reason)) },
-		closed  = closed,
+		closed  = () { arrays.first(closed()) },
 	)
 }
 
@@ -1701,7 +1024,7 @@ sendable = (request : #Request) <- (_ : #Fail[HttpError]) -> #Request {
 	@if(flaw == "", with_body(request, without_trailers(request.body)), raise(#InvalidRequest(message = flaw)))
 }
 
-// without_trailers returns the body as the client of .NET can send it, which is without trailers. A body with them is a
+// without_trailers returns the body as the client can send it, which is without trailers. A body with them is a
 // mistake and panics.
 without_trailers =
 	  (stream : #Stream) -> Body {
@@ -1718,35 +1041,34 @@ without_trailers =
 // 'authority' holds certificates in PEM, such as that of a private certificate authority. If it is given, the client
 // trusts those in place of the authorities of the system. A text that holds no certificate is a mistake and panics.
 live = [A, N](body : () <- (..N, #Http) -> A, authority : String = "") <- (network : #Network) -> A {
+	client = client_of(authority)
+	receive = [B, M](request : #Request, action : (#Response) <- (..M) -> B) <- (fail : #Fail[HttpError]) -> B {
+		sent = sendable(request)
+		lost = (message : String) -> Never {
+			@if(message == "", fail.raise(#InvalidUrl(url = sent.url)), fail.raise(#Unreachable(url = sent.url, message = message)))
+		}
+		use = (status : Int, headers : Headers, source : Reader, trailers : () -> Headers) -> B {
+			content = arriving(source, math.max_int, lost, () { panic("http.receive: the body is too large.") }, trailers)
+			action(#Response(status = status, headers = headers, body = content))
+		}
+		tracing.request(sent.method, #None(), (context : String) {
+			headers = @if(context == "", sent.headers, replaced(sent.headers, "traceparent", context))
+			exchange(client, sent.method, sent.url, headers, payload_of(sent.body), lost, use) <- (network)
+		})
+	}
 	body() <- (#Http(
-		send = (request : #Request) -> #Response {
+		send    = (request : #Request) -> #Response { receive(request, collected) },
+		receive = receive,
+		connect = [B, M](request : #Request, talk : (#Socket) <- (..M) -> B) <- (fail : #Fail[HttpError]) -> B {
 			sent = sendable(request)
-			payload = payload_of(sent.body)
-			answer = exchange(authority, sent.method, sent.url, sent.headers, payload, is_textual) <- (network)
-			(status, headers, content) = results.or_raise(answer)
-			#Response(status = status, headers = headers, body = content)
-		},
-		receive = [A, N](request : #Request, action : (#Response) <- (..N) -> A) <- (fail : #Fail[HttpError]) -> A {
-			sent = sendable(request)
-			lost = (message : String) { fail.raise(#Unreachable(url = sent.url, message = message)) }
-			result = open(authority, sent.method, sent.url, sent.headers, payload_of(sent.body), lost, (
-				status  : Int,
-				headers : Array[(String, String)],
-				chunks  : ((Bytes) -> ()) -> Array[(String, String)],
-				whole   : () -> Bytes,
-			) -> A {
-				content = #Stream(chunks = chunks, whole = whole)
-				action(#Response(status = status, headers = headers, body = content))
-			}) <- (network)
-			results.or_raise(result)
-		},
-		connect = [A, N](request : #Request, talk : (#Socket) <- (..N) -> A) -> A {
-			sent = sendable(request)
-			result = dial(authority, sent.url, sent.headers, (raw : System.Net.WebSockets.WebSocket) -> A {
+			lost = (message : String) -> Never {
+				@if(message == "", fail.raise(#InvalidUrl(url = sent.url)), fail.raise(#Unreachable(url = sent.url, message = message)))
+			}
+			use = (raw : Any) -> B {
 				socket = from_websocket(raw, math.max_int)
-				ensure(() { talk(socket) }, socket.close)
-			}) <- (network)
-			results.or_raise(result)
+				ensure(() { talk(socket) }, () { socket.close() })
+			}
+			dial(client, sent.url, sent.headers, lost, bound(use)) <- (network)
 		},
 	))
 }
@@ -1808,43 +1130,57 @@ lend = [A, N](body : Body, use : (Body) <- (..N) -> A) -> A {
 	body
 	|> (whole : String | Bytes) { use(whole) }
 	 & (stream : #Stream) {
-		unread : Arrival = (kept = #None(), is_taken = #False(), is_gone = #False())
-		states.cell(unread, (_, _, update) {
-			// Takes the body off the connection, which fails once it has been taken or is gone.
-			take = (arrival : Arrival) -> Arrival {
-				@if(arrival.is_taken, panic("http.each_chunk: the body has been read in parts already."), ())
-				@if(arrival.is_gone, panic("http.arriving: the body is gone, because its connection has been closed."), ())
-				(..arrival, is_taken = #True())
-			}
-			chunks = (emit : (Bytes) -> ()) -> Array[(String, String)] {
-				arrival = update((before) { @if(options.is_some(before.kept), before, take(before)) })
-				arrival.kept
-				|> (#Some((data, trailers))) {
-					@if(binary.is_empty(data), (), emit(data))
-					trailers
-				}
-				 & (#None()) { stream.chunks(emit) }
-			}
-			whole = () -> Bytes {
-				// The body is held while it is read, so that the tasks that share it wait for it, as with a server.
-				arrival = update((before) {
-					@if(options.is_some(before.kept), before, {
-						taken = take(before)
-						parts = queues.unbounded[Bytes]()
-						trailers = stream.chunks(parts.offer)
-						parts.close()
-						(..taken, kept = #Some((data = binary.concat(queues.drain(parts)), trailers = trailers)))
-					})
-				})
-				// The update has kept the body, so there is one.
-				options.or_panic(arrival.kept).data
-			}
-			ensure(() { use(#Stream(chunks = chunks, whole = whole)) }, () {
-				_ = update((arrival) { (..arrival, is_gone = #True()) })
-				()
-			})
-		})
+		(parts, close) = once(stream, math.max_int, () { panic("http.fixed: the body is too large.") })
+		ensure(() { use(parts) }, close)
 	 }
+}
+
+// A network and an in-memory exchange share the same rules for taking a body.
+once = (stream : #Stream, limit : Int, oversized : () -> ()) -> (#Stream, () -> ()) {
+	unread : Arrival = (kept = #None(), is_taken = #False(), is_gone = #False())
+	states.cell(unread, (_, _, update) {
+		// Takes the body off the connection, which fails once it has been taken or is gone.
+		take = (arrival : Arrival) -> Arrival {
+			@if(arrival.is_taken, panic("http.each_chunk: the body has been read in parts already."), ())
+			@if(arrival.is_gone, panic("http.arriving: the body is gone, because its connection has been closed."), ())
+			(..arrival, is_taken = #True())
+		}
+		chunks = (emit : (Bytes) -> ()) -> Array[(String, String)] {
+			arrival = update((before) { @if(options.is_some(before.kept), before, take(before)) })
+			arrival.kept
+			|> (#Some((data, trailers))) {
+				@if(binary.is_empty(data), (), emit(data))
+				trailers
+			}
+			 & (#None()) { stream.chunks(emit) }
+		}
+		whole = () -> Bytes {
+			// The body is held while it is read, so that the tasks that share it wait for it, as with a server.
+			arrival = update((before) {
+				@if(options.is_some(before.kept), before, {
+					taken = take(before)
+					parts = queues.unbounded[Bytes]()
+					trailers = states.cell(0, (read, put, _) {
+						stream.chunks((chunk : Bytes) {
+							length = read() + binary.length(chunk)
+							@if(length > limit, oversized(), ())
+							put(length)
+							parts.offer(chunk)
+						})
+					})
+					parts.close()
+					(..taken, kept = #Some((data = binary.concat(queues.drain(parts)), trailers = trailers)))
+				})
+			})
+			// The update has kept the body, so there is one.
+			options.or_panic(arrival.kept).data
+		}
+		close = () {
+			_ = update((arrival) { (..arrival, is_gone = #True()) })
+			()
+		}
+		(#Stream(chunks = chunks, whole = whole), close)
+	})
 }
 
 // upgrade_required returns what a server says to a request for a WebSocket that does not ask for one.
@@ -1883,5 +1219,5 @@ with_whole_body = (response : #Response, content : Body) -> #Response {
 	data = bytes_of(content)
 	content_type = header(response, "content-type") |> options.default_value("")
 	is_text = binary.is_empty(data) || is_textual(content_type)
-	with_body(response, @if(is_text, encoding.from_utf8_lossy(data), data))
+	with_body(response, @if(is_text, decoded_text(data, content_type), data))
 }

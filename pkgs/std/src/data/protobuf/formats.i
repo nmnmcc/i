@@ -20,10 +20,10 @@
 	(#Null, Json) = std/data/json,
 	std/data/math,
 	(#Dictionary, #Enum, #Field, #Message, #Reference, #Registry) = std/data/protobuf/definitions,
+	(bits_of, eight_bytes, four_bytes, tagged, varint) = std/data/protobuf/wire,
 	std/data/schemas,
 	std/data/strings,
 	(catch, raise) = std/failures,
-	(csharp) = std/languages,
 	(#None, #Some, Option) = std/options,
 	(#Error, #Ok, Result) = std/results,
 )
@@ -38,245 +38,36 @@
 // was, which is 0 if there is none. If there can be several, it has all of them.
 #Occurrence = (number = Int, content = Bytes, numbers = Array[Int], contents = Array[Bytes], place = Int)
 
---- csharp pure
-using System;
-using System.Buffers.Binary;
-using System.Collections.Generic;
-using System.Collections.Immutable;
-using System.Globalization;
-using System.IO;
-using System.Linq;
-using System.Runtime.InteropServices;
-using I.Runtime;
+RawField = (Int, Bytes, Array[Int], Array[Bytes], Int)
 
-// ---- Writing ----
-
-private static int Put(Span<byte> target, ulong value)
-{
-    var count = 0;
-    for (; value >= 0x80; value >>= 7) target[count++] = (byte)(value | 0x80);
-    target[count++] = (byte)value;
-    return count;
-}
-
-// A number in groups of seven bits, the lowest first.
-public static Bytes Varint(long value)
-{
-    Span<byte> target = stackalloc byte[10];
-    return Bytes.Own(target[..Put(target, (ulong)value)].ToArray());
-}
-
-public static Bytes FourBytes(long value)
-{
-    var target = new byte[4];
-    BinaryPrimitives.WriteUInt32LittleEndian(target, (uint)value);
-    return Bytes.Own(target);
-}
-
-public static Bytes EightBytes(long value)
-{
-    var target = new byte[8];
-    BinaryPrimitives.WriteInt64LittleEndian(target, value);
-    return Bytes.Own(target);
-}
-
-// A field: its number, the kind of what follows, the length if the kind has one, and the content.
-public static Bytes Tagged(long number, long kind, Bytes content)
-{
-    Span<byte> head = stackalloc byte[20];
-    var count = Put(head, (ulong)(number << 3 | kind));
-    if (kind == 2) count += Put(head[count..], (ulong)content.Length);
-    var target = new byte[count + content.Length];
-    head[..count].CopyTo(target);
-    content.Memory.Span.CopyTo(target.AsSpan(count));
-    return Bytes.Own(target);
-}
-
-public static bool IsZero(Bytes content) => !content.Memory.Span.ContainsAnyExcept((byte)0);
-
-public static long Zigzag(long value) => value << 1 ^ value >> 63;
-
-public static long Unzigzag(long value) => (long)((ulong)value >> 1) ^ -(value & 1);
-
-public static long BitsOf(double value) => BitConverter.DoubleToInt64Bits(value);
-
-public static double RealOf(long bits) => BitConverter.Int64BitsToDouble(bits);
-
-public static long SmallBitsOf(double value) => BitConverter.SingleToUInt32Bits((float)value);
-
-public static double SmallRealOf(long bits) => BitConverter.UInt32BitsToSingle((uint)bits);
-
-public static long Signed(long value) => (int)value;
-
-public static long Unsigned(long value) => (uint)value;
-
-// ---- Reading ----
-
-private ref struct Cursor(ReadOnlySpan<byte> data)
-{
-    private readonly ReadOnlySpan<byte> data = data;
-    public int At;
-
-    public readonly bool Ends => At == data.Length;
-
-    public ulong Varint()
-    {
-        ulong result = 0;
-        for (var shift = 0; shift < 70; shift += 7)
-        {
-            if (At == data.Length) throw new InvalidDataException("The message ends too early.");
-            var part = data[At++];
-            result |= (ulong)(part & 0x7f) << shift;
-            if (part < 0x80) return result;
-        }
-        throw new InvalidDataException("A number is too long.");
-    }
-
-    public ReadOnlySpan<byte> Take(ulong length)
-    {
-        if (length > (ulong)(data.Length - At)) throw new InvalidDataException("The message ends too early.");
-        At += (int)length;
-        return data.Slice(At - (int)length, (int)length);
-    }
-
-    public long Number(int kind) => kind switch
-    {
-        0 => (long)Varint(),
-        1 => BinaryPrimitives.ReadInt64LittleEndian(Take(8)),
-        5 => BinaryPrimitives.ReadUInt32LittleEndian(Take(4)),
-        _ => throw new InvalidDataException("A field has a kind that is not one."),
-    };
-
-    // The number of the next field and its kind.
-    public (long Number, int Kind) Tag()
-    {
-        var tag = Varint();
-        if (tag is < 8 or > uint.MaxValue) throw new InvalidDataException("A field has a number that is not one.");
-        return ((long)(tag >> 3), (int)(tag & 7));
-    }
-
-    // A group is an old form of a message within a message, which ends with a tag.
-    public void SkipGroup(long number, int level)
-    {
-        if (level > 100) throw new InvalidDataException("The message has too many levels.");
-        while (true)
-        {
-            var (inner, kind) = Tag();
-            if (kind == 4)
-            {
-                if (inner != number) throw new InvalidDataException("A group ends that has not begun.");
-                return;
-            }
-            if (kind == 3) SkipGroup(inner, level + 1);
-            else if (kind == 2) Take(Varint());
-            else Number(kind);
-        }
-    }
-}
-
-private struct Collected
-{
-    public long Number;
-    public Bytes? Content;
-    public List<long>? Numbers;
-    public List<Bytes>? Contents;
-    public long Place;
-}
-
-// Looks in a message for the fields with these numbers and kinds, and returns what there is for each: the last number,
-// the last content, and the place of the last one, which is 0 if there is none. Where 'repeated' says so, it also
-// returns all numbers and all contents, and numbers can then be packed in a content. It returns what is wrong with
-// bytes that are no message.
-public static Result<ImmutableArray<Occurrence>, string> Look(
-    Bytes message,
-    ImmutableArray<long> numbers,
-    ImmutableArray<long> kinds,
-    ImmutableArray<bool> repeated)
-{
-    var fields = new Collected[numbers.Length];
-    try
-    {
-        var cursor = new Cursor(message.Memory.Span);
-        while (!cursor.Ends)
-        {
-            var (number, kind) = cursor.Tag();
-            if (kind == 3)
-            {
-                cursor.SkipGroup(number, 1);
-                continue;
-            }
-            var value = kind == 2 ? 0 : cursor.Number(kind);
-            var content = Bytes.Empty;
-            if (kind == 2)
-            {
-                var length = cursor.Take(cursor.Varint()).Length;
-                content = message.Slice(cursor.At - length, length);
-            }
-            var place = numbers.IndexOf(number);
-            if (place < 0) continue;
-            ref var field = ref fields[place];
-            if (kind == kinds[place])
-            {
-                (field.Number, field.Content, field.Place) = (value, content, cursor.At);
-                if (repeated[place] && kind == 2) (field.Contents ??= []).Add(content);
-                else if (repeated[place]) (field.Numbers ??= []).Add(value);
-            }
-            else if (kind == 2 && repeated[place])
-            {
-                field.Place = cursor.At;
-                field.Numbers ??= [];
-                var inner = new Cursor(content.Memory.Span);
-                while (!inner.Ends) field.Numbers.Add(inner.Number((int)kinds[place]));
-            }
-        }
-    }
-    catch (InvalidDataException e)
-    {
-        return new Error<string>(e.Message);
-    }
-    var result = new Occurrence[fields.Length];
-    for (var i = 0; i < fields.Length; i++)
-    {
-        ref var field = ref fields[i];
-        result[i] = new Occurrence(
-            field.Number,
-            field.Content ?? Bytes.Empty,
-            field.Numbers is null ? [] : [.. field.Numbers],
-            field.Contents is null ? [] : [.. field.Contents],
-            field.Place);
-    }
-    return new Ok<ImmutableArray<Occurrence>>(ImmutableCollectionsMarshal.AsImmutableArray(result));
-}
-
-// ---- Moments ----
-
-// The seconds since 1970 and the nanoseconds of a text of RFC 3339.
-public static Option<(long, long)> Moment(string text)
-{
-    var zone = text.EndsWith('Z') || text.EndsWith('z') ? text.Length - 1 : text.LastIndexOfAny(['+', '-']);
-    var point = text.IndexOf('.');
-    var end = point < 0 ? zone : point;
-    if (zone < 19 || end != 19) return new None();
-    var digits = point < 0 ? "" : text[(point + 1)..zone];
-    if (point >= 0 && (digits.Length is 0 or > 9 || digits.Any(digit => !char.IsAsciiDigit(digit)))) return new None();
-    return DateTimeOffset.TryParseExact(
-        text[..19].ToUpperInvariant() + text[zone..].ToUpperInvariant(), "yyyy-MM-dd'T'HH:mm:ssK",
-        CultureInfo.InvariantCulture, DateTimeStyles.None, out var moment)
-        ? new Some<(long, long)>((moment.ToUnixTimeSeconds(), long.Parse(digits.PadRight(9, '0'), CultureInfo.InvariantCulture)))
-        : new None();
-}
-
-// The text of a moment, or '#None' if it is none that a calendar has. The fraction has 3, 6, or 9 digits.
-public static Option<string> TextOfMoment(long seconds, long nanos)
-{
-    if (seconds is < -62135596800 or > 253402300799 || nanos is < 0 or > 999999999) return new None();
-    var whole = DateTimeOffset.FromUnixTimeSeconds(seconds).ToString("yyyy-MM-dd'T'HH:mm:ss", CultureInfo.InvariantCulture);
-    var digits = nanos.ToString("D9", CultureInfo.InvariantCulture);
-    var length = nanos == 0 ? 0 : nanos % 1000000 == 0 ? 3 : nanos % 1000 == 0 ? 6 : 9;
-    return new Some<string>(whole + (length == 0 ? "" : "." + digits[..length]) + "Z");
-}
+--- c pure
+is_zero : (Bytes) -> Bool = i_p_zero_bytes
+zigzag : (Int) -> Int = i_p_zigzag
+unzigzag : (Int) -> Int = i_p_unzigzag
+signed : (Int) -> Int = i_p_as_i32
+unsigned : (Int) -> Int = i_p_as_u32
+real_of : (Int) -> Float = i_p_from_bits
+small_bits_of : (Float) -> Int = i_p_small_bits
+small_real_of : (Int) -> Float = i_p_from_small_bits
+fields_of : (Bytes, Array[Int], Array[Int], Array[Bool]) -> (String, Array[RawField]) = i_p_find_fields
+moment_parts : (String) -> Array[(Int, Int)] = i_p_moment
+moment_text : (Int, Int) -> Array[String] = i_p_moment_text
 
 --- i
+moment = (text : String) -> Option[(Int, Int)] { arrays.first(moment_parts(text)) }
+
+text_of_moment = (seconds : Int, nanos : Int) -> Option[String] { arrays.first(moment_text(seconds, nanos)) }
+
+look = (message : Bytes, numbers : Array[Int], kinds : Array[Int], repeated : Array[Bool]) -> Result[Array[#Occurrence], String] {
+	fields_of(message, numbers, kinds, repeated)
+	|> (("", fields)) {
+		#Ok(arrays.map(fields, ((number, content, numbers, contents, place)) {
+			#Occurrence(number = number, content = content, numbers = numbers, contents = contents, place = place)
+		}))
+	}
+	 & ((reason, _)) { #Error(reason) }
+}
+
 // An #InvalidEncoding says that bytes are no message, or not this one.
 #InvalidEncoding = (message = String)
 

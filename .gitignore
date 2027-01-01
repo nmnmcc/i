@@ -12,14 +12,15 @@ devenv.local.yaml
 # Claude Code local settings
 .claude/settings.local.json
 
-# .NET
+# Compiler and program outputs
 bin/
 obj/
-TestResults/
+__pycache__/
 
-# i build output
 out/
 publish/
 node_modules/
 
 /playground/
+
+/dist/

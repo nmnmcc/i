@@ -1,5 +1,2 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 name = "mysql"
-
-[dependencies]
-MySqlConnector = "^3.0.0"

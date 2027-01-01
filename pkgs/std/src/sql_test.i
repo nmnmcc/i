@@ -14,7 +14,6 @@
 	std/data/schemas,
 	std/data/strings,
 	(catch, raise) = std/failures,
-	(csharp) = std/languages,
 	(#None, #Some) = std/options,
 	(#Error, #Ok) = std/results,
 	(#Sql) = std/sql,
@@ -58,21 +57,12 @@
 	sqlite_does_what_every_driver_does,
 )
 
---- csharp
-using System.IO;
-
-public static string MakeDirectory() => Directory.CreateTempSubdirectory("i-test-").FullName.Replace('\\', '/');
-
-public static void RemoveDirectory(string path) => Directory.Delete(path, true);
-
---- i
 // Runs 'body' with the real file system and the path of a file that is not there yet.
 on_disk = [E](
 	body : (String) <- (#Fail[E], #Files, #Clock, #Console, #Random, #Foreign, testing.#Test) -> (),
 ) <- (_ : testing.#Test, _ : #Foreign) -> () {
-	testing.real(() {
-		directory = make_directory()
-		scopes.ensure(() { body(directory <> "/a.db") }, () { remove_directory(directory) })
+	testing.real(() <- (files : #Files) {
+		scopes.run(() { body(files.temporary_directory("i-test-") <> "/a.db") })
 	})
 }
 

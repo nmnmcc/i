@@ -22,7 +22,6 @@
 	std/data/schemas,
 	std/data/strings,
 	(catch) = std/failures,
-	(csharp) = std/languages,
 	(#None, #Some, Option) = std/options,
 	(#Error, #Ok) = std/results,
 	std/system/commands,
@@ -41,23 +40,8 @@
 	store,
 )
 
---- csharp pure
-using System;
-using System.Security.Cryptography;
-using System.Threading.Tasks;
-using I.Runtime;
-
-// Identifies the bytes that 'parts' passes to its argument.
-public static async ValueTask<string> Digest(Func<Func<Bytes, ValueTask>, ValueTask> parts)
-{
-    using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-    await parts(part =>
-    {
-        hash.AppendData(part.Memory.Span);
-        return ValueTask.CompletedTask;
-    });
-    return Convert.ToHexString(hash.GetHashAndReset(), 0, 16);
-}
+--- c pure
+digest : [N](((Bytes) -> ()) <- (..N) -> ()) <- (..N) -> String = i_p_digest
 
 --- i
 // What a file of the project holds, whether there is one, which names a directory has, and what is known of a path.

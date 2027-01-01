@@ -8,7 +8,6 @@
 
 (
 	(if) = std/core,
-	(csharp) = std/languages,
 )
 
 (
@@ -79,11 +78,9 @@ each = [A, N](option : Option[A], action : (A) <- (..N) -> ()) -> () {
 	option |> (#Some(value)) { action(value) } & (#None()) { () }
 }
 
---- csharp pure
-using System.Collections.Immutable;
+--- c pure
+items : [A](..A) -> Array[A] = i_p_set_values
 
-// 'arrays.of', which this module cannot import: 'std/collections/arrays' imports it.
-public static ImmutableArray<A> Items<A>(params ImmutableArray<A> items) => items;
 --- i
 
 // to_array returns an array with the value, or an empty array.

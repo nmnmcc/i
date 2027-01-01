@@ -1,6 +1,4 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Jobs run in the shell of 'devenv.nix', in which i is developed. Nix does not run on Windows, so the job for Windows
-# takes the .NET SDK from an action of its own.
 name: CI
 on:
   push:
@@ -9,22 +7,7 @@ on:
 permissions:
   contents: read
 jobs:
-  test:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - uses: ./.github/actions/devenv
-      - run: devenv shell -- dotnet test
-  test-windows:
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-dotnet@v6
-        with:
-          dotnet-version: 11.0.x
-          dotnet-quality: preview
-      - run: dotnet test
-  # The release of every platform, installed and used.
+  # The complete test suite runs against each installed archive.
   package:
     uses: ./.github/workflows/package.yml
   # i for Nix on each system that it supports: the flake, a program that it builds, and the devenv module.
@@ -76,12 +59,15 @@ jobs:
       I_MARIADB: mysql://tester:secret@127.0.0.1:3307/test
     steps:
       - uses: actions/checkout@v7
-      - uses: ./.github/actions/devenv
-      - run: devenv shell -- i test pkgs/postgresql
-      - run: devenv shell -- i test pkgs/mysql
-      # The example does the same with each server as with a database in memory.
-      - shell: devenv shell -- bash -e {0}
-        run: |
+      - run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y clang pkg-config libpq-dev libmariadb-dev
+          make -sj4
+          echo "$PWD/bin" >> "$GITHUB_PATH"
+      - run: i test pkgs/std --release --fresh
+      - run: i test pkgs/postgresql --fresh --timeout 60
+      - run: i test pkgs/mysql --fresh --timeout 60
+      - run: |
           for url in "$I_POSTGRESQL" "$I_MYSQL" "$I_MARIADB"; do
             i run examples/club -- "$url" | diff - examples/club/expected.out
           done

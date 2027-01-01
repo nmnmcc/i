@@ -1,8 +1,8 @@
 # Design decisions
 
-The [specification](SPEC.md) says what i does, and [`src`](src/README.md) explains how. This document says why, and what
-was decided against, so that a question that has an answer is not opened again by accident. A decision can change: then
-change this document together with the rule.
+The [specification](SPEC.md) says what i does. The [compiler](compiler) and [runtime](runtime) guides explain how.
+This document records the reasons for each choice and the alternatives considered. When a decision changes,
+update this document together with the rule.
 
 ## The language
 
@@ -32,12 +32,11 @@ always ends, and computation while a program compiles belongs to `@`.
 that are written for it, so what a program means does not depend on what the compiler infers later. Decided against: a
 separate kind of definition for macros.
 
-**A language is a function.** A region is the call `@name("argument", "text")`, so i has no list of languages, no
-interface for plug-ins, and no difference between a foreign language and its own. The places that a language gives to its
-syntax are all that an editor needs to explain names, complete them, and rename them. What the compiler can do becomes a
-function of `#Compiler`, and moves into i one function at a time. Decided against: declarations that bind members of
-.NET, which were an exception that mostly the standard library used, and an option of the command line that loads
-languages.
+**A language is a function.** The compiler expands a user-defined region by calling
+`@name("argument", "text")`. The result is i syntax, with locations that the editor can follow.
+The two built-in dividers delimit i definitions and C signatures. A language can generate a C signature through
+`#Compiler.compile`. This keeps the parser for the C implementation in Clang and the compiler independent of
+plug-ins, a registry of languages, and their runtimes.
 
 **A provided service answers only what its type says.** `..N` can hold another `#Fail` than the listed one, so a
 function cannot provide `#Fail`, or another service with type arguments, around a call that needs both. It states that
@@ -92,17 +91,15 @@ task that is to fail without a word catches its failures itself. Decided against
 hides the line until somebody looks for it; reporting when the scope ends, which a server reaches only when it stops; and
 reporting when the garbage collector finds the handle, which an idle program may never do.
 
-**Waiting and computing have no syntax.** The compiler finds the functions that can wait. One that waits holds no
-thread, one that computes does not stop others, and a task ends with the scope that started it. A cancelled computation
-stops at the next call of a function that can call itself, and the loops of `std` check as well. Decided against: two
-kinds of functions, as `async` makes them; leaving it to the program to interrupt a long computation; and a check
-wherever .NET calls a function of i, because code that does so in a `finally`, as `std/concurrency/pools` does to return
-a connection, would be left half done.
+**Waiting and computing have the same syntax.** A task keeps its own stack. A queue or a socket suspends
+the stack until progress is possible. Generated calls and long loops in the runtime give other tasks a turn and
+observe cancellation. A scope waits for cleanups before it returns. This is why a cancelled pool borrower can
+return its permit even when the caller has already stopped waiting.
 
 **Running a program is a service, and ending it ends what it has started.** `#Commands` is given by `main`, so the type of
 a function shows whether it starts programs, and a test gives it values of its own. Arguments are passed as they are,
 without a shell, and a name is looked for in `PATH` only, as Go has done since 1.19, because a file of the current
-directory could stand in for a program. On systems other than Windows, a program whose input and output come to the
+directory could stand in for a program. A program whose input and output come to the
 program gets a group of its own, which is signalled when it is cancelled or its scope ends, as
 [Effect](https://github.com/Effect-TS/effect) does, so a shell script does not leave its `sleep` behind; the signals of
 the terminal are passed on to these groups. Such a program has no terminal to ask for a password, and `status` gives it
@@ -147,11 +144,9 @@ in the database up to which time it has added jobs under each name, which it ask
 and only the program that moves that time adds the job, so no leader has to be chosen. Decided against: a scheduler that
 runs in one of the programs, which needs an election.
 
-**Spans and measurements are a service of their own, recorded with the diagnostics of .NET,** whose sources and meters
-are what tools such as `dotnet-counters` and the SDK of OpenTelemetry read, and whose HTTP client and server already
-carry a trace from one program to the next. So `std` needs no package of NuGet, and the package `otel` sends them with
-the SDK. Decided against: an exporter of our own, and telemetry as a part of `#Log`, which would make every log keep
-spans.
+**Spans and measurements are a service.** A test can capture them. A server can pass a trace across an
+HTTP request. The `otel` package serializes them as OTLP and sends them using the ordinary HTTP client.
+Keeping export in the package lets the program choose a collector without putting a network client in every log.
 
 **A session is a name in a cookie and data in a store,** so that a server can end it at once, as when somebody signs out
 or changes a password. The store knows only a digest of the name, and what the handler changes is written when it has
@@ -159,9 +154,8 @@ returned, as the session manager `scs` of Go does. Decided against: keeping the 
 the `id-cookie` of Racket does, which a server cannot take back before it expires; `jose` does that for those who want
 it.
 
-**The HTTP client keeps no cookies,** as the client of Go keeps none until it is given a jar. A server that calls
-another service would otherwise send the cookies that it has received for one user with the requests of another. Decided
-against: the cookie container of .NET, which all requests of a program share.
+**The HTTP client keeps no cookies.** As in Go, a program chooses when to store and resend a cookie.
+A server that makes requests for several users must keep their state separate.
 
 **A procedure says that it needs an authenticated caller, and what answers it has to find out who calls.** The
 protocols over HTTP give the handlers the headers of the request as `#Caller`; on standard input and the command line,
@@ -169,52 +163,56 @@ where there are none, the program provides it. A server cannot answer such a pro
 check cannot open it, and the OpenAPI document lists what needs a token. As with the middleware of Effect, the contract
 says it and the server implements it. Decided against: authentication that each protocol does differently.
 
-**Signed tokens are the package `jose`,** on the library that Microsoft maintains for them, because the standard library
-depends on no package of NuGet and the checks of tokens are easy to get wrong. The key decides the algorithm, so that a
-token cannot choose one, and the time is that of `#Clock`. Decided against: our own signatures and checks on the
-cryptography of .NET.
-
-**A password is hashed with PBKDF2** and HMAC-SHA-256, with as many iterations as OWASP asks for, in the format of the
-Password Hashing Competition, which names the method and the iterations. Decided against: Argon2id, which OWASP prefers
-but .NET does not have, so that every program that hashes would need a package of NuGet.
+**Signed tokens belong in `jose`.** The key selects the algorithm and `#Clock` supplies the time. The
+package calls OpenSSL for signatures. The standard library uses CommonCrypto on macOS and OpenSSL on Linux
+for PBKDF2 with HMAC-SHA-256. This keeps the cryptographic primitives in maintained implementations.
 
 **A decimal is a type of the library whose parts order as the numbers do:** its sign, the power of its first digit, and
 its digits, with those of a negative number complemented. So `==`, `compare`, sorting, and maps work on it without a
 special case, and the language has no new kind of value. Decided against: a built-in type, which needs literals and
-operators of its own, and `System.Decimal`, which holds 28 digits where a database holds more.
+operators of its own. The native implementation uses mpdecimal.
 
-## .NET
+## Native code
 
-**Both sides share a value, and the one that wants to change it makes a copy.** The type in the signature says which it
-is: `ImmutableArray<T>` or `T[]`. Decided against: a copy each time that a value crosses, and a rule that a region must
-not write to what it receives, which nothing checks.
+**Decide as much as possible before the program starts.** A known call has an entry point and an argument
+layout. A known label has a field offset. A service has a slot. The compiler computes those facts once,
+emits constant tables for shapes, capture-free functions and initial services, and leaves a lookup only where
+the value decides the answer. Calls to the program host and the expansion host follow the same argument
+layout rules as other direct calls. Code for a match checks only the alternatives that can still fail. Moving
+a check out of the program needs a proof in the type checker and a test of the generated code.
 
-**A value has the form that .NET has for it.** A union with a name is a `union` of C#, a set without labels is a tuple,
-and a nominal type is a struct, so a region returns an `Option`, and a `switch` that forgets a case is an error. A struct
-writes itself as i source does, as a record of C# writes its fields. Decided
-against: a pair of functions as parameters, one for each outcome. A function is a parameter only where it runs during the
-call, such as one that takes each part of a file.
+**Keep constants out of the frame.** The emitter distinguishes a constant from a slot whose contents must
+be moved or released. A field at a known offset in a constant set is itself constant. Referring to such a
+value from a nested function adds no capture. An initializer that can perform work or fail still runs in
+the order of the source.
 
-**MSBuild builds, and NuGet restores.** `i.toml` describes a project, and the file for MSBuild is generated from it. The
-.NET SDK is required, and i does not install it. Decided against: a build system of our own.
+**Follow service reads through callbacks.** A provider that only constructs data and functions can be
+left out when no reachable branch reads the service. A read can itself make another provider reachable.
+Calls that may do work or fail still run in source order, even when the service goes unused. Coverage
+builds retain the original computations so they can report every statement.
 
-**A defect of .NET is repaired in .NET.** The compiler has no code that avoids one, such as the division of a method that
-Native AOT cannot compile. The [known limits](ROADMAP.md#known-limits) say what the defect prevents, with a link to its
-report.
+**The target is C.** Clang provides machine code, object formats, debugging information and guaranteed tail
+calls. The implementation uses C and i. An application needs no managed runtime, intermediate language,
+reflection, C++ runtime or runtime code generator. This decision also removes the old managed foreign regions
+and their package ecosystem. A package can provide the same C declarations as the standard library.
+
+**Use the same representation on both sides.** An i value fits in a word. Small integers fit directly and a
+pointer names a reference-counted object. A C function takes ownership of its arguments, borrows the service
+environment and returns one owned result. Sets retain their layout even when their type has no name. The
+compiler emits a prototype for each external function so the C compiler checks its definition.
+
+**Link the parts that are used.** Static archives let the linker leave unused objects behind. On musl a program
+with no external libraries can include libc as well. On glibc a program that can use system name services
+keeps the host libc, so that its resolver and the installed modules agree. On macOS the operating system
+provides libSystem. See the [runtime](runtime/README.md) for the resulting dependencies.
 
 ## Packages from elsewhere
 
 The [package manager](tools/pm) takes its ideas from those of npm, Go, and Nix.
 
-**All dependencies are in one table**, `[dependencies]`, and each says where it comes from: a version is a NuGet
-package, which needs nothing more, as the registry of npm does not; `git`, `path`, `toolchain`, and `assembly` name
-the other sources. Decided against: a table for each source, which would make the place of a dependency, and not what
-it says, its meaning.
-
-**A package of i comes from a git repository, which its address names.** There is no registry: Go and Nix take code
-from where it is developed, and a registry such as that of npm needs hosting, accounts, and rules for names. NuGet
-remains the home of the libraries of .NET. Decided against: a registry of our own, and sources of i in NuGet packages,
-which are snapshots with versions of their own.
+**All dependencies are in one table.** An entry in `[dependencies]` identifies a Git repository, a directory
+or a toolchain package. The project needs no registry account. The address of the repository suffices to fetch a
+package, and the lock file names a commit and a hash of its contents.
 
 **The name in a manifest is how a package is imported, and the address is where it comes from.** A build has one
 package of each name, because module paths start with it, so two addresses for one name are an error, which the program
@@ -233,10 +231,8 @@ records as long as it is in the ranges, and its commit even where the tag has mo
 never changes `i.toml` or `i.lock`: it downloads what the lock records, and says to run `i lock` when the manifest asks
 for something else.
 
-**`i add` writes what npm would, and a change that cannot be locked changes nothing.** A package without a version gets
-`^` and its newest release, and a repository without releases its latest commit. NuGet takes the oldest version that a
-range takes, so for NuGet `i add` and `i update` start a range at the newest version in it, without moving its end.
-`i update` leaves the ranges of git repositories alone, because the lock records their versions.
+**A change that cannot be locked changes nothing.** `i add` records a compatible range for a repository
+with releases and a commit for one without them. `i update` changes the locked versions within those ranges.
 
 **The lock file names each commit and the hash of its files.** A tag can be moved, so the commit and the hash say what
 is built, and a download whose hash differs is refused. Only the lock of the program counts. There is no checksum
@@ -247,29 +243,19 @@ checked, and renamed into place, so processes need no locks, and its files are r
 cache takes an absolute path, as `GOMODCACHE` does, because programs that start each other run in different
 directories.
 
-**A package is the files of its directory**, as git stores them, without symbolic links and submodules. It can depend
-by path only on packages in its directory, which are a part of it, and name assemblies only there. Paths that differ only
-in case, or that Windows cannot hold, are refused, so that a package unpacks everywhere, as the modules of Go do.
+**A package consists of the files in its directory.** The package manager rejects symbolic links, submodules,
+names that differ only in case, and paths that cannot be represented on all supported filesystems. Path dependencies
+of a downloaded package must remain inside the package.
 
-**Building runs the code of dependencies, so a dependency is trusted like the program.** Calls of `@` and foreign
-regions that are marked `pure` run while a program compiles, and a NuGet package can add targets that MSBuild runs, as
-build scripts do in Cargo. What runs is what `i.lock` records, and no package runs a script when it is installed. A call
-of `@` in a package of a repository reads only the files of that package, so that what a build reads is what the lock
-records; this is not a sandbox, as a foreign region can do anything that .NET can.
-Decided against: approving each dependency that runs code while it compiles, as npm does for install scripts, which a
-NuGet package could get around.
+**Building runs code from dependencies.** A compile-time call can invoke a C function declared `pure`.
+The compiler checks the service requirements of the i code. It trusts the C implementation. A separate process
+isolates compiler state and makes cancellation possible. It provides no sandbox. The editor therefore requires a
+trusted workspace before it starts the language server.
 
-**NuGet restores NuGet packages.** `i add` takes them from the sources of `nuget.config`, and their lock file is that of
-NuGet, `packages.lock.json`, which holds the hash of each package. `i lock`, `i add`, `i remove`, and `i update` write
-it; a build restores what it records, and says to run `i lock` where `i.toml` asks for something else. A program has one
-version of each package, so the range that MSBuild receives is the one that all ranges have in common, from which NuGet
-takes the lowest version, as it does for what packages depend on. Decided against: a reference for each request, which
-MSBuild accepts with a warning and then takes the lowest of.
-
-**The package manager is written in i.** It is the first large program in i, so that what the language and its library
-lack is found there first. The compiler only reads: the manifests, `i.lock`, and the cache, never the network. The
-command line runs the package manager to change the lock or to fill the cache. Decided against: writing it in F# inside
-the command line, which would need no build step of its own, but would show nothing about i.
+**The package manager is written in i.** The native compiler builds it from the bundled packages. The
+compiler asks the package manager for the graph of sources, so there is one implementation of version ranges,
+resolution and the lock format. An ordinary build can fetch a missing locked package. Changing versions requires
+a package command.
 
 ## The toolchain
 
@@ -277,14 +263,9 @@ the command line, which would need no build step of its own, but would show noth
 that does not end cannot stop the language server. The compiler of the command line waits as long as it takes, because a
 slow machine is no reason to fail a build, and Ctrl+C ends it.
 
-**One command installs the toolchain into the home directory**, as that of Claude Code does. A release on GitHub has an
-archive for each platform, compiled ahead of time (ReadyToRun); `install.sh` and `install.ps1` check it against its
-checksum and put it in `~/.i/versions`, and `i upgrade` runs the installer of the latest release, so that files are put
-in place in one way. A program needs the .NET SDK, which the user installs: the installer links it to `~/.i/dotnet`,
-where the command looks first, and without one it stops and names the download page of Microsoft. Decided against:
-installing an SDK for `i`, a second copy that nothing keeps up to date; a .NET tool from NuGet, which needs an account
-at NuGet.org to publish and `dotnet tool` to upgrade; packages of systems, such as of Homebrew or apt, each of which
-would be one more to keep; and a self-contained executable, which would carry a second copy of .NET.
+**The installer tests a release before selecting it.** It checks the archive digest, compiles and runs a
+project, then points `~/.i/versions/current` at the new version. It keeps the previous one because an editor
+may still use it. `i upgrade` calls the same installer.
 
 **There is one layout.** Like `gofmt`, `i fmt` has no options, and the compiler accepts source with another layout: the
 editor and continuous integration do the rest. Where one layout can be chosen, the formatter chooses it, such as one

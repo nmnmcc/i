@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
-# Builds a project of i into a program. The packages that it depends on, from git repositories and NuGet, are fetched by
+# Builds a project of i into a program. A project's Git dependencies are fetched by
 # a derivation of their own, whose hash is 'depsHash', as 'vendorHash' of 'buildGoModule' is:
 #
 #     i.buildProgram {
@@ -12,13 +12,9 @@
 {
   lib,
   stdenvNoCC,
-  makeWrapper,
   cacert,
   gitMinimal,
-  dotnetCorePackages,
-  icu,
-  sqlite,
-  tzdata,
+  pkg-config,
   i,
 }:
 
@@ -26,7 +22,7 @@
   pname,
   version,
   src,
-  depsHash,
+  depsHash ? null,
   # The directory of the project in 'src'.
   projectRoot ? ".",
   meta ? { },
@@ -35,13 +31,9 @@
 }@args:
 
 let
-  runtime = dotnetCorePackages.aspnetcore_11_0;
-
-  # MSBuild reads properties from the environment. NuGet asks its sources for known vulnerabilities, which a sandbox
-  # cannot reach.
   environment = ''
     export HOME=$TMPDIR/home
-    export NuGetAudit=false
+    export I_CACHE=off
     mkdir -p "$HOME"
   '';
 
@@ -50,7 +42,6 @@ let
   decisive = [
     "i.toml"
     "i.lock"
-    "packages.lock.json"
   ];
 
   dependencies = stdenvNoCC.mkDerivation {
@@ -68,8 +59,8 @@ let
     buildPhase = ''
       runHook preBuild
       ${environment}
-      export I_PACKAGES=$out/git NUGET_PACKAGES=$out/nuget
-      mkdir -p "$out/git" "$out/nuget" "$out/decisive"
+      export I_PACKAGES=$out/git
+      mkdir -p "$out/git" "$out/decisive"
       i fetch ${lib.escapeShellArg projectRoot}
       for file in ${toString decisive}; do
         if [ -f ${lib.escapeShellArg projectRoot}/$file ]; then cp ${lib.escapeShellArg projectRoot}/$file "$out/decisive/"; fi
@@ -96,7 +87,7 @@ stdenvNoCC.mkDerivation (
   // {
     nativeBuildInputs = nativeBuildInputs ++ [
       i
-      makeWrapper
+      pkg-config
     ];
 
     dontConfigure = args.dontConfigure or true;
@@ -114,13 +105,12 @@ stdenvNoCC.mkDerivation (
             fi
           done
           cp -r --no-preserve=mode ${dependencies}/git "$TMPDIR/git"
-          cp -r --no-preserve=mode ${dependencies}/nuget "$TMPDIR/nuget"
-          export I_PACKAGES=$TMPDIR/git NUGET_PACKAGES=$TMPDIR/nuget
+          export I_PACKAGES=$TMPDIR/git
         ''}
         i build ${lib.escapeShellArg projectRoot} --release -o "$TMPDIR/program" || {
           ${lib.optionalString (depsHash == null) ''
-            if grep -q '^\[dependencies\]' ${lib.escapeShellArg projectRoot}/i.toml; then
-              echo "hint: the project has dependencies, so set depsHash, to lib.fakeHash at first." >&2
+            if grep -q 'git *=' ${lib.escapeShellArg projectRoot}/i.toml; then
+              echo "hint: the project has Git dependencies, so set depsHash, to lib.fakeHash at first." >&2
             fi
           ''}
           exit 1
@@ -131,22 +121,8 @@ stdenvNoCC.mkDerivation (
     installPhase =
       args.installPhase or ''
         runHook preInstall
-        mkdir -p "$out/lib/$pname" "$out/bin"
-        cp -r "$TMPDIR/program/." "$out/lib/$pname/"
-        # The assembly of the program is the one that says which runtime it runs on. It is named as the project is.
-        for configuration in "$out/lib/$pname"/*.runtimeconfig.json; do
-          name=$(basename "$configuration" .runtimeconfig.json)
-          rm -f "$out/lib/$pname/$name"
-          makeWrapper ${runtime}/bin/dotnet "$out/bin/$name" \
-            --add-flags "$out/lib/$pname/$name.dll" \
-            --set DOTNET_ROOT ${runtime}/share/dotnet \
-            --suffix LD_LIBRARY_PATH : ${
-              lib.makeLibraryPath [
-                sqlite
-                icu
-              ]
-            } ${lib.optionalString stdenvNoCC.hostPlatform.isLinux "--set-default TZDIR ${tzdata}/share/zoneinfo"}
-        done
+        mkdir -p "$out/bin"
+        install -m755 "$TMPDIR/program/"* "$out/bin/"
         runHook postInstall
       '';
 

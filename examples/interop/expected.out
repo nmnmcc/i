@@ -2,7 +2,7 @@
 INTEROP
 a+b+ccc
 (#Some("ccc"), #None(), arrays.of("b", "ccc", "a"))
-Hello, .NET
+Hello, i
 disposed
 (40, 6, 100)
 HELLO, I!

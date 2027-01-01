@@ -9,9 +9,9 @@
 //     main = () { print("Hello") } // 'run' provides the console that 'print' needs
 
 (
+	(show) = std/core,
 	(Bytes) = std/data/bytes,
 	(catch, raise) = std/failures,
-	(csharp) = std/languages,
 	(#Error, #Ok) = std/results,
 	(#Clock) = std/system/clock,
 	(#Commands) = std/system/commands,
@@ -30,78 +30,33 @@
 	expand,
 )
 
---- csharp
-using System;
-using System.Runtime.InteropServices;
-using System.Threading;
-using System.Threading.Tasks;
-using I.Runtime;
-
-// Runs the program. Ctrl+C or a signal to terminate cancels it, so that it cleans up, and gives it the status that is
-// usual for this. Who asks a second time does not want to wait, and ends the program at once.
-public static async ValueTask<long> Stoppable(Func<ValueTask<long>> body)
-{
-    var main = Fiber.Current;
-    long status = 0;
-    void Stop(PosixSignalContext context)
-    {
-        var usual = context.Signal == PosixSignal.SIGINT ? 130 : 143;
-        if (Interlocked.CompareExchange(ref status, usual, 0) != 0) return;
-        context.Cancel = true;
-        main.Cancel();
-    }
-    using var interrupt = PosixSignalRegistration.Create(PosixSignal.SIGINT, Stop);
-    using var terminate = PosixSignalRegistration.Create(PosixSignal.SIGTERM, Stop);
-    try
-    {
-        return await body();
-    }
-    catch (OperationCanceledException) when (Interlocked.Read(ref status) != 0)
-    {
-        return status;
-    }
-}
-
-// The text of a failure that nothing handled: a string is shown as it is, and another value as i source text.
-public static string Describe<E>(E failure) => failure as string ?? global::I.Runtime.Runtime.Show(failure);
-
---- i
-// #Network is the permission to reach other computers, which only 'main' receives from here. 'http.live' and 'server'
-// need it, so the type of a function shows whether it can use the network.
+// #Network is the permission to open network connections.
 #Network = ()
 
-// run runs 'main' with the services of the real world, and returns the exit status. A failure that nothing handled is
-// written to standard error, and the status is then 1. Ctrl+C or a signal to terminate cancels 'main', so that it
-// cleans up.
+describe : (Any) -> String = (message : String) { message } & (other) { show(other) }
+
+// run provides the services of the process. A failure that reaches it sets the exit status to 1.
 run = [E](
-	main : () <- (#Console, #Files, #Clock, #Random, #Process, #Commands, #Log, #Telemetry, #Network, #Foreign, #Fail[E]) -> () | Int,
+	main : () <- (#Console, #Clock, #Random, #Process, #Files, #Commands, #Log, #Telemetry, #Network, #Foreign, #Fail[E]) -> () | Int,
 ) <- (foreign : #Foreign) -> Int {
 	(output, arguments) = (console.live(), process.live())
-	messages = log.live() <- (output, arguments)
-	stoppable(() -> Int {
-		catch(() <- (fail : #Fail[E]) {
-			(disk, timer, chance) = (files.live(), clock.live(), random.live())
-			(runner, recorded, network) = (commands.live(), telemetry.live(), #Network())
-			main() <- (output, disk, timer, chance, arguments, runner, messages, recorded, network, foreign, fail)
-		})
-		|> (#Ok(status : Int)) { status }
-		 & (#Ok(_)) { 0 }
-		 & (#Error(failure)) {
-			print_error("error: " <> describe(failure)) <- (output)
-			1
-		 }
+
+	catch(() <- (fail : #Fail[E]) {
+		report = log.live() <- (output, arguments)
+		main() <- (output, clock.live(), random.live(), arguments, files.live(), commands.live(), report, telemetry.live(), #Network(), foreign, fail)
 	})
+	|> (#Ok(status : Int)) { status }
+	 & (#Ok(_)) { 0 }
+	 & (#Error(failure)) {
+		print_error("error: " <> describe(failure)) <- (output)
+		1
+	 }
 }
 
-// expand makes 'call' while a program compiles. It can read the files of the computer, and a relative path starts at
-// 'directory'. 'action' is called with each path before it is read, because what is there is now a part of the program.
-// A failure that 'call' raises stops the program.
-expand = [A, E](
-	directory : String,
-	action    : (String) -> (),
-	call      : () <- (#Files, #Fail[E]) -> A,
-) <- (_ : #Foreign) -> A {
-	catch(() <- (fail : #Fail[E]) { call() <- (read_only(files.live(), directory, action), fail) })
+// expand supplies only the read-only file service and a handler for failures.
+expand = [A, E](call : () <- (#Files, #Fail[E], #Compiler) -> A) <- (_ : #Foreign) -> A {
+	compiler = #Compiler(parse = parse, at = at, compile = compile)
+	catch(() <- (fail : #Fail[E]) { call() <- (read_only(files.live(), ".", note_read), fail, compiler) })
 	|> (#Ok(value)) { value }
 	 & (#Error(failure)) { panic(describe(failure)) }
 }
@@ -135,3 +90,9 @@ read_only = (files : #Files, directory : String, note : (String) -> ()) -> #File
 		watch               = refuse,
 	)
 }
+
+--- c pure
+note_read : (String) -> () = i_compiler_note
+parse : (text : String, line : Int, column : Int) -> #Syntax = i_compiler_parse
+at : (syntax : #Syntax, line : Int, column : Int) -> #Syntax = i_compiler_at
+compile : (language : String, options : String, text : String) -> #Syntax = i_compiler_compile

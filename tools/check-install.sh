@@ -1,48 +1,46 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-3.0-or-later
-#
-# Installs i from a mirror of 'tools/mirror.sh' as a user does, on Linux or macOS, and uses it: runs an example, adds a
-# NuGet package, and upgrades to the made-up next release and back. Without a 'dotnet' on the PATH, it checks first that
-# the installer stops, and installs the .NET SDK. It installs into the home directory, so run it on a machine that is
-# thrown away.
-#
-#     tools/check-install.sh <mirror> <repository>
-
-set -euxo pipefail
+# Exercise installation, upgrades and failure recovery under a temporary home.
+set -euo pipefail
 
 mirror=$1
-repository=$2
-# The mirror can still be starting.
-version=$(curl -fsSL --retry 30 --retry-delay 1 --retry-connrefused "$mirror/latest/download/VERSION")
-
-if ! command -v dotnet >/dev/null; then
-    # Without the .NET SDK, the installer installs nothing, and says where to get it.
-    if said=$(curl -fsSL "$mirror/latest/download/install.sh" | I_RELEASE_URL=$mirror bash 2>&1); then
-        exit 1
-    fi
-    [[ $said == *https://dotnet.microsoft.com/download/dotnet/11.0* ]]
-    [ ! -e "$HOME/.i" ]
-    # One way that a user can get it: into ~/.dotnet, which the installer finds although it is not on the PATH.
-    curl -fsSL https://dot.net/v1/dotnet-install.sh | bash -s -- --channel 11.0
-fi
-
-curl -fsSL "$mirror/latest/download/install.sh" | I_RELEASE_URL=$mirror bash
-export PATH=$HOME/.local/bin:$PATH
-[[ $(i --version) == "$version"* ]]
-
+repository=$(cd "$2" && pwd)
+version=$(curl -fsSL "$mirror/latest/download/VERSION")
 work=$(mktemp -d)
-cp -R "$repository/examples/tour" "$work/tour"
-i run "$work/tour" | diff - "$repository/examples/tour/expected.out"
+trap 'rm -rf "$work"' EXIT
+export HOME="$work/test user's home"
+export I_CACHE="$work/cache" I_PACKAGES="$work/packages"
+unset I_HOME I_LEAKS
+mkdir -p "$HOME"
+installer=$mirror/latest/download/install.sh
+curl -fsSL "$installer" | I_RELEASE_URL=$mirror bash
+export PATH=$HOME/.local/bin:$PATH
+[ "$(command -v i)" = "$HOME/.local/bin/i" ]
+[ "$(i --version)" = "$version" ]
 
-mkdir -p "$work/app/src"
+i run "$repository/examples/tour" | diff - "$repository/examples/tour/expected.out"
+mkdir -p "$work/app/src" "$work/lib/src"
 printf 'name = "app"\n' >"$work/app/i.toml"
-printf 'main = () { print("ok") }\n' >"$work/app/src/main.i"
+printf 'name = "lib"\n' >"$work/lib/i.toml"
+printf '(message)\nmessage = () { "ok" }\n' >"$work/lib/src/lib.i"
+printf '(lib/lib)\nmain = () { print(lib.message()) }\n' >"$work/app/src/main.i"
 cd "$work/app"
-i add Newtonsoft.Json
+i add ../lib jose
+i lock
 [ "$(i run .)" = ok ]
+i publish . -o "$work/program"
+[ "$("$work/program/app")" = ok ]
+
+# A compiler that cannot link a program must leave the current release intact.
+if curl -fsSL "$installer" | CC=false I_RELEASE_URL=$mirror/next bash >"$work/log" 2>&1; then
+    exit 1
+fi
+grep -q 'cannot build and run' "$work/log"
+[ "$(cat "$HOME/.i/versions/current/VERSION")" = "$version" ]
 
 I_RELEASE_URL=$mirror/next i upgrade
 [ "$(cat "$HOME/.i/versions/current/VERSION")" = 99.0.0 ]
 I_RELEASE_URL=$mirror/next i upgrade "$version"
 [ "$(cat "$HOME/.i/versions/current/VERSION")" = "$version" ]
 [ "$(i run .)" = ok ]
+echo "Installed, compiled, published, upgraded and restored i $version."

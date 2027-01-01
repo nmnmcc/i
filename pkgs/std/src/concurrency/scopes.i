@@ -14,7 +14,6 @@
 
 (
 	(catch) = std/failures,
-	(csharp) = std/languages,
 	(#Ok) = std/results,
 )
 
@@ -28,174 +27,12 @@
 	cancellable,
 )
 
---- csharp pure
-using System;
-using System.Collections.Generic;
-using System.Runtime.ExceptionServices;
-using System.Threading.Tasks;
-using I.Runtime;
-
-public static async ValueTask<R> Protect<R>(Func<ValueTask<R>> body, Func<ValueTask> cleanup)
-{
-    R result;
-    try
-    {
-        result = await body();
-    }
-    catch (Exception e)
-    {
-        try
-        {
-            await Clean(cleanup);
-        }
-        catch (Exception other)
-        {
-            if (Runtime.Worse(e, other) == other) throw;
-        }
-        throw;
-    }
-    await Clean(cleanup);
-    // Whoever cancelled the task meanwhile does not want the result any more.
-    Fiber.Current.ThrowIfCancelled();
-    return result;
-}
-
-public static async ValueTask<R> Shield<R>(Func<ValueTask<R>> body)
-{
-    var result = await With(true, Fiber.Current.Shielded, body);
-    Fiber.Current.ThrowIfCancelled();
-    return result;
-}
-
-public static async ValueTask<R> Unshield<R>(Func<ValueTask<R>> body)
-{
-    var task = Fiber.Current;
-    return await With(task.WasShielded, task.WasShielded, () =>
-    {
-        task.ThrowIfCancelled();
-        return body();
-    });
-}
-
-private static ValueTask<int> Clean(Func<ValueTask> cleanup) => With(true, true, async () =>
-{
-    await cleanup();
-    return 0;
-});
-
-private static async ValueTask<R> With<R>(bool shielded, bool before, Func<ValueTask<R>> body)
-{
-    var task = Fiber.Current;
-    var outside = (task.Shielded, task.WasShielded);
-    (task.Shielded, task.WasShielded) = (shielded, before);
-    try
-    {
-        return await body();
-    }
-    finally
-    {
-        (task.Shielded, task.WasShielded) = outside;
-    }
-}
-
-// Passes 'cleanup' on together with the services of the caller.
-public static void PassOn(Action<Func<ValueTask>> defer, Func<ValueTask> cleanup) => defer(cleanup);
-
-// Calls 'body' with the operations of a new scope, and ends the scope.
-public static async ValueTask<R> OpenScope<R>(
-    Func<Action<Func<ValueTask>>, Func<Action, Func<ValueTask>, Action<bool>>, ValueTask<R>> body)
-{
-    var scope = new Scope(Fiber.Current);
-    R result = default;
-    Exception error = null;
-    try
-    {
-        result = await body(scope.Defer, scope.Adopt);
-    }
-    catch (Exception e)
-    {
-        error = e;
-    }
-    foreach (var finish in scope.Close())
-    {
-        try
-        {
-            await Clean(finish);
-        }
-        catch (Exception e)
-        {
-            error = error == null ? e : Runtime.Worse(error, e);
-        }
-    }
-    if (error != null) ExceptionDispatchInfo.Throw(error);
-    Fiber.Current.ThrowIfCancelled();
-    return result;
-}
-
-// What a scope has to do when it ends: to clean up, or to cancel a task and wait for it.
-private sealed class Step(Action cancel, Func<ValueTask> finish)
-{
-    public readonly Action Cancel = cancel;
-    public readonly Func<ValueTask> Finish = finish;
-    public volatile bool Done;
-}
-
-private sealed class Scope(Fiber owner)
-{
-    // In the order in which they were added. It is also the lock.
-    private readonly List<Step> steps = new();
-    // How many steps there can be before those of the tasks that have ended are removed.
-    private int limit = 16;
-    private bool closed;
-
-    public void Defer(Func<ValueTask> cleanup)
-    {
-        if (!Add(new Step(null, cleanup))) throw new ProgramStoppedException("scopes.defer: the scope has ended.");
-    }
-
-    // Takes a task that is about to start. The result is to be called when the task has ended, with whether it ended by
-    // an error that nobody else hears of. That error ends the scope at once.
-    public Action<bool> Adopt(Action cancel, Func<ValueTask> finish)
-    {
-        var step = new Step(cancel, finish);
-        if (!Add(step)) cancel();
-        // The tasks of a scope can end at the same time, so none of them takes the lock.
-        return broken =>
-        {
-            if (broken) owner.Cancel();
-            else step.Done = true;
-        };
-    }
-
-    private bool Add(Step step)
-    {
-        lock (steps)
-        {
-            if (closed) return false;
-            if (steps.Count == limit)
-            {
-                steps.RemoveAll(step => step.Done);
-                limit = Math.Max(16, 2 * steps.Count);
-            }
-            steps.Add(step);
-            return true;
-        }
-    }
-
-    // What to wait for to end the scope. Tasks that follow one another are cancelled together, so that ending them
-    // takes as long as the slowest and not as long as all.
-    public IEnumerable<Func<ValueTask>> Close()
-    {
-        lock (steps) closed = true;
-        var cancelled = steps.Count;
-        for (var i = steps.Count - 1; i >= 0; i--)
-        {
-            for (cancelled = Math.Min(cancelled, i + 1); cancelled > 0 && steps[cancelled - 1].Cancel != null; cancelled--)
-                steps[cancelled - 1].Cancel();
-            if (!steps[i].Done) yield return steps[i].Finish;
-        }
-    }
-}
+--- c pure
+open_scope : [A, N](((() -> ()) -> (), (() -> (), () -> ()) -> (Bool) -> ()) <- (..N) -> A) <- (..N) -> A = i_p_open_scope
+pass_on : [N]((() -> ()) -> (), () <- (..N) -> ()) <- (..N) -> () = i_p_pass_on
+protect : [A, N, M](() <- (..N) -> A, () <- (..M) -> ()) <- (..N, ..M) -> A = i_p_protect
+shield : [A, N](() <- (..N) -> A) <- (..N) -> A = i_p_shield
+unshield : [A, N](() <- (..N) -> A) <- (..N) -> A = i_p_unshield
 
 --- i
 

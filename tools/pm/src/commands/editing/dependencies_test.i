@@ -3,7 +3,6 @@
 (
 	pm/commands/editing/dependencies,
 	pm/manifests,
-	(#Sources) = pm/nuget,
 	(#Refused) = pm/refusals,
 	(#Package, #Repositories) = pm/repositories,
 	pm/versions,
@@ -76,17 +75,9 @@ having = [A, N](releases : Array[#Release], body : () <- (..N, #Repositories) ->
 	))
 }
 
-// A source of NuGet that has 'Lib.Json', and 'Lib.Next', which has only a pre-release.
-two_packages = #Sources(versions = (id) {
-	strings.to_lower(id)
-	|> ("lib.json") { nuget.#Listing(id = "Lib.Json", versions = arrays.of("1.0.0", "1.5.0", "2.0.0", "2.1.0-beta.1")) }
-	 & ("lib.next") { nuget.#Listing(id = "Lib.Next", versions = arrays.of("1.0.0-beta.1")) }
-	 & (_) { raise(#Refused(message = "No source of nuget.config has a package '" <> id <> "'.")) }
-})
-
 // Runs 'body' in a project 'app' with this manifest, beside a package in 'lib'. Returns what it returns, what it writes
 // to standard error, and the files that are left.
-in_project = [A, N](manifest : String, body : () <- (..N, #Repositories, #Sources, #Files, #Console) -> A) -> (
+in_project = [A, N](manifest : String, body : () <- (..N, #Repositories, #Files, #Console) -> A) -> (
 	value    = A,
 	messages = String,
 	manifest = String,
@@ -95,7 +86,7 @@ in_project = [A, N](manifest : String, body : () <- (..N, #Repositories, #Source
 	given = arrays.of[(String, files.Contents)](("app/i.toml", manifest), ("lib/i.toml", "name = \"lib\"\n"))
 	captured = console.capture("", () {
 		files.memory(given, () {
-			value = having(world, () { body() <- (two_packages) })
+			value = having(world, body)
 			read = (path : String) <- (files : #Files) -> String { @if(files.exists(path), files.read(path), "") }
 			(value, read("app/i.toml"), read("app/i.lock"))
 		})
@@ -113,7 +104,7 @@ refusal_of_adding = (asked : String, manifest : String = "name = \"app\"\n") {
 
 each_kind_of_dependency_is_added = () {
 	added = in_project("name = \"app\"\n", () {
-		dependencies.add("app", arrays.of("Lib.Json", "lib.json@~1", colors, untagged, "postgresql", "./lib"), "", ships)
+		dependencies.add("app", arrays.of(colors, untagged, "postgresql", "./lib"), "", ships)
 		// The name of a dependency of a repository keeps its source.
 		dependencies.add("app", arrays.of("colors@~1.0"), "", ships)
 	})
@@ -121,7 +112,6 @@ each_kind_of_dependency_is_added = () {
 		"name = \"app\"",
 		"",
 		"[dependencies]",
-		"\"Lib.Json\" = \">=1.5.0 <2.0.0\"",
 		"colors = { git = \"https://example.com/colors\", version = \"~1.0\" }",
 		"untagged = { git = \"https://example.com/untagged\", commit = \"" <> strings.repeat("5", 40) <> "\" }",
 		"postgresql = { toolchain = true }",
@@ -132,7 +122,6 @@ each_kind_of_dependency_is_added = () {
 	testing.contains(added.lock, "name = \"shades\"")
 	testing.contains(added.messages, "Locked 'colors' '1.2.0'\n")
 	testing.contains(added.messages, "Locked 'untagged' commit '555555555555'\n")
-	testing.contains(added.messages, "Added 'Lib.Json' '^2.0.0'\n")
 	testing.contains(added.messages, "Added 'colors' '^1.2.0' from 'https://example.com/colors'\n")
 	testing.contains(
 		added.messages,
@@ -171,36 +160,31 @@ a_dependency_that_cannot_be_locked_leaves_the_manifest = () {
 	)
 	missing = in_project(manifest, () { testing.raises(() { dependencies.add("app", arrays.of("Missing"), "", ships) }) })
 	testing.equal(missing.manifest, manifest)
-	testing.equal(missing.value, #Refused(message = "No source of nuget.config has a package 'Missing'."))
+	testing.equal(missing.value, #Refused(message = "No dependency 'Missing'. Give a git repository or a path."))
 }
 
 a_version_that_no_package_has_is_refused = () {
-	testing.equal(refusal_of_adding("Lib.Json@^9.0.0"), #Refused(message = "No version of 'Lib.Json' is in '^9.0.0'."))
 	testing.equal(
 		refusal_of_adding(colors <> "@^9.0.0"),
 		#Refused(message = "No version of 'https://example.com/colors' is in '^9.0.0'."),
-	)
-	testing.equal(
-		refusal_of_adding("Lib.Next"),
-		#Refused(message = "'Lib.Next' has only pre-releases. Ask for one, as in 'Lib.Next@^1.0.0-beta.1'."),
 	)
 }
 
 a_manifest_that_cannot_be_edited_is_refused = () {
 	testing.equal(
-		refusal_of_adding("Lib.Json", "name = \"app\"\ndependencies = { a = \"1.0.0\" }\n"),
+		refusal_of_adding("postgresql", "name = \"app\"\ndependencies = { a = { toolchain = true } }\n"),
 		#Refused(message = "Write [dependencies] in 'app/i.toml' as a table, so that i can edit it."),
 	)
 	elsewhere = in_project("name = \"app\"\n", () {
-		testing.raises(() { dependencies.add("elsewhere", arrays.of("Lib.Json"), "", ships) })
+		testing.raises(() { dependencies.add("elsewhere", arrays.of("postgresql"), "", ships) })
 	})
 	testing.equal(elsewhere.value, #Refused(message = "There is no 'elsewhere/i.toml'."))
 }
 
 a_removed_dependency_leaves_the_lock = () {
 	removed = in_project("name = \"app\"\n", () {
-		dependencies.add("app", arrays.of(colors, "Lib.Json"), "", ships)
-		dependencies.remove("app", arrays.of("colors", "lib.json"))
+		dependencies.add("app", arrays.of(colors, "postgresql"), "", ships)
+		dependencies.remove("app", arrays.of("colors", "postgresql"))
 	})
 	testing.equal(removed.manifest, "name = \"app\"\n\n[dependencies]\n")
 	testing.equal(removed.lock, "")
@@ -216,7 +200,6 @@ an_update_takes_the_newest_versions = () {
 		"",
 		"[dependencies]",
 		"colors = { git = \"https://example.com/colors\", version = \"^1.0.0\" }",
-		"\"Lib.Json\" = \"^1.0.0\"",
 		"",
 	), "\n")
 	updated = in_project(manifest, () <- (files : #Files) {
@@ -234,8 +217,7 @@ an_update_takes_the_newest_versions = () {
 		refusals.or_refuse(() { files.write("app/i.lock", lock) })
 		dependencies.update("app", arrays.of())
 	})
-	testing.contains(updated.manifest, "\"Lib.Json\" = \"^1.5.0\"")
+	testing.equal(updated.manifest, manifest)
 	testing.contains(updated.lock, "version = \"1.2.0\"")
 	testing.contains(updated.messages, "Changed 'colors' from '1.0.0' to '1.2.0'\n")
-	testing.contains(updated.messages, "Changed 'Lib.Json' from '^1.0.0' to '^1.5.0'\n")
 }

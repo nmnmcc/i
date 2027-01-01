@@ -9,7 +9,6 @@
 
 (
 	(if) = std/core,
-	(csharp) = std/languages,
 )
 
 (
@@ -113,101 +112,93 @@ pow_from = (base : Int, exponent : Int, result : Int) -> Int {
 	@if(exponent < 2, next, pow_from(base * base, exponent / 2, next))
 }
 
---- csharp pure
-using System;
-using I.Runtime;
+abs_int = (value : Int) -> Int { @if(value < 0, -value, value) }
 
-public static long AbsInt(long value) => Math.Abs(value);
+sign_int = (value : Int) -> Int { @if(value < 0, -1, @if(value == 0, 0, 1)) }
 
-public static double AbsFloat(double value) => Math.Abs(value);
+sign_float = (value : Float) -> Int {
+	@if(is_nan(value), panic("math.sign: nan has no sign."), @if(value < 0.0, -1, @if(value == 0.0, 0, 1)))
+}
 
-public static long SignInt(long value) => Math.Sign(value);
-
-public static long SignFloat(double value) => Math.Sign(value);
-
-public static double MinFloat(double first, double second) => Math.Min(first, second);
-
-public static double MaxFloat(double first, double second) => Math.Max(first, second);
+--- c pure
+abs_float : (value : Float) -> Float = i_p_abs_float
 
 // sqrt returns the square root, or 'nan' for a negative number.
-public static double Sqrt(double value) => Math.Sqrt(value);
-
-public static double PowFloat(double value, double exponent) => Math.Pow(value, exponent);
+sqrt : (value : Float) -> Float = i_p_sqrt
 
 // exp returns 'e' to the power of 'value'.
-public static double Exp(double value) => Math.Exp(value);
+exp : (value : Float) -> Float = i_p_exp
 
 // log returns the natural logarithm.
-public static double Log(double value) => Math.Log(value);
+log : (value : Float) -> Float = i_p_log
 
 // log2 returns the logarithm to base 2.
-public static double Log2(double value) => Math.Log2(value);
+log2 : (value : Float) -> Float = i_p_log2
 
 // log10 returns the logarithm to base 10.
-public static double Log10(double value) => Math.Log10(value);
+log10 : (value : Float) -> Float = i_p_log10
 
 // sin returns the sine of an angle in radians.
-public static double Sin(double value) => Math.Sin(value);
+sin : (value : Float) -> Float = i_p_sin
 
 // cos returns the cosine of an angle in radians.
-public static double Cos(double value) => Math.Cos(value);
+cos : (value : Float) -> Float = i_p_cos
 
 // tan returns the tangent of an angle in radians.
-public static double Tan(double value) => Math.Tan(value);
+tan : (value : Float) -> Float = i_p_tan
 
 // asin returns the angle in radians whose sine is 'value'.
-public static double Asin(double value) => Math.Asin(value);
+asin : (value : Float) -> Float = i_p_asin
 
 // acos returns the angle in radians whose cosine is 'value'.
-public static double Acos(double value) => Math.Acos(value);
+acos : (value : Float) -> Float = i_p_acos
 
 // atan returns the angle in radians whose tangent is 'value'.
-public static double Atan(double value) => Math.Atan(value);
-
-// atan2 returns the angle in radians from the positive x axis to the point ('x', 'y').
-public static double Atan2(double y, double x) => Math.Atan2(y, x);
+atan : (value : Float) -> Float = i_p_atan
 
 // floor returns the greatest whole number that is not above 'value'.
-public static double Floor(double value) => Math.Floor(value);
+floor : (value : Float) -> Float = i_p_floor
 
 // ceil returns the least whole number that is not below 'value'.
-public static double Ceil(double value) => Math.Ceiling(value);
+ceil : (value : Float) -> Float = i_p_ceil
 
 // round returns the nearest whole number. A value halfway between two goes to the even one.
-public static double Round(double value) => Math.Round(value);
+round : (value : Float) -> Float = i_p_round
 
 // is_nan reports whether the value is 'nan'.
-public static bool IsNan(double value) => double.IsNaN(value);
+is_nan : (value : Float) -> Bool = i_p_is_nan
 
 // is_infinite reports whether the value is positive or negative infinity.
-public static bool IsInfinite(double value) => double.IsInfinity(value);
+is_infinite : (value : Float) -> Bool = i_p_is_infinite
+min_float : (Float, Float) -> Float = i_p_min_float
+max_float : (Float, Float) -> Float = i_p_max_float
+pow_float : (Float, Float) -> Float = i_p_pow_float
+
+// atan2 returns the angle in radians from the positive x axis to the point ('x', 'y').
+atan2 : (Float, Float) -> Float = i_p_atan2
 
 // bit_and returns the bits that are set in both numbers.
-public static long BitAnd(long first, long second) => first & second;
+bit_and : (Int, Int) -> Int = i_p_bit_and
 
 // bit_or returns the bits that are set in either number.
-public static long BitOr(long first, long second) => first | second;
+bit_or : (Int, Int) -> Int = i_p_bit_or
 
 // bit_xor returns the bits that are set in exactly one of the numbers.
-public static long BitXor(long first, long second) => first ^ second;
-
-// bit_not returns the bits of 'value', each inverted.
-public static long BitNot(long value) => ~value;
+bit_xor : (Int, Int) -> Int = i_p_bit_xor
 
 // shift_left returns the bits moved to the left by 'places' places, as if by one place at a time, so that 64 places or
 // more leave none. It stops the program if 'places' is negative.
-public static long ShiftLeft(long value, long places) => CheckedPlaces(places, "shift_left") < 64 ? value << (int)places : 0;
+shift_left : (Int, Int) -> Int = i_p_shift_left
 
 // shift_right returns the bits moved to the right by 'places' places, with zeros from the left, as if by one place at a
 // time. It stops the program if 'places' is negative.
-public static long ShiftRight(long value, long places) =>
-    CheckedPlaces(places, "shift_right") < 64 ? value >>> (int)places : 0;
-
-private static long CheckedPlaces(long places, string function) =>
-    places >= 0 ? places : throw new ProgramStoppedException($"math.{function}: the number of places must not be negative.");
+shift_right : (Int, Int) -> Int = i_p_shift_right
 
 // wrapping_add returns the low 64 bits of the sum.
-public static long WrappingAdd(long first, long second) => unchecked(first + second);
+wrapping_add : (Int, Int) -> Int = i_p_wrapping_add
 
 // wrapping_multiply returns the low 64 bits of the product.
-public static long WrappingMultiply(long first, long second) => unchecked(first * second);
+wrapping_multiply : (Int, Int) -> Int = i_p_wrapping_multiply
+
+// bit_not returns the bits of 'value', each inverted.
+bit_not : (Int) -> Int = i_p_bit_not

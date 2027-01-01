@@ -10,7 +10,6 @@
 	std/concurrency/tasks,
 	(if, not, show) = std/core,
 	std/failures,
-	(csharp) = std/languages,
 	(#Some) = std/options,
 	(#Clock) = std/system/clock,
 	std/system/time,
@@ -33,19 +32,14 @@
 	a_cache_computes_nothing_after_its_run,
 )
 
---- csharp pure
-private static readonly System.Threading.AsyncLocal<bool> Mark = new();
+// A service of the caller is inherited when a task starts. Changing it inside a call is local to the call.
+#Mark = (active = Bool)
 
-// Runs 'body' with a mark, which .NET gives to the tasks that 'body' starts.
-public static async System.Threading.Tasks.ValueTask Marked(System.Func<System.Threading.Tasks.ValueTask> body)
-{
-    Mark.Value = true;
-    await body();
-}
+is_marked = () <- (mark : #Mark) -> Bool { mark.active }
 
-public static bool IsMarked() => Mark.Value;
+marked = [A, N](body : () <- (..N, #Mark) -> A) -> A { body() <- (#Mark(active = #True())) }
 
---- i
+unmarked = [A, N](body : () <- (..N, #Mark) -> A) -> A { body() <- (#Mark(active = #False())) }
 
 // Runs 'body' with a lookup that writes down what it computes, and returns it.
 noted = [A, N](body : ((Int) -> String, () -> Array[Int]) <- (..N, #State[Array[Int]]) -> A) -> A {
@@ -185,10 +179,12 @@ what_still_computes_is_cancelled_with_the_cache = () <- (clock : #Clock) {
 }
 
 a_computation_has_what_the_cache_has_not_what_its_caller_has = () {
-	caches.run((_ : Int) { is_marked() }, (cache) {
-		marked(() {
-			testing.check(is_marked(), "The caller of the cache is not marked.")
-			testing.check(not(cache.get(1)), "The computation has what the caller of the cache has.")
+	unmarked(() {
+		caches.run((_ : Int) { is_marked() }, (cache) {
+			marked(() {
+				testing.check(is_marked(), "The caller of the cache is not marked.")
+				testing.check(not(cache.get(1)), "The computation has what the caller of the cache has.")
+			})
 		})
 	})
 }

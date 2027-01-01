@@ -1,9 +1,8 @@
 # JOSE
 
 Signed tokens as [JOSE](https://jose.readthedocs.io) defines them: JSON Web Tokens ([RFC 7519](https://www.rfc-editor.org/rfc/rfc7519))
-signed with a secret or with a private key, on
-[Microsoft.IdentityModel](https://github.com/AzureAD/azure-activedirectory-identitymodel-extensions-for-dotnet). It comes
-with the toolchain, and a project asks for it in `i.toml`:
+signed with a secret or a private key. The package uses [OpenSSL](https://openssl-library.org/) for signatures and
+key handling. It comes with the toolchain. To use it, add a dependency in `i.toml`.
 
 ```toml
 [dependencies]
@@ -44,7 +43,7 @@ The key decides which algorithms count, so a token cannot choose another one. A 
 an expiration time, after its time, before its `nbf`, with a `crit` header, and, as RFC 7519 asks, when it names an
 audience that `verify` was not told to be. The time is that of `#Clock`, so a test decides it.
 
-EdDSA, which .NET does not have, and encrypted tokens (JWE) are not supported.
+The package does not support EdDSA or encrypted tokens (JWE).
 
 ## Tests
 

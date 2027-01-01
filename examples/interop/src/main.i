@@ -1,24 +1,24 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Calls what the other modules export, which reaches .NET through C# and F#.
+// Calls what the other modules export, including functions written in C.
 
 (
 	(#Counter) = interop/callbacks,
-	interop/dotnet,
 	(#Machine) = interop/machines,
+	interop/native,
 	(#Circle, #Square) = interop/shapes,
 )
 
 main = () {
-	print(show((dotnet.sqrt(2.0), dotnet.max(3, 9), dotnet.pi())))
-	print(dotnet.to_upper("interop"))
-	letters = dotnet.split("b,ccc,a", ",")
-	print(dotnet.join(dotnet.sort(letters), "+"))
-	print(show((dotnet.longest(letters), dotnet.longest(arrays.of()), letters)))
-	builder = dotnet.builder()
-	_ = dotnet.append(dotnet.append(builder, "Hello, "), ".NET")
-	print(dotnet.contents(builder))
-	dotnet.dispose(dotnet.disposable(() { print("disposed") }))
+	print(show((native.sqrt(2.0), native.max(3, 9), native.pi())))
+	print(native.to_upper("interop"))
+	letters = native.split("b,ccc,a", ",")
+	print(native.join(native.sort(letters), "+"))
+	print(show((native.longest(letters), native.longest(arrays.of()), letters)))
+	builder = native.builder()
+	_ = native.append(native.append(builder, "Hello, "), "i")
+	print(native.contents(builder))
+	native.dispose(native.disposable(() { print("disposed") }))
 
 	print(show((callbacks.quadruple(10), callbacks.sum(arrays.of(1, 2, 3)), callbacks.clamped(50))))
 	print(callbacks.shout(callbacks.greet("i")))

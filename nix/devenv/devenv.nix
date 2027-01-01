@@ -25,20 +25,13 @@ in
   };
 
   config = lib.mkIf cfg.enable {
-    # git fetches packages. 'i publish' links with clang and zlib: without a compiler of its own, the shell would use
-    # that of the system, and a native program would be linked against other libraries than those that the shell has.
-    # macOS uses the Command Line Tools of Xcode.
+    # The toolchain knows its Clang. Git fetches packages and pkg-config
+    # finds any C libraries that a project explicitly requests.
     packages = [
       cfg.package
       pkgs.git
-    ]
-    ++ lib.optionals pkgs.stdenv.isLinux [
-      pkgs.clang
-      pkgs.zlib
+      pkgs.pkg-config
     ];
-
-    # The Apple SDK of Nix has no 'xcodebuild', which 'i publish' needs. A project that needs it can set it again.
-    apple.sdk = lib.mkDefault null;
 
     # 'git-hooks.hooks.i-fmt.enable = true' formats the files of i that a commit changes.
     git-hooks.hooks.i-fmt = {

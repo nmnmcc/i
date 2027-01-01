@@ -30,7 +30,8 @@ Write values and labels in `snake_case` and types in `PascalCase`. Write an init
 `id`, `abs`, or `params`.
 
 A value name has no capitals, and a type name has no `_` (SPEC 3.2), so in a type name only a capital begins a word.
-Names cross to .NET in the same way: `http_get` is `HttpGet` in C# (SPEC 6.4).
+Use a module prefix for the C symbol of an external function. For example, the i function `get` in a client module can
+use the symbol `client_get` (SPEC 6.1).
 
 Good:
 
@@ -220,8 +221,7 @@ Name a type parameter with one letter:
 | `R` | a row or a result |
 | `N`, `M`, `L`, `P` | needs |
 
-This includes the type parameters of a C# or F# function that a region exports, because they are part of its i type
-(SPEC 6.4).
+This includes the type parameters of external declarations. Their signatures are i types (SPEC 6.1).
 
 With the same letters everywhere, a reader takes in a signature at a glance.
 
@@ -2357,32 +2357,17 @@ print_if = (verbose : #Syntax, message : #Syntax) { `{ @if(~verbose, print(~mess
 
 ### Foreign regions
 
-Write a foreign region to reach .NET, or to speed up a path that you have measured, and keep the rest in i. The compiler
-cannot check what a region does, and a loop in it that never checks for cancellation cannot be stopped. Write C#, unless
-the library is made for F#. Take an array that the region only reads as `ImmutableArray<T>`, and return a union, such as
-`Option<T>`, rather than taking a function for each outcome. Take a function that can wait as a parameter, not in a field of a
-struct: a delegate in a field returns no task, so it holds its thread while it waits.
+Use a C region to call a system library or to speed up a path that you have measured. Keep the rest in i. The
+compiler checks the declaration and the C prototype. The C code must honor the declared i type, the ownership of
+each argument, and the cancellation of a task (SPEC 6). Keep declarations in the module that uses them. Give
+their definitions in the C file with the same name.
 
-Good:
-
-```i
---- csharp pure
-public static Option<string> Host(string address) =>
-    System.Uri.TryCreate(address, System.UriKind.Absolute, out var uri) ? new Some<string>(uri.Host) : new None();
---- i
-main = () { print(show(host("https://example.com/books"))) }
-```
-
-Mark a region `pure` only if its functions read and change nothing but their arguments and what their needs stand for.
-Scheduling, such as which of several ready tasks goes on, and a diagnostic that reports a defect are not effects; the
-clock, random numbers that a result depends on, files, and the environment are.
-State an effect with a `[Need]` parameter, or leave the region impure and wrap it in a service with `live`.
-
-Good:
+The following examples give the i side of the interface. A C definition of `process_count` can read the number of
+processors available to the program. The caller then provides a service that tests can replace.
 
 ```i
---- csharp
-public static long Processors() => System.Environment.ProcessorCount;
+--- c
+processors : () -> Int = process_count
 --- i
 #Machine = (processors = () -> Int)
 
@@ -2396,11 +2381,13 @@ main = () <- (foreign : #Foreign) {
 }
 ```
 
-Bad, because the region reads the computer and promises that it does not:
+Use `pure` only for functions whose results depend entirely on their arguments and the services they declare. An
+external definition that reads the clock, the machine or its environment without such a service needs `#Foreign`.
+The following interface promises more than the implementation can guarantee.
 
 ```i
---- csharp pure
-public static long Processors() => System.Environment.ProcessorCount;
+--- c pure
+processors : () -> Int = process_count
 --- i
 main = () { print(show(processors())) }
 ```
@@ -2611,7 +2598,7 @@ Compare a whole value, such as a record, an array, or a set, with one `equal`, n
 failure then shows every difference, and nothing is forgotten, while one `equal` for each key stops at the first
 difference. A tuple can compare facts that belong together: parts of one result, or one function for a few literal
 inputs on one line. Assert unrelated calls separately, so that a reader does not have to count positions. Compare only
-what is promised: sort results whose order is not part of the contract, and do not compare messages of .NET or of the
+what is promised: sort results whose order is not part of the contract, and do not compare messages from a system library or the
 operating system.
 
 Good:

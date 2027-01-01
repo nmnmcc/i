@@ -15,7 +15,7 @@
 )
 
 // An #Installation is the i that runs, which the installer put in '<home>/versions/<version>'.
-#Installation = (home = String, version = String, is_windows = Bool)
+#Installation = (home = String, version = String)
 
 // upgrade installs the latest release, if it is newer than the i that runs, or the version that is named. Where it
 // installs nothing, it says so on standard output. It raises '#Refused' where a release cannot be downloaded or
@@ -64,17 +64,13 @@ install = (installation : #Installation, base : String, version : String) <- (
 	files  : #Files,
 	_      : #Fail[#Refused],
 ) -> () {
-	name = @if(installation.is_windows, "install.ps1", "install.sh")
+	name = "install.sh"
 	script = download(base <> "/latest/download/" <> name)
 	scopes.run(() {
 		directory = refusals.or_refuse(() { files.temporary_directory("i-upgrade-") })
 		file = paths.join(directory, name)
 		refusals.or_refuse(() { files.write(file, script) })
-		command = @if(
-			installation.is_windows,
-			commands.command("powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", file, version),
-			commands.command("bash", file, version),
-		)
+		command = commands.command("bash", file, version)
 		placed = arrays.of(("I_HOME", installation.home), ("I_RELEASE_URL", base))
 		status = catch(() { runner.status(commands.#Command(..command, variables = placed)) })
 			|> (#Ok(status)) { status }

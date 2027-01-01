@@ -1,12 +1,10 @@
 # std: the standard library
 
-The library of i is an ordinary package. It is written in i, and where it needs .NET it has `--- csharp` regions, which
-are the same regions that any program can write. It has no access that a program lacks, so it is also the largest
-example of how to write an i library. It is a project like any other: `i check pkgs/std` checks it.
+The standard library is an ordinary i package. Its modules use the same C declarations and calling convention
+as other packages. Use `i check pkgs/std` to check it and `i test pkgs/std` to run its tests.
 
 The toolchain carries it, and every package depends on it, so a program needs no `i.toml` entry and, for most names,
-no import. It pays only for what it uses: the modules that nothing imports are not read, the functions that nothing
-mentions are not checked, and their regions are not compiled. The [roadmap](../../ROADMAP.md) says what is planned.
+no import. Only reachable definitions contribute code to a program. The [roadmap](../../ROADMAP.md) says what is planned.
 
 ## Effects
 
@@ -102,10 +100,8 @@ lend = (book : Int) <- (telemetry : #Telemetry) {
 ```
 
 `telemetry.record` adds a value to a histogram, such as a duration, `telemetry.gauge` sets a value that goes up and
-down, and `telemetry.annotate` adds attributes to the span that runs. The spans of `std/http` and `std/http/server` come
-from .NET itself, which also sends the header `traceparent` of W3C, so that the spans of a request are parts of one trace
-in both programs. Nothing is recorded unless something listens, such as `dotnet-counters` or the package
-[`otel`](../otel), which sends everything to a collector of OpenTelemetry. In a test, `telemetry.capture` keeps what a
+down, and `telemetry.annotate` adds attributes to the span that runs. The HTTP client and server propagate the W3C
+`traceparent` header. The [otel package](../otel) sends measurements to an OpenTelemetry collector. In a test, `telemetry.capture` keeps what a
 function records:
 
 ```
@@ -265,8 +261,7 @@ queues.select(arrays.of(
 ))
 ```
 
-Each choice is a task, so choosing between two queues takes 2 to 5 µs. A program that hands over millions of values each
-second gives them all to one queue instead.
+Each choice runs in its own task. If the producer knows the destination, it can offer directly to that queue.
 
 A queue hands each value to one task. A topic hands it to all who are subscribed when it is published, each of whom has a
 queue of its own:
@@ -279,7 +274,7 @@ added.publish(note)                              // another
 ```
 
 `topics.bounded` lets the publisher wait for the slowest subscriber, and `topics.sliding` and `topics.dropping` let a slow
-one miss values, as the queues of these names do. A value takes about 1 µs for each subscriber.
+one miss values, as the queues of these names do.
 
 `clock.virtual` tests all of this without waiting. Its time stands still while a task can go on, and jumps to the next
 one that sleeps when none can, so hours pass at once and tasks always wake in the same order. If none sleeps either, the
@@ -313,8 +308,8 @@ A server stops when its function has returned, or when the program is to end. It
 what it has received, as Go does: a handler has `grace`, 20 seconds unless `server.listen` says otherwise, to end. A
 stream of events and a WebSocket are cancelled at once, because they never end by themselves.
 
-The server is Kestrel of ASP.NET Core, which comes with the .NET SDK and is included in a native executable. A program
-that does not use `server` does not depend on it. A request that the handler cannot answer, because the program stops
+The native HTTP server uses nonblocking sockets. It links nghttp2 for HTTP/2 and OpenSSL for TLS.
+A request that the handler cannot answer, because the program stops
 while it computes the answer, is answered with 500 and reported; the server goes on. A server that cannot listen, such
 as on a port that is taken, raises `#ListenFailed`. With a certificate and its key in PEM, the server speaks HTTPS:
 
@@ -331,7 +326,7 @@ Each request that is being answered is a task, and `concurrency`, 1024 unless `s
 how many handlers compute at the same time, and further requests wait. Streams and WebSockets, which stay open, no longer
 count once they have begun, so that they never keep other requests waiting. When nothing was sent on one for 15 seconds,
 or as long as `quiet` says, a comment between two events or a ping over the WebSocket keeps proxies from closing it.
-`connections`, 8192 by default, bounds what is open at all, below what .NET lets a program hold on macOS.
+`connections` limits the number of open connections. The default is 8,192. The process also needs a free file descriptor for each socket.
 
 A client sends requests with the services that `http.live` gives it, and a test gives it `http.fixed`, which answers
 with a handler and no network:
@@ -430,12 +425,9 @@ upload = (url : String, path : String) <- (files : #Files) {
 }
 ```
 
-What comes after a body, such as whether all of it could be made, is a trailer: the function that writes the parts returns
-the trailers, as an array like that of the headers, and `chunks` of an `http.#Stream` returns them to the client. .NET
-sends them only with HTTP/2, so a client of HTTP/1.1 is disconnected in place of getting a response that seems complete.
-
-On an M5 Pro, 1 GiB goes up to a server that writes it to a file in 0.9 seconds, and comes down again from the file in
-1.1 seconds, with client and server in one process that peaks at 105 MB of memory.
+A function that writes a response in parts can return trailers, an array of fields in the same form as the headers.
+The client reads them with `chunks` on an `http.#Stream`. The server sends trailers with HTTP/2. On HTTP/1.1, it
+ends the connection if a response would require trailers, so the client can detect the incomplete response.
 
 ### WebSockets
 
@@ -560,8 +552,7 @@ the last one, so that a lost connection is never taken for the end.
 Of the endpoints that fit a request, the most specific one answers, whatever their order: `/books/new` before
 `/books/{id}`. The program stops when it makes a handler in which two endpoints fit and neither is more specific, in
 which nothing handles an endpoint, or whose path names what the input does not have. `api.described` is a handler that
-also answers `GET /openapi.json` with the document. A handler with 20 endpoints takes 4 µs for a request, with reading
-the input and writing the answer.
+also answers `GET /openapi.json` with the document.
 
 ### JSON-RPC
 
@@ -586,8 +577,7 @@ With `json_rpc.stdio`, what a handler prints goes to standard error, so that it 
 
 JSON-RPC has no subscriptions, but it keeps the methods that begin with `rpc.` for extensions. Each item is the
 notification `rpc.item` with the `id` of the call and the `item`, and the answer to the call says that it has ended.
-The notification `rpc.cancel` with an `id` ends a call that its caller no longer wants. To other programs, everything
-else is plain JSON-RPC: StreamJsonRpc, the library of .NET, calls such a server and answers such a client.
+The notification `rpc.cancel` with an `id` ends a call that its caller no longer wants.
 
 ### GraphQL
 
@@ -652,9 +642,6 @@ packages `graphql-sse` and `graphql-ws` speak these in a browser. A browser cann
 WebSocket, and handlers do not see the payload with which such a client begins, so a client that signs in with a header
 uses events. `@defer`, `@stream`, and federation are not there.
 
-A small query takes 23 µs in the server without the network, and 79 µs if its document has not come before, because the
-server remembers documents. One of 100 records with 5 members each takes 0.5 ms, as with JSON-RPC, and 0.7 ms with a link.
-
 ### gRPC
 
 `grpc` makes the handlers a service whose messages are Protocol Buffers, for programs in other languages and for many
@@ -706,16 +693,8 @@ have one port for everything. It also answers gRPC-Web, for browsers, which cann
 with gzip when the caller compresses its own, which the client does with `compresses = #True()`, and `limit` is the most
 bytes of one, 4 MiB unless you say otherwise.
 
-The [conformance suite](https://github.com/connectrpc/conformance) 1.0.9 of Connect calls with one message and with one
-or many answers over gRPC and gRPC-Web, both versions of HTTP, HTTPS, and gzip: the server passes all of these 868 cases,
-and the client all 470 of gRPC. Both work with Grpc.Net 2 of .NET in both directions. Methods that take a stream of
-messages are not there, because no procedure has more than one input. The reader of `.proto` files agrees with `protoc`
-36.2 about each of the 7,512 files of [googleapis](https://github.com/googleapis/googleapis) that it was given. Groups, an
-old way to write a message within another, and the extensions of `proto2` are not there.
-
-A call of a small procedure takes 10 µs in the server without the network, between `api` with 7 µs and JSON-RPC with
-16 µs. Over the loopback, with 64 calls at a time, a server of i answers 50,000 calls each second of a client of
-Grpc.Net, and a server of ASP.NET Core 150,000.
+A procedure takes one input and can return one result or a stream of results. The reader of `.proto` files does
+not support groups or `proto2` extensions.
 
 ### Model Context Protocol
 
@@ -769,13 +748,10 @@ arrays.each(client.tools(connection), (tool) { print(tool.name) })
 visit() <- (client.remote(connection, features))
 ```
 
-This is the revision 2026-07-28 of the protocol. A server passes all scenarios that the
-[conformance suite](https://github.com/modelcontextprotocol/conformance) 0.2.0 requires for it, and it works with the
-official C# SDK 2.5.0 in both directions. Clients of the three revisions before can use tools, resources, prompts, and
+The client and server implement revision 2026-07-28 of the protocol. Clients of the three revisions before can use tools, resources, prompts, and
 completions, but such a client cannot be asked and does not hear of changes. The client of `std` speaks only the present
 revision. Sampling, roots, and logging, which the revision advises against, have no functions of their own;
-`mcp.question` reaches the first two. The extension for tasks, and signing in with OAuth, are not there. A call of a small
-tool takes 31 µs in the server without the network, one of the same procedure 15 µs as JSON-RPC and 6 µs with `api`.
+`mcp.question` reaches the first two. The extension for tasks, and signing in with OAuth, are not there.
 
 [`examples/notes`](../../examples/notes) offers one service over HTTP, all three ways of JSON-RPC, both ways of GraphQL,
 gRPC, and the Model Context Protocol.
@@ -1029,7 +1005,7 @@ The values of every program, and what runs and tests it.
 | [`results`](src/results.i) | outcomes that succeed or fail | `Result`, `#Ok`, `#Error`, `results.collect` |
 | [`failures`](src/failures.i) | `raise`, `catch`, and `or_panic` | all |
 | [`syntax`](src/syntax.i) | syntax for macros and languages, and what a type consists of | `syntax.labeled`, `syntax.form_of` |
-| [`languages`](src/languages.i) | the languages of regions that the compiler of the toolchain reads | `--- csharp`, `--- fsharp` |
+| [`languages`](src/languages.i) | the languages of regions that the compiler of the toolchain reads | `--- c pure` |
 | [`host`](src/host.i) | what runs `main`, and the calls of `@` that need services | |
 | [`testing`](src/testing.i) | tests, and what they say about values | `testing.equal`, `testing.step` |
 
@@ -1149,7 +1125,7 @@ imports a name hides the one of the library (Section 3.14 of the [specification]
 ## Testing
 
 A function that a module exports whose name ends with `_test` is a test, and
-[`i test`](../../src/I.Cli/README.md#tests) runs it. A test that returns has passed. A failure that it raises, such as
+[`i test`](../../compiler/README.md#tests) runs it. A test that returns has passed. A failure that it raises, such as
 that of an assertion, or a panic ends it, and the others go on.
 
 ```
@@ -1210,29 +1186,18 @@ made simpler by leaving choices out and making them less, as in [Hypothesis](htt
 out is a value that the schema accepts as well. The values are the same in every run; `i test --seed 7` tries others.
 
 A test that has passed runs again only when its code has changed, or a file of the project or an environment variable
-that it has read with `real`: `i test` [keeps the result](../../src/I.Cli/README.md#results-that-are-kept).
+that it has read with `real`: `i test` [keeps the result](../../compiler/README.md#results-that-are-kept).
 
-`i test --coverage` lists the statements that [no test has reached](../../src/I.Cli/README.md#coverage).
+`i test --coverage` lists the statements that [no test has reached](../../compiler/README.md#coverage).
 
 A document or generated code is easier to review than to write. `snapshot` compares such a text with a file of the
 project and shows the lines that differ. `i test --update` writes the files, so a change of the text becomes a change
 that the version control shows.
 
 A benchmark is a step of a test, so what it needs is made before it, and it cannot stop working unnoticed: every run of
-the tests calls it once. `i test --bench` measures it. These are some of the [benchmarks](src/benchmarks_test.i) of this
-package, on an M5 Pro:
-
-```console
-$ i test --bench --filter maps_of_numbers
-std/benchmarks_test/maps_of_numbers/from_array 1,000: 993 µs (991 µs to 1.00 ms), 2149056 bytes
-std/benchmarks_test/maps_of_numbers/get of 1,000: 290 ns (289 ns to 294 ns), 496 bytes
-std/benchmarks_test/maps_of_numbers/insert into 1,000: 1.30 µs (1.29 µs to 1.48 µs), 2632 bytes
-4 passed (5.286s)
-```
-
-The first number is the median of ten rounds of about 0.1 s each, after .NET has had time to optimize the code. The
-least and the most follow, and then what one call allocates. If the least and the most are far apart, something else
-used the computer, and the median says little.
+the tests calls it once. `i test --bench` measures it. To run only the [map benchmarks](src/benchmarks_test.i), use
+`i test pkgs/std --bench --filter maps_of_numbers`. The result gives the median of ten rounds, the minimum and
+maximum times, and the bytes of i objects allocated per call.
 
 Each test has a world of its own: a virtual clock that starts with the year 2000 and passes only while all tasks of the
 test wait, so that waiting for a day takes no time; random numbers that are the same in every run; files in memory, of
@@ -1262,57 +1227,28 @@ it fails at once and says so.
 
 ## Writing a module
 
-A module reaches .NET through a region at its top, before the i definitions that use it. The modules of `std` have no prelude, so
-they import the language:
+Put public names in the export list. Give each public function a comment and put its tests in the adjacent
+`_test.i` module. A module of `std` imports every name it needs, including those in the prelude.
 
-```
-(
-	(csharp) = std/languages,
-)
+A C declaration gives the type of a function and the C symbol to call. For example, a module named `counts.i`
+could declare a function that counts UTF-16 code units.
 
-(length, is_empty)
+```i
+(length)
 
---- csharp pure
-using System.Collections.Immutable;
-
-public static long Length<A>(ImmutableArray<A> items) => items.Length;
-
---- i
-is_empty = [A](items : Array[A]) -> Bool { length(items) == 0 }
+--- c pure
+length : (String) -> Int = counts_length
 ```
 
-An `ImmutableArray<A>` is the array of i itself, so `length` takes as long for a million elements as for one. A region that
-wants an array to change takes an `A[]`, which is a copy of its own. A function that makes an array returns it without a copy
-with `ImmutableCollectionsMarshal.AsImmutableArray`, and must not change it afterwards.
+Define the symbol in `counts.c`. The function owns the argument and borrows the services.
 
-The word `pure` promises that the type of each function says all that it does. Without it, the functions need `#Foreign`,
-the permission that `live` of a service takes. A function of a pure region that does reach something says so itself, with
-a parameter such as `[Need] Network network` or `[Need] Foreign foreign`.
-
-A region is compiled once and then cached (see [`I.Languages`](../../src/I.Languages/README.md)). A region that does not
-call i functions, as here, costs nothing to type-check.
-
-A region sees the types that are defined above it or imported, so a function that can find nothing returns an `Option`, one
-that can fail a `Result`, and one with several results a tuple:
-
-```
-(
-	(csharp) = std/languages,
-	(#None, #Some, Option) = std/options,
-)
-
-(index_of)
-
---- csharp pure
-using System;
-
-public static Option<long> IndexOf(string text, string part)
-{
-    var index = text.IndexOf(part, StringComparison.Ordinal);
-    return index < 0 ? new None() : new Some<long>(index);
+```c
+I counts_length(I text, Services *services) {
+    int64_t size = ((String *)text)->length;
+    i_drop(text);
+    return i_int(size);
 }
 ```
 
-`results.or_raise` turns a `Result` into a failure of the service `#Fail`. A function that waits returns a `ValueTask`, and
-so do the delegates that it receives; a delegate in a field of a struct cannot, and holds a thread while it waits. So a region
-gets such functions as parameters, or in a tuple or a union of its own, as the bodies of `std/http` do.
+See the [runtime interface](../../runtime/README.md), [Section 6 of the specification](../../SPEC.md#6--interoperation-with-c) and
+the [interoperability example](../../examples/interop).

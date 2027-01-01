@@ -1,0 +1,93 @@
+# The i compiler
+
+Run `make -j8` at the root of the repository. The resulting commands live in `bin`. The compiler finds
+its libraries relative to its real path, so an installation can move as a unit. Use `make install PREFIX="$HOME/.local"`
+to install it. The build needs Clang with support for guaranteed tail calls. `CC` can name another Clang
+executable. See the [build instructions](../README.md#getting-started) for prerequisites.
+
+## Commands
+
+A source can be a single `.i` file, a project directory or its `i.toml`. The default is the current directory.
+Here are the common commands with `bin` on the path.
+
+| Command | Result |
+|---|---|
+| `i check examples/tour` | Check definitions and report errors with specification section numbers. |
+| `i types tests/run/types.i` | Print the types of top-level bindings. |
+| `i run examples/tour` | Compile the program, run it and return its exit status. Pass arguments after `--`. |
+| `i build examples/tour` | Write the executable in the project's `bin` directory. The default for a single file is `out`. |
+| `i publish examples/tour -o output` | Write an optimized executable in `output`. The default directory is `publish`. |
+| `i core tests/run/hello.i` | Print the checked program in the [core language](src/core.i). |
+| `i emit tests/run/hello.i` | Print the generated C translation unit. |
+| `i test pkgs/std` | Run the tests of the standard library. |
+| `i fmt --check tests/run/hello.i` | Report a difference from the standard layout. |
+| `i lsp` | Start the language server on standard input and output. |
+
+`i run` and `i build` accept `--release` for optimization. Both `build` and `publish` accept an output
+directory with `-o`. Both produce native executables. `publish` optimizes the program and removes local
+symbols at link time. Panic traces use the source locations embedded by i. Use `build --release` to keep
+the symbols for a native debugger. Clang and the runtime archives are build inputs. See the
+[runtime guide](../runtime/README.md#linking) for platform dependencies.
+
+The [package manager](../tools/pm) handles `add`, `remove`, `list`, `why`, `lock`, `fetch`, `update` and
+`upgrade`. It is an i program built by the compiler. Projects using only bundled packages or local directories
+can build without network access once the toolchain is installed.
+
+## From source to an executable
+
+1. [Project loading](native/project.c) finds the modules of a package, its dependencies and the
+   [predefined declarations](foundation.i). [Scanning](native/scan.c) and [parsing](native/parse.c) keep
+   source positions for errors, formatting and editor queries.
+2. [Resolution](native/resolve.c) binds names. [Type checking](native/check.c) uses
+   [set operations](native/algebra.c) and [type relations](native/emptiness.c) to infer results and needs,
+   check calls and determine which cases of a match remain possible.
+3. [Expansion](native/macro.c) runs a compile-time call in a separate native process. The
+   [compiler service](bridge.c) is linked into the evaluator. Its result is syntax or a value to include in
+   the program. Build only projects whose compile-time code you trust.
+4. The [core printer](native/core.c) and [C emitter](native/emit.c) share the checked bindings, entry
+   points and decisions about argument placement. The emitter selects direct calls, constants, field
+   offsets, service slots and ownership transfers before execution. An open set can still require a key
+   lookup. A call through a function value keeps a uniform calling convention.
+5. The [driver](native/driver.c) invokes Clang with the translation unit, any C companions and static
+   archives. It builds in a private directory before replacing an output file.
+
+The compiler that runs today is in [native](native). The [i modules](src) describe the core language and
+implement parts of syntax and type processing for the work toward self-hosting. They are checked and
+tested as a project. Building from scratch requires no previous i compiler.
+
+## Layout
+
+`i fmt` accepts files, directories or `-` for standard input. Use `--check` in automation. Read the
+[style guide](../style/README.md) for the conventions that the formatter implements.
+
+## Tests
+
+Test functions are exported by modules ending in `_test`. Use `--filter name` for a subset, `--seed n` to
+reproduce generated inputs, `--timeout seconds` to limit a test, `--verbose` for individual results and
+`--json` for machine-readable output. `--watch` watches project inputs. `--update` writes snapshots and
+`--bench` measures benchmarks in an optimized build. See the [test guide](../tests/README.md).
+
+### Results that are kept
+
+The default project result file is `obj/test/results.json`. Use `--results file` to name another one and
+`--fresh` to run tests again. The compiler includes code, dependencies and compile-time inputs in the
+decision to reuse a result. Tests that ask for live external services can run again even when code is unchanged.
+
+The [build cache](native/cache.c) separately keeps binaries for `run` and compile-time calls and expansion
+results with no observed file reads. A program with C companions, external libraries or coverage instrumentation
+bypasses binary reuse. `I_CACHE` selects an absolute directory. Set `I_CACHE=off` to disable the build cache.
+
+### Coverage
+
+`i test --coverage` collects statement coverage in a debug build. It also records statements reached during
+expansion. The [test program](../tests/testing.py) checks the report, including LCOV output.
+
+## Editor
+
+The language server is a separate executable. Its [protocol process](editor/server.c) owns the open
+documents. Analysis runs in a child process, which can be discarded when an edit invalidates the result.
+Queries use a checked snapshot. A speculative edit cannot modify the graph used by a later query. An
+editor expansion has ten seconds to run. The command-line compiler imposes no such limit.
+
+The [Visual Studio Code extension](../editors/vscode) supplies highlighting and starts the server in
+trusted workspaces. C regions contain typed external declarations. A C editor handles the adjacent `.c` file.

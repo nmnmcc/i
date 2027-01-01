@@ -29,10 +29,6 @@
 	replaced     = Array[(String, Array[resolution.#Requirement])],
 )
 
---- csharp
-public static string Home() => System.Environment.GetFolderPath(System.Environment.SpecialFolder.UserProfile);
-
---- i
 // lock chooses the versions for the project that 'path' names, records them in its lock, and keeps their files in the
 // cache. It raises '#Refused' where no version of a package is what all that ask for it take, or a repository cannot
 // give what is asked.
@@ -209,16 +205,20 @@ local_requirements = (
 				(arrays.append(found, more), after)
 			})
 		 }
-		 & (_ : manifests.#Toolchain | manifests.#NuGet | manifests.#Assembly) { (found, done) }
+		 & (_ : manifests.#Toolchain) { (found, done) }
 	})
 }
 
 // cache returns the directory of the cache: that of the variable 'I_PACKAGES', which names an absolute path, or
 // '.i/packages' in the home directory. It raises '#Refused' for a path that is not absolute.
-cache = () <- (process : #Process, _ : #Foreign, _ : #Fail[#Refused]) -> String {
+cache = () <- (process : #Process, _ : #Fail[#Refused]) -> String {
 	process.variable("I_PACKAGES")
 	|> options.filter((path) { path != "" })
-	|> (#None()) { paths.join(home(), ".i", "packages") }
+	|> (#None()) {
+		process.variable("HOME")
+		|> (#Some(home) ? paths.is_absolute(home)) { paths.join(home, ".i", "packages") }
+		 & (_) { refusals.refuse("Set HOME or I_PACKAGES to an absolute path.") }
+	}
 	 & (#Some(path) ? paths.is_absolute(path)) { path }
 	 & (#Some(path)) { refusals.refuse("I_PACKAGES must be an absolute path, and '" <> path <> "' is not one.") }
 }

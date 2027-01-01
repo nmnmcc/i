@@ -11,7 +11,6 @@
 	(if, not, show) = std/core,
 	std/data/json,
 	std/data/strings,
-	(csharp) = std/languages,
 )
 
 (
@@ -22,10 +21,9 @@
 	to_lcov,
 )
 
---- csharp
-public static string[] SourceFiles() => global::I.Runtime.Coverage.Files();
-
-public static long[] LinesOf(string file, bool hasRun) => global::I.Runtime.Coverage.Lines(file, hasRun);
+--- c
+source_files : () -> Array[String] = i_p_covered_files
+lines_of : (file : String, has_run : Bool) -> Array[Int] = i_p_covered_lines
 
 --- i
 // Covered is a file of the package, with the line of each statement that has run and of each that has not.

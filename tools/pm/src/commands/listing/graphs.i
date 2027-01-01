@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// The packages of a build as a graph, from the manifests of its packages, 'i.lock', and what NuGet has restored: each
-// with its version, where it comes from, and what it takes.
+// The direct dependencies of each package, with the shortest paths to them.
 
 (
 	pm/commands/locking,
@@ -9,6 +8,8 @@
 	pm/manifests,
 	(#Refused) = pm/refusals,
 	pm/repositories,
+	pm/resolution,
+	pm/versions,
 )
 
 (
@@ -21,10 +22,9 @@
 
 // A #Node is a package of a build: its version and where it comes from, if it has them, and the keys of the packages
 // that it takes.
-#Node = (name = String, version = Option[String], source = Option[String], dependencies = Array[String])
+#Node = (name = String, directory = String, cached = Bool, version = Option[String], source = Option[String], dependencies = Array[String])
 
-// A #Graph is the packages of a build by key, which tells those of i from those of NuGet and assemblies, and the key of
-// the program.
+// A #Graph holds the program and each package that it uses.
 #Graph = (root = String, nodes = #Map[String, #Node])
 
 // What a walk over the manifests needs besides the graph so far.
@@ -34,12 +34,20 @@
 	lock      = Array[locks.#Entry],
 	cache     = String,
 	toolchain = String,
+	missing   = (String) -> Result[(), #Refused],
 )
 
 // graph returns the packages of the build of the project in 'directory', whose packages of repositories are in 'cache',
-// and those of the toolchain in 'toolchain'. It raises '#Refused' where a manifest, the lock, or what NuGet restored
+// and those of the toolchain in 'toolchain'. It raises '#Refused' where a manifest or the lock
 // cannot be read, or the cache lacks a package.
-graph = (directory : String, cache : String, toolchain : String) <- (_ : #Files, _ : #Fail[#Refused]) -> #Graph {
+graph = [N](
+	directory : String,
+	cache     : String,
+	toolchain : String,
+	missing : (String) <- (..N, #Fail[#Refused]) -> () = (name : String) {
+		refusals.refuse("'" <> name <> "' is not in the cache. Run 'i fetch'.")
+	},
+) <- (_ : #Files, _ : #Fail[#Refused]) -> #Graph {
 	root = locking.manifest_in(directory)
 	walk = #Walk(
 		root      = directory,
@@ -47,10 +55,11 @@ graph = (directory : String, cache : String, toolchain : String) <- (_ : #Files,
 		lock      = locking.read_lock(paths.join(directory, "i.lock")),
 		cache     = cache,
 		toolchain = toolchain,
+		missing   = core.bound((name : String) { catch(() { missing(name) }) }),
 	)
-	key = "i:" <> root.name
+	key = root.name
 	nodes = visit(walk, directory, key, root, maps.empty())
-	#Graph(root = key, nodes = restored(nodes, paths.join(directory, "obj", "project.assets.json")))
+	#Graph(root = key, nodes = nodes)
 }
 
 // Adds the package in 'directory', with what it takes, unless it is there.
@@ -62,102 +71,71 @@ visit = (
 	nodes     : #Map[String, #Node],
 	version   : Option[String] = #None(),
 	source    : Option[String] = #None(),
+	within    : Option[String] = #None(),
 ) <- (_ : #Files, _ : #Fail[#Refused]) -> #Map[String, #Node] {
-	@if(maps.contains_key(nodes, key), nodes, {
+	@if(key == manifest.name, (), refusals.refuse("Expected '" <> key <> "' in '" <> directory <> "', found '" <> manifest.name <> "'."))
+	maps.get(nodes, key)
+	|> (#Some(earlier)) {
+		@if(paths.normalize(earlier.directory) == paths.normalize(directory), nodes, refusals.refuse("Two packages are named '" <> key <> "'."))
+	}
+	 & (#None()) {
 		// Before what it takes, so that a cycle of directories ends here.
-		node = #Node(name = manifest.name, version = version, source = source, dependencies = arrays.of())
+		node = #Node(name = key, directory = directory, cached = options.is_some(within), version = version, source = source, dependencies = arrays.of())
 		(walked, taken) = arrays.fold(manifest.dependencies, (maps.insert(nodes, key, node), arrays.of()), (
 			(nodes : #Map[String, #Node], keys : Array[String]),
 			(name, declared),
 		) {
-			(base, asked) = maps.get(walk.overrides, name)
-				|> (#Some(replacement)) { (walk.root, replacement) }
-				 & (#None()) { (directory, declared) }
-			(next, added) = follow(walk, base, name, asked, nodes)
+			(base, asked, limit) = maps.get(walk.overrides, name)
+				|> (#Some(replacement)) { (walk.root, replacement, #None()) }
+				 & (#None()) { (directory, declared, within) }
+			(next, added) = follow(walk, base, name, asked, nodes, limit)
 			(added, arrays.append(keys, arrays.of(next)))
 		})
 		maps.insert(walked, key, #Node(..node, dependencies = taken))
-	})
+	 }
 }
 
 // Adds what a dependency of a package in 'directory' names, and gives its key.
-follow = (walk : #Walk, directory : String, name : String, asked : manifests.Source, nodes : #Map[String, #Node]) <- (
+follow = (walk : #Walk, directory : String, name : String, asked : manifests.Source, nodes : #Map[String, #Node], within : Option[String]) <- (
 	files : #Files,
 	_     : #Fail[#Refused],
 ) -> (String, #Map[String, #Node]) {
-	key = "i:" <> name
+	key = name
 	asked
-	|> (manifests.#NuGet(range = range)) { leaf(nodes, "n:" <> strings.to_lower(name), name, "NuGet", version = #Some(range)) }
-	 & (manifests.#Assembly(path = path)) { leaf(nodes, "a:" <> name, name, "assembly " <> path) }
-	 & (manifests.#Toolchain()) {
+	|> (manifests.#Toolchain()) {
 		child = walk.toolchain <> "/" <> name
 		(key, visit(walk, child, key, locking.manifest_in(child), nodes, source = #Some("toolchain")))
-	 }
+	}
 	 & (manifests.#Directory(path = path)) {
 		child = paths.normalize(paths.join(directory, path))
+		within
+		|> (#Some(root) ? options.is_none(manifests.within(paths.relative(root, directory), path))) {
+			refusals.refuse("The path '" <> path <> "' leaves the cached package in '" <> root <> "'.")
+		}
+		 & (_) { () }
 		source = "directory " <> paths.relative(walk.root, child)
-		(key, visit(walk, child, key, locking.manifest_in(child), nodes, source = #Some(source)))
+		(key, visit(walk, child, key, locking.manifest_in(child), nodes, source = #Some(source), within = within))
 	 }
 	 & (git : manifests.#Git) {
 		entry = arrays.find(walk.lock, (entry) { entry.name == name })
 			|> (#Some(entry)) { entry }
 			 & (#None()) { refusals.refuse("'i.lock' does not record '" <> name <> "'. Run 'i lock'.") }
+		same = repositories.is_same_repository(git.url, entry.url) && git.directory == entry.directory
+		taken = resolution.accepts(git, options.flat_map(entry.version, versions.parse), entry.commit)
+		@if(same && taken, (), refusals.refuse("'i.lock' does not satisfy the request for '" <> name <> "' in '" <> directory <> "'. Run 'i lock'."))
 		child = repositories.directory_in_cache(walk.cache, name, entry.hash)
-		@if(files.exists(child <> "/i.toml"), (), refusals.refuse("'" <> name <> "' is not in the cache. Run 'i fetch'."))
+		@if(files.exists(child <> "/i.toml"), (), results.or_raise(walk.missing(name)))
 		version = options.default_value(entry.version, "commit " <> strings.take(entry.commit, 12))
 		package = locking.manifest_in(child)
-		(key, visit(walk, child, key, package, nodes, version = #Some(version), source = #Some("git " <> git.url)))
+		(key, visit(walk, child, key, package, nodes, version = #Some(version), source = #Some("git " <> git.url), within = #Some(child)))
 	 }
-}
-
-leaf = (nodes : #Map[String, #Node], key : String, name : String, source : String, version : Option[String] = #None()) -> (
-	String,
-	#Map[String, #Node],
-) {
-	node = #Node(name = name, version = version, source = #Some(source), dependencies = arrays.of())
-	(key, @if(maps.contains_key(nodes, key), nodes, maps.insert(nodes, key, node)))
-}
-
-// The graph with what NuGet restored: the versions of its packages, and what they take themselves.
-restored = (nodes : #Map[String, #Node], assets : String) <- (files : #Files, _ : #Fail[#Refused]) -> #Map[String, #Node] {
-	@if(files.exists(assets), {
-		text = refusals.or_refuse(() { files.read(assets) })
-		value = catch(() { json.parse(text) })
-			|> (#Ok(value)) { value }
-			 & (#Error(json.#InvalidJson(message = message, ..))) {
-				refusals.refuse("'" <> assets <> "' is not valid JSON: " <> message)
-			 }
-		targets = json.get(value, "targets")
-			|> (#Some(targets : #Map[String, Json])) { maps.to_array(targets) }
-			 & (_) { arrays.of() }
-		libraries = arrays.first(targets)
-			|> (#Some((_, libraries : #Map[String, Json]))) { maps.to_array(libraries) }
-			 & (_) { arrays.of() }
-		arrays.fold(libraries, nodes, (nodes : #Map[String, #Node], (written, library)) {
-			(json.get(library, "type"), strings.split(written, "/"))
-			|> ((#Some("package"), parts)) {
-				id = arrays.at(parts, 0)
-				version = arrays.at(parts, arrays.length(parts) - 1)
-				taken = json.get(library, "dependencies")
-					|> (#Some(dependencies : #Map[String, Json])) {
-						arrays.map(maps.keys(dependencies), (dependency) { "n:" <> strings.to_lower(dependency) })
-					}
-					 & (_) { arrays.of() }
-				key = "n:" <> strings.to_lower(id)
-				name = maps.get(nodes, key) |> (#Some(node)) { node.name } & (#None()) { id }
-				node = #Node(name = name, version = #Some(version), source = #Some("NuGet"), dependencies = taken)
-				maps.insert(nodes, key, node)
-			}
-			 & (_) { nodes }
-		})
-	}, nodes)
 }
 
 // listed returns a line for each package that the program takes, in the order of their names, with what brings it in,
 // if not the program itself.
 listed = (graph : #Graph) -> Array[String] {
 	parents = paths_from(graph, graph.root)
-	keys = arrays.filter(maps.keys(parents), (key) { key != graph.root && key != "i:std" })
+	keys = arrays.filter(maps.keys(parents), (key) { key != graph.root && key != "std" })
 	rows = arrays.map(keys, (key) {
 		node = node_of(graph, key)
 		parent = maps.get_or(parents, key, graph.root)
@@ -174,7 +152,7 @@ listed = (graph : #Graph) -> Array[String] {
 chains = (graph : #Graph, name : String) -> Array[String] {
 	targets = arrays.filter(maps.keys(graph.nodes), (key) {
 		node = node_of(graph, key)
-		node.name == name || strings.starts_with(key, "n:") && strings.to_lower(node.name) == strings.to_lower(name)
+		node.name == name
 	})
 	root = node_of(graph, graph.root)
 	direct = arrays.sort_by(root.dependencies, (key) { strings.to_lower(node_of(graph, key).name) })
@@ -195,9 +173,7 @@ label = (node : #Node) -> String {
 }
 
 node_of = (build : #Graph, key : String) -> #Node {
-	maps.get(build.nodes, key)
-	|> (#Some(node)) { node }
-	 & (#None()) { #Node(name = strings.skip(key, 2), version = #None(), source = #None(), dependencies = arrays.of()) }
+	options.or_panic(maps.get(build.nodes, key))
 }
 
 // The packages that 'from' leads to, each with the one before it on a shortest way, and 'from' with itself.

@@ -6,15 +6,12 @@
 #     curl -fsSL https://github.com/nmnmcc/i/releases/latest/download/install.sh | bash
 #     curl -fsSL https://github.com/nmnmcc/i/releases/latest/download/install.sh | bash -s -- 0.1.0
 #
-# i needs the .NET 11 SDK, which the installer does not install: without one, it says where to get it. What it does
-# install goes into the home directory, and nothing needs root:
+# Compilation requires Clang, the system C headers and a linker. The installer writes to:
 #
-#     ~/.i/versions/<version>  each installed version; 'current' is a link to the one that runs
-#     ~/.i/dotnet              a link to the .NET SDK that i uses
-#     ~/.local/bin/i           a link to ~/.i/versions/current/i
+#     ~/.i/versions/<version>  each installed version
+#     ~/.local/bin/i           a link to ~/.i/versions/current/bin/i
 #
-# I_HOME takes the place of ~/.i, and I_RELEASE_URL that of https://github.com/nmnmcc/i/releases, as a mirror with the
-# same layout. 'i upgrade' runs this script, so it keeps installing the files of older releases.
+# I_HOME overrides ~/.i. I_RELEASE_URL can name a mirror with the layout of GitHub Releases.
 
 set -euo pipefail
 
@@ -49,8 +46,7 @@ platform() {
     case $(uname -s) in
         Linux) os=linux ;;
         Darwin) os=osx ;;
-        *) fail "There is no build for $(uname -s). On Windows, run in PowerShell:
-    irm https://github.com/nmnmcc/i/releases/latest/download/install.ps1 | iex" ;;
+        *) fail "There is no build for $(uname -s). On Windows, use Linux in WSL." ;;
     esac
     case $(uname -m) in
         x86_64 | amd64) arch=x64 ;;
@@ -68,54 +64,13 @@ platform() {
     say "$os-$arch"
 }
 
-# The directory of the .NET that has an SDK of version 11 that 'dotnet' finds, or nothing. A preview does not count.
-sdk_root() {
-    "$1" --list-sdks 2>/dev/null | sed -n 's/^11\.[0-9]*\.[0-9]* \[\(.*\)\/sdk\]$/\1/p' | tail -n 1
-}
-
-# Whether the .NET in a directory has what i needs: an SDK of version 11, and the runtimes of .NET and ASP.NET Core.
-usable() {
-    local runtimes
-    [ -x "$1/dotnet" ] && [ -n "$(sdk_root "$1/dotnet")" ] || return 1
-    runtimes=$("$1/dotnet" --list-runtimes 2>/dev/null) || return 1
-    grep -q '^Microsoft\.NETCore\.App 11\.[0-9]*\.[0-9]* ' <<<"$runtimes" &&
-        grep -q '^Microsoft\.AspNetCore\.App 11\.[0-9]*\.[0-9]* ' <<<"$runtimes"
-}
-
-# The directory of a usable .NET of the computer, or nothing: that of the 'dotnet' on the PATH, or else one where the
-# installers of Microsoft put it, which the PATH of this shell need not name yet.
-find_dotnet() {
-    local found root
-    if found=$(command -v dotnet) && root=$(sdk_root "$found"); then
-        # Homebrew keeps each version in a directory of its own, which an upgrade removes; 'opt' links to the current one.
-        local homebrew='^(.*)/Cellar/([^/]+)/[^/]+/(.*)$'
-        if [[ $root =~ $homebrew ]] && [ -d "${BASH_REMATCH[1]}/opt/${BASH_REMATCH[2]}/${BASH_REMATCH[3]}" ]; then
-            root=${BASH_REMATCH[1]}/opt/${BASH_REMATCH[2]}/${BASH_REMATCH[3]}
-        fi
-        if usable "$root"; then
-            say "$root"
-            return
-        fi
-    fi
-    # 'dotnet-install.sh' installs into ~/.dotnet, and the package for macOS into /usr/local/share/dotnet.
-    for root in "${DOTNET_ROOT:-}" "$HOME/.dotnet" /usr/local/share/dotnet; do
-        if usable "$root"; then
-            say "$root"
-            return
-        fi
-    done
-}
-
-# Builds and runs a project with the i that was downloaded, so that a version that cannot work here is not installed. A
-# project is built by the .NET SDK, which a single file is not. It runs in the directory of the project, so that no
-# 'global.json' of the current directory takes part.
+# Exercise the entire native toolchain before changing the active version.
 check() {
     local work=$1 said
-    rm -rf "$work/check"
     mkdir -p "$work/check/src"
     printf 'name = "check"\n' >"$work/check/i.toml"
     printf 'main = () { print("ok") }\n' >"$work/check/src/main.i"
-    if said=$(cd "$work/check" && "$work/i/i" run . 2>&1) && [ "$(printf '%s\n' "$said" | tail -n 1)" = ok ]; then
+    if said=$(cd "$work/check" && I_CACHE=off "$work/i/bin/i" run . 2>&1) && [ "$(printf '%s\n' "$said" | tail -n 1)" = ok ]; then
         return 0
     fi
     printf '%s\n' "$said" >&2
@@ -139,7 +94,7 @@ main() {
     esac
     # Another program of the name 'i' is not replaced. The link of this installation can name its home in another way,
     # such as through a symbolic link.
-    if { [ -e "$bin/i" ] || [ -L "$bin/i" ]; } && ! [ "$bin/i" -ef "$home/versions/current/i" ]; then
+    if { [ -e "$bin/i" ] || [ -L "$bin/i" ]; } && ! [ "$bin/i" -ef "$home/versions/current/bin/i" ]; then
         case $(readlink "$bin/i" || true) in
             "$home"/*) ;;
             *) fail "$bin/i is not of this installation. Move it away, and run the installer again." ;;
@@ -148,16 +103,11 @@ main() {
 
     local build
     build=$(platform)
-    # The installer links the .NET SDK and does not install it: without one, it installs nothing.
-    local dotnet=$home/dotnet
-    usable "$dotnet" || dotnet=$(find_dotnet)
-    local page=https://dotnet.microsoft.com/download/dotnet/11.0
-    [ -n "$dotnet" ] || fail "i needs the .NET 11 SDK. Install it from $page and run the installer again."
+    command -v "${CC:-clang}" >/dev/null 2>&1 ||
+        fail "Install Clang, the C development headers and a linker, then run the installer again."
     mkdir -p "$home/versions"
-    local work
     work=$(mktemp -d "$home/install.XXXXXX")
-    # shellcheck disable=SC2064 # The directory is named now, while the variable is in scope.
-    trap "rm -rf '$work'" EXIT
+    trap 'rm -rf "$work"' EXIT
 
     if [ -z "$version" ]; then
         download "$releases/latest/download/VERSION" "$work/VERSION" || fail "The latest release cannot be found at $releases."
@@ -175,18 +125,10 @@ main() {
     # The files belong to who runs the installer, also to root.
     tar -xzof "$work/$archive" -C "$work"
 
-    # The command 'i' looks for .NET at '<home>/dotnet' first, so it finds the SDK wherever it is.
-    local linked=
-    if [ "$dotnet" != "$home/dotnet" ]; then
-        rm -f "$home/dotnet"
-        ln -s "$dotnet" "$home/dotnet"
-        linked=yes
-        say "i uses the .NET SDK in $dotnet."
-    fi
+    [ -x "$work/i/bin/i" ] && [ "$(cat "$work/i/VERSION")" = "$version" ] ||
+        fail "The archive does not contain the native toolchain for i $version."
     if ! check "$work"; then
-        # The next run looks for an SDK again.
-        [ -z "$linked" ] || rm "$home/dotnet"
-        fail "i cannot build and run a program here with the .NET SDK in $dotnet. See the message above."
+        fail "i cannot build and run a program here. Check Clang, the C headers and the linker. See the message above."
     fi
 
     local target=$home/versions/$version previous
@@ -200,7 +142,7 @@ main() {
     fi
     ln -sfn "$version" "$home/versions/current"
     mkdir -p "$bin"
-    ln -sfn "$home/versions/current/i" "$bin/i"
+    ln -sfn "$home/versions/current/bin/i" "$bin/i"
 
     # The version before stays, because programs such as 'i lsp' can still run from it.
     local directory name
@@ -225,7 +167,7 @@ main() {
         *)
             say "Add $bin to your PATH, such as with:"
             case ${SHELL##*/} in
-                fish) say "    fish_add_path $bin" ;;
+                fish) say "    fish_add_path \"\$HOME/.local/bin\"" ;;
                 zsh) say "    echo 'export PATH=\"\$HOME/.local/bin:\$PATH\"' >> ~/.zshrc" ;;
                 *) say "    echo 'export PATH=\"\$HOME/.local/bin:\$PATH\"' >> ~/.profile" ;;
             esac
@@ -233,4 +175,7 @@ main() {
     esac
 }
 
-main "$@"
+# The release scripts source this file for platform and checksum.
+if [[ -z ${BASH_SOURCE[0]:-} || ${BASH_SOURCE[0]} == "$0" ]]; then
+    main "$@"
+fi

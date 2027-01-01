@@ -1,7 +1,7 @@
 {
   "name": "i-language",
   "displayName": "i",
-  "description": "Language support for i, with regions in C#, F#, HTML, and every language that is written in i.",
+  "description": "Language support for i, including C declarations, HTML and custom regions.",
   "version": "0.1.0",
   "publisher": "nmnmcc",
   "license": "GPL-3.0-or-later",
@@ -24,8 +24,6 @@
         "scopeName": "source.i",
         "path": "./syntaxes/i.tmLanguage.json",
         "embeddedLanguages": {
-          "meta.embedded.block.csharp": "csharp",
-          "meta.embedded.block.fsharp": "fsharp",
           "meta.embedded.block.html": "html"
         }
       }
@@ -48,7 +46,7 @@
           "items": { "type": "string" },
           "default": ["i", "lsp"],
           "scope": "machine",
-          "markdownDescription": "The command that starts the language server, such as `[\"dotnet\", \"/path/to/i.dll\", \"lsp\"]`."
+          "markdownDescription": "The command that starts the language server, such as `[\"/path/to/bin/i\", \"lsp\"]`."
         }
       }
     }

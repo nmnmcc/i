@@ -9,118 +9,17 @@
 // waits for it, so the test is fast and always gives the same result.
 
 (
-	(csharp) = std/languages,
-)
-
-(
 	#Clock(..),
 	live,
 	elapsed,
 	virtual,
 )
 
---- csharp pure
-using System;
-using System.Collections.Generic;
-using System.Threading;
-using System.Threading.Tasks;
-using I.Runtime;
-
-public static async ValueTask<R> Imagine<R>(
-    long start, Func<Func<long>, Func<long, ValueTask>, ValueTask<R>> body)
-{
-    var time = new Time(start, Fiber.Current);
-    R result = default;
-    try
-    {
-        await time.Run(async () => result = await body(() => time.Now, time.Sleep));
-    }
-    catch (OperationCanceledException) when (time.Stopped)
-    {
-        throw Time.Deadlock();
-    }
-    return result;
-}
-
-public static long WallClock([Need] Foreign foreign) => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-
-public static long Monotonic([Need] Foreign foreign) => global::System.Environment.TickCount64;
-
-public static async Task Pause(long milliseconds, [Need] Foreign foreign)
-{
-    // 'Task.Delay' takes at most about 49 days at a time.
-    const long Longest = 1_000_000_000;
-    for (; milliseconds > Longest; milliseconds -= Longest)
-        await Task.Delay(TimeSpan.FromMilliseconds(Longest), Fiber.Cancellation);
-    if (milliseconds > 0) await Task.Delay(TimeSpan.FromMilliseconds(milliseconds), Fiber.Cancellation);
-}
-
-// The time of a bubble. When none of its tasks can go on, it is the time at which the next of those that sleep wakes.
-// One task wakes at a time, also of several that sleep until the same moment, so that they always go on in the same
-// order: that in which they began to sleep.
-private sealed class Time
-{
-    private readonly Bubble bubble;
-    // In the order in which they wake, each with whether it is in the bubble. It is also the lock.
-    private readonly PriorityQueue<(TaskCompletionSource End, bool Counts), (long At, long Order)> sleepers = new();
-    private readonly Fiber owner;
-    private long now;
-    private long order;
-
-    public Time(long start, Fiber owner)
-    {
-        now = start;
-        this.owner = owner;
-        bubble = new Bubble(Advance);
-    }
-
-    public long Now => Volatile.Read(ref now);
-
-    // Whether no task could ever have gone on.
-    public bool Stopped { get; private set; }
-
-    public static Exception Deadlock() =>
-        new ProgramStoppedException("Every task waits for another one, so none of them can go on.");
-
-    public Task Run(Func<Task> body) => bubble.Run(body);
-
-    public async ValueTask Sleep(long milliseconds)
-    {
-        if (milliseconds <= 0) return;
-        var cancellation = Fiber.Cancellation;
-        var sleeper = new TaskCompletionSource();
-        lock (sleepers) sleepers.Enqueue((sleeper, Bubble.Current == bubble), (now + milliseconds, order++));
-        using (cancellation.UnsafeRegister(_ => sleeper.TrySetCanceled(cancellation), null))
-            await Bubble.Idle(bubble, sleeper.Task);
-    }
-
-    private void Advance()
-    {
-        while (true)
-        {
-            (TaskCompletionSource End, bool Counts) next;
-            lock (sleepers)
-            {
-                if (!sleepers.TryDequeue(out next, out var wakes)) break;
-                if (next.End.Task.IsCompleted) continue;
-                Volatile.Write(ref now, wakes.At);
-            }
-            // The bubble does not notice when a task from outside, such as one that a request to a server has started,
-            // waits again, so the time goes on without it.
-            if (next.End.TrySetResult() && next.Counts) return;
-        }
-        if (!Stopped)
-        {
-            Stopped = true;
-            owner.Cancel();
-            if (!bubble.IsIdle) return;
-        }
-        // The tasks wait in a cleanup, which nothing can end. A test then fails, and any other program stops.
-        if (owner.Abandon(Deadlock())) return;
-        Runtime.Report(Deadlock());
-        Environment.Exit(134);
-    }
-}
+--- c pure
+wall_clock : () <- (#Foreign) -> Int = i_p_now
+monotonic : () <- (#Foreign) -> Int = i_p_ticks
+pause : (Int) <- (#Foreign) -> () = i_p_sleep
+imagine : [A, N](Int, (() -> Int, (Int) -> ()) <- (..N) -> A) <- (..N) -> A = i_p_imagine
 
 --- i
 // A #Clock is the clock of the program: it tells the time, and waits.

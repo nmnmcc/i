@@ -8,7 +8,6 @@
 
 (
 	(show) = std/core,
-	(csharp) = std/languages,
 	(#Error, #Ok, Result) = std/results,
 )
 
@@ -18,45 +17,10 @@
 	or_panic,
 )
 
---- csharp pure
-using System;
-using System.Threading.Tasks;
-using I.Runtime;
+attempt = [A, E, N](body : ((E) -> Never) <- (..N) -> A) -> Result[A, E] { handle(body, #Ok, #Error) }
 
-private sealed class Escaped : FailureException
-{
-    public readonly object Tag;
-    public readonly object Value;
-
-    public Escaped(object tag, object value) : base("A failure was raised outside the 'catch' that handles it.")
-    {
-        Tag = tag;
-        Value = value;
-    }
-
-    public override object Raised => Value;
-}
-
-// Runs 'body' with a function that does not return: calling it ends 'body', and its argument is the error.
-public static async ValueTask<Result<A, E>> Attempt<A, E, B>(Func<Func<E, B>, ValueTask<A>> body)
-{
-    var tag = new object();
-    var returned = false;
-    try
-    {
-        return new Ok<A>(await body(value => throw (returned
-            ? new ProgramStoppedException("failures.catch: a failure was raised after the 'catch' that handles it returned.")
-            : (Exception)new Escaped(tag, value))));
-    }
-    catch (Escaped e) when (ReferenceEquals(e.Tag, tag))
-    {
-        return new Error<E>((E)e.Value);
-    }
-    finally
-    {
-        returned = true;
-    }
-}
+--- c pure
+handle : [A, E, B, N](body : ((E) -> Never) <- (..N) -> A, success : (A) -> B, failure : (E) -> B) <- (..N) -> B = i_p_handle
 
 --- i
 

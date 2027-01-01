@@ -1,28 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Tasks share a thread for each processor. A task that computes for long, however it does, does not keep others from
-// running: each part here ends only because a task that starts last gets its turn among them.
---- csharp
-private static readonly System.Threading.ManualResetEventSlim Gate = new();
+// A task that computes or waits in a C callback gives other tasks a turn.
+--- c
+pass : () -> Int = gate_pass
+open : () -> () = gate_open
+stopped : () -> Int = gate_stopped
+stop : () -> () = gate_stop
 
-// Waits for 'Open' without giving its thread back, as a blocking call of .NET does.
-public static long Pass()
-{
-    Gate.Wait();
-    return 1;
-}
-
-public static void Open() => Gate.Set();
-
-private static long stopped;
-
-// Both return at once, so a function that calls them cannot wait.
-public static long Stopped() => System.Threading.Volatile.Read(ref stopped);
-
-public static void Stop() => System.Threading.Volatile.Write(ref stopped, 1);
-
-// Calls 'f' from a signature that cannot wait.
-public static long Apply(System.Func<long, long> f, long value) => f(value);
+--- c pure
+apply : [N]((Int) <- (..N) -> Int, Int) <- (..N) -> Int = gate_apply
 
 --- i
 // Enough tasks that every processor of any computer has some to do.
@@ -38,7 +24,7 @@ recurse = (depth : Int) <- (_ : #State[Int]) -> Int {
 	depth |> (0) { spin() } & (_) { recurse(depth - 1) + 0 }
 }
 
-// Computes until told to stop, in a function that cannot wait, so it keeps its thread while others have their turn.
+// Computes until told to stop, with a call to C on each turn.
 watch = () -> Int { stopped() |> (1) { 1 } & (_) { watch() } }
 
 // Sleeps so many times that it ends only if the tasks that compute make room for it each time.

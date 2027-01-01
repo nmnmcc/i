@@ -10,19 +10,16 @@
 //         telemetry.count("books.lent", 1)
 //     }
 //
-// 'main' receives 'live', which records with the diagnostics of .NET, as the source and the meter 'i'. Nothing happens
-// unless something listens, such as 'dotnet-counters' or the package 'opentelemetry', which sends the spans and
-// measurements on in the format of OpenTelemetry. The requests of 'std/http' belong to the span in which they are made,
-// and those that 'std/http/server' answers to the span of the program that made them, because .NET sends the header
-// 'traceparent' of W3C. A test keeps what a function records with 'capture'.
+// Use 'listen' to install a recorder for a call and its tasks. Without a recorder, running a span just runs its
+// body. A test can keep the spans and measurements of a call with 'capture'.
 
 (
 	std/collections/arrays,
 	(#Cons, #Nil, List) = std/collections/lists,
 	(#Map) = std/collections/maps,
+	std/concurrency/locals,
 	(ensure) = std/concurrency/scopes,
 	std/concurrency/states,
-	(csharp) = std/languages,
 	(#None, #Some, Option) = std/options,
 )
 
@@ -31,79 +28,11 @@
 	#Span(..),
 	Measurement,
 	live,
+	listen,
 	silent,
 	capture,
 )
 
---- csharp
-using System;
-using System.Collections.Concurrent;
-using System.Diagnostics;
-using System.Diagnostics.Metrics;
-using System.Threading.Tasks;
-using I.Runtime;
-
-private static readonly ActivitySource Source = new("i");
-private static readonly Meter Measured = new("i");
-private static readonly ConcurrentDictionary<string, Counter<long>> Counters = new();
-private static readonly ConcurrentDictionary<string, Histogram<double>> Histograms = new();
-private static readonly ConcurrentDictionary<string, Gauge<double>> Gauges = new();
-
-// Numbers, texts, and truths as they are, and any other value as it is shown.
-private static object Plain(object value) =>
-    value is long or double or string ? value : Operations.IsBool(value) ? Operations.IsTrue(value) : Runtime.Show(value);
-
-private static TagList Tags(object attributes)
-{
-    var set = (SetValue)attributes;
-    var tags = new TagList();
-    for (var i = 0; i < set.Shape.Labels.Length; i++)
-        tags.Add(set.Shape.Labels[i], Plain(set.Fields[set.Shape.Positions + i]));
-    return tags;
-}
-
-private static void Annotate(Activity span, object attributes)
-{
-    foreach (var (key, value) in Tags(attributes)) span?.SetTag(key, value);
-}
-
-// The name of what was raised, such as '#NotFound', without its values, which can be secrets.
-private static string Kind(object raised) =>
-    raised is SetValue { Shape.Name: { Length: > 0 } name } ? name : raised?.GetType().Name ?? "failure";
-
-public static async ValueTask<R> RunInSpan<R>(string name, object attributes, Func<ValueTask<R>> body)
-{
-    using var span = Source.StartActivity(name);
-    Annotate(span, attributes);
-    try
-    {
-        return await body();
-    }
-    catch (FailureException failure) when (span is not null)
-    {
-        span.SetTag("error.type", Kind(failure.Raised));
-        span.SetStatus(ActivityStatusCode.Error);
-        throw;
-    }
-    catch (Exception panic) when (span is not null && panic is not OperationCanceledException)
-    {
-        span.SetStatus(ActivityStatusCode.Error, panic.Message);
-        throw;
-    }
-}
-
-public static void AnnotateCurrent(object attributes) => Annotate(Activity.Current, attributes);
-
-public static void AddToCounter(string name, long amount, object attributes) =>
-    Counters.GetOrAdd(name, n => Measured.CreateCounter<long>(n)).Add(amount, Tags(attributes));
-
-public static void RecordValue(string name, double value, object attributes) =>
-    Histograms.GetOrAdd(name, n => Measured.CreateHistogram<double>(n)).Record(value, Tags(attributes));
-
-public static void SetGauge(string name, double value, object attributes) =>
-    Gauges.GetOrAdd(name, n => Measured.CreateGauge<double>(n)).Record(value, Tags(attributes));
-
---- i
 // A #Telemetry takes the spans and measurements of a program. The labels after the arguments of its operations are
 // attributes, which say what a span or a measurement is about, so that it can be searched and summed.
 #Telemetry = (
@@ -128,29 +57,28 @@ public static void SetGauge(string name, double value, object attributes) =>
 // '("books.lent", 1, shelf = 3)'.
 Measurement = (String, Int | Float, .. = Data)
 
-// live returns the telemetry of .NET, which anything in the program that listens receives.
-live = () <- (foreign : #Foreign) -> #Telemetry {
-	#Telemetry(
-		span = [A, N](name : String, body : () <- (..N) -> A, .. = attributes : Data) -> A {
-			run_in_span(name, attributes, body) <- (foreign)
-		},
-		annotate = (.. = attributes : Data) { annotate_current(attributes) <- (foreign) },
-		count    = (name, amount, .. = attributes : Data) { add_to_counter(name, amount, attributes) <- (foreign) },
-		record   = (name, value, .. = attributes : Data) { record_value(name, value, attributes) <- (foreign) },
-		gauge    = (name, value, .. = attributes : Data) { set_gauge(name, value, attributes) <- (foreign) },
-	)
+// live returns the recorder installed by the caller, if any.
+live = () <- (_ : #Foreign) -> #Telemetry {
+	options.default_value(recorder.get(), unobserved)
+}
+
+recorder = locals.new[Option[#Telemetry]](#None())
+
+// listen runs 'body' with a recorder that 'live' also sees in child tasks.
+listen = [A, N](service : #Telemetry, body : () <- (..N, #Telemetry) -> A) -> A {
+	recorder.run(#Some(service), () { body() <- (service) })
 }
 
 // silent runs 'body' with telemetry that keeps nothing.
-silent = [A, N](body : () <- (..N, #Telemetry) -> A) -> A {
-	body() <- (#Telemetry(
-		span     = [B, M](_ : String, inner : () <- (..M) -> B, .. = _ : Data) -> B { inner() },
-		annotate = (..) { () },
-		count    = (_, _, ..) { () },
-		record   = (_, _, ..) { () },
-		gauge    = (_, _, ..) { () },
-	))
-}
+silent = [A, N](body : () <- (..N, #Telemetry) -> A) -> A { listen(unobserved, body) }
+
+unobserved = #Telemetry(
+	span     = [B, M](_ : String, inner : () <- (..M) -> B, .. = _ : Data) -> B { inner() },
+	annotate = (..) { () },
+	count    = (_, _, ..) { () },
+	record   = (_, _, ..) { () },
+	gauge    = (_, _, ..) { () },
+)
 
 // What 'capture' knows: the number of the next span, the spans that run and those that have ended, and what was
 // measured. A span is known by its number.
@@ -168,10 +96,10 @@ capture = [A, N](
 	body : () <- (..N, #Telemetry) -> A,
 ) -> (value = A, spans = Array[#Span], measurements = Array[Measurement]) {
 	// The number of the span that runs in a task and in the tasks that it starts.
-	current = scoped(#None())
+	current = locals.new[Option[Int]](#None())
 	start : #Recording = #Recording(next = 1, running = maps.empty(), names = maps.empty(), ended = #Nil(), measured = #Nil())
 	states.cell(start, (get, _, change) {
-		here = () -> Option[Int] { value_of(current) |> (number : Int) { #Some(number) } & (_) { #None() } }
+		here = current.get
 		measure = (measurement : Measurement) {
 			_ = change((recording) { #Recording(..recording, measured = #Cons(measurement, recording.measured)) })
 			()
@@ -203,7 +131,7 @@ capture = [A, N](
 				states.cell(initial = #True(), (failed : () -> Bool, mark : (Bool) -> (), _ : ((Bool) -> Bool) -> Bool) -> B {
 					ensure(
 						() -> B {
-							result = run_with_value(current, number, inner)
+							result = current.run(#Some(number), inner)
 							mark(#False())
 							result
 						},
@@ -236,14 +164,3 @@ capture = [A, N](
 		)
 	})
 }
---- csharp pure
-using System;
-using System.Threading.Tasks;
-using I.Runtime;
-
-public static object Scoped(object value) => new Ambient(value);
-
-public static object ValueOf(object ambient) => ((Ambient)ambient).Value;
-
-public static ValueTask<R> RunWithValue<R>(object ambient, object value, Func<ValueTask<R>> body) =>
-    ((Ambient)ambient).During(value, body);

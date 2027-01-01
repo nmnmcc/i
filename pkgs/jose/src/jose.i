@@ -24,9 +24,11 @@
 	verify,
 )
 
-// A #Key signs or verifies tokens with the algorithms that it allows. 'show' writes nothing of it, so that no log has
-// it.
-#Key = (handle = Any)
+// A #Key signs or verifies tokens with the algorithms that it allows. 'show' never includes key material.
+#Key = (entries = Array[Entry], signs = Bool)
+
+Entry = (handle = Any, allows = Array[String], id = String)
+Object = #Map[String, Json]
 
 to_source = (_ : #Key) -> String { "jose.#Key(..)" }
 
@@ -36,190 +38,110 @@ to_source = (_ : #Key) -> String { "jose.#Key(..)" }
 // #Refused says why a token is not accepted.
 #Refused = (message = String)
 
---- csharp pure
-using System;
-using System.Collections.Generic;
-using System.Linq;
-using System.Security.Cryptography;
-using System.Text.Json;
-using System.Text.Json.Nodes;
-using System.Threading.Tasks;
-using Microsoft.IdentityModel.JsonWebTokens;
-using Microsoft.IdentityModel.Tokens;
-using I.Runtime;
-
-private sealed class Keys
-{
-    public required SecurityKey[] Verifying { get; init; }
-    public required string[] Algorithms { get; init; }
-    public SigningCredentials Signing { get; init; }
-}
-
-private static Result<object, string> Found(Keys keys) => new Ok<object>(keys);
-
-private static Result<object, string> Bad(string message) => new Error<string>(message);
-
-public static Result<object, string> HmacKey(Bytes value, string algorithm)
-{
-    var needed = int.Parse(algorithm.AsSpan(2), System.Globalization.CultureInfo.InvariantCulture) / 8;
-    if (value.Length < needed) return Bad($"A secret for {algorithm} needs at least {needed} bytes.");
-    var key = new SymmetricSecurityKey(value.Memory.ToArray());
-    return Found(new Keys { Verifying = [key], Algorithms = [algorithm], Signing = new SigningCredentials(key, algorithm) });
-}
-
-public static Result<object, string> PemKey(string pem, string algorithm, bool signs)
-{
-    SecurityKey key;
-    string[] allowed;
-    try
-    {
-        var rsa = RSA.Create();
-        try
-        {
-            rsa.ImportFromPem(pem);
-            if (signs) rsa.ExportParameters(true);
-            if (rsa.KeySize < 2048) return Bad("An RSA key needs at least 2048 bits.");
-            key = new RsaSecurityKey(rsa);
-            allowed = ["RS256", "RS384", "RS512", "PS256", "PS384", "PS512"];
-        }
-        catch (Exception e) when (e is CryptographicException or ArgumentException)
-        {
-            var curve = ECDsa.Create();
-            curve.ImportFromPem(pem);
-            if (signs) curve.ExportParameters(true);
-            key = new ECDsaSecurityKey(curve);
-            allowed = [curve.KeySize switch { 256 => "ES256", 384 => "ES384", 521 => "ES512", _ => "none" }];
-            if (allowed[0] == "none") return Bad("An elliptic curve must be P-256, P-384, or P-521.");
-        }
-    }
-    catch (Exception e) when (e is CryptographicException or ArgumentException)
-    {
-        return Bad(signs ? "This is not a private key of RSA or an elliptic curve in PEM." : "This is not a key of RSA or an elliptic curve in PEM.");
-    }
-    var chosen = algorithm == "" ? allowed[0] : algorithm;
-    if (!allowed.Contains(chosen)) return Bad($"This key is not for '{chosen}', but for {string.Join(", ", allowed)}.");
-    return Found(new Keys { Verifying = [key], Algorithms = [chosen], Signing = signs ? new SigningCredentials(key, chosen) : null });
-}
-
-// The public keys of a JSON Web Key Set, without secrets, which such a set does not hold for anybody to read.
-public static Result<object, string> KeySetOf(string document)
-{
-    try
-    {
-        var keys = new JsonWebKeySet(document).GetSigningKeys().Where(k => k is not SymmetricSecurityKey).ToArray();
-        if (keys.Length == 0) return Bad("The set of keys has no public key that verifies signatures.");
-        return Found(new Keys
-        {
-            Verifying = keys,
-            Algorithms = ["RS256", "RS384", "RS512", "PS256", "PS384", "PS512", "ES256", "ES384", "ES512"],
-        });
-    }
-    catch (Exception e) when (e is ArgumentException or JsonException)
-    {
-        return Bad("This is not a set of JSON Web Keys.");
-    }
-}
-
-public static string Signed(object handle, string claims, long now, long lifetime, string issuer, string audience)
-{
-    var signing = ((Keys)handle).Signing ?? throw new ProgramStoppedException("jose.sign: this key verifies only.");
-    var payload = JsonNode.Parse(claims)!.AsObject();
-    payload["iat"] = now / 1000;
-    payload["exp"] = (now + lifetime) / 1000;
-    if (issuer != "") payload["iss"] = issuer;
-    if (audience != "") payload["aud"] = audience;
-    var handler = new JsonWebTokenHandler { SetDefaultTimesOnTokenCreation = false };
-    return handler.CreateToken(payload.ToJsonString(), signing);
-}
-
-// The claims of a token that the key accepts, as JSON, or why it does not.
-public static async ValueTask<Result<string, string>> Verified(
-    object handle, string token, long now, long leeway, string issuer, string audience)
-{
-    var keys = (Keys)handle;
-    string algorithm;
-    try
-    {
-        algorithm = new JsonWebToken(token).Alg;
-    }
-    catch (ArgumentException)
-    {
-        return new Error<string>("This is not a token that can be read.");
-    }
-    // Before anything else, so that no key is used with an algorithm that it is not for, and no token is without one.
-    if (algorithm == "none") return new Error<string>("The token is not signed.");
-    if (!keys.Algorithms.Contains(algorithm)) return new Error<string>("The token is signed with another algorithm.");
-    var result = await new JsonWebTokenHandler().ValidateTokenAsync(token, new TokenValidationParameters
-    {
-        IssuerSigningKeys = keys.Verifying,
-        ValidAlgorithms = keys.Algorithms,
-        TryAllIssuerSigningKeys = true,
-        ValidateIssuer = issuer != "",
-        ValidIssuer = issuer,
-        ValidateAudience = audience != "",
-        ValidAudience = audience,
-        // Checked below, with the time of the program.
-        ValidateLifetime = false,
-        RequireExpirationTime = false,
-    });
-    if (!result.IsValid) return new Error<string>(Reason(result.Exception));
-    var accepted = (JsonWebToken)result.SecurityToken;
-    // A header that says that it must be understood, and is not.
-    if (accepted.TryGetHeaderValue<object>("crit", out _)) return new Error<string>("The token needs what is not supported.");
-    if (accepted.ValidTo == DateTime.MinValue) return new Error<string>("The token has no expiration time.");
-    if (now - leeway >= Milliseconds(accepted.ValidTo)) return new Error<string>("The token has expired.");
-    if (accepted.ValidFrom != DateTime.MinValue && now + leeway < Milliseconds(accepted.ValidFrom))
-        return new Error<string>("The token is not valid yet.");
-    if (audience == "" && accepted.TryGetPayloadValue<object>("aud", out _))
-        return new Error<string>("The token is for another audience.");
-    return new Ok<string>(Base64UrlEncoder.Decode(accepted.EncodedPayload));
-}
-
-private static long Milliseconds(DateTime time) => new DateTimeOffset(time, TimeSpan.Zero).ToUnixTimeMilliseconds();
-
-private static string Reason(Exception exception) => exception switch
-{
-    SecurityTokenInvalidAlgorithmException => "The token is signed with another algorithm.",
-    SecurityTokenSignatureKeyNotFoundException or SecurityTokenInvalidSignatureException =>
-        "The signature is not that of the key.",
-    SecurityTokenInvalidIssuerException => "The token is from another issuer.",
-    SecurityTokenInvalidAudienceException => "The token is for another audience.",
-    _ => "This is not a token that can be read.",
-};
+--- c pure
+read_pem : (String, Bool) -> (Array[Any], String) = jose_read_pem
+read_public : (String, Bytes, Bytes) -> Array[Any] = jose_read_public
+signature : (Any, String, Bytes) -> Bytes = jose_signature
+accepts : (Any, String, Bytes, Bytes) -> Bool = jose_accepts
 
 --- i
+invalid = (message : String) <- (_ : #Fail[#InvalidKey]) -> Never { raise(#InvalidKey(message = message)) }
+
+one = (handle : Any, algorithm : String, signs : Bool) -> #Key {
+	#Key(entries = arrays.of((handle = handle, allows = arrays.of(algorithm), id = "")), signs = signs)
+}
+
 // secret_key returns a key from a secret, which signs with HMAC and verifies what it has signed. It raises
-// '#InvalidKey' where the secret has fewer bytes than the digest: 32 for "HS256".
+// '#InvalidKey' where the secret has fewer bytes than the digest, such as 32 for "HS256".
 secret_key = (value : String | Bytes, algorithm : "HS256" | "HS384" | "HS512" = "HS256") <- (_ : #Fail[#InvalidKey]) -> #Key {
 	secret = value |> (text : String) { encoding.to_utf8(text) } & (encoded : Bytes) { encoded }
-	key_of(hmac_key(secret, algorithm))
+	needed = algorithm |> ("HS256") { 32 } & ("HS384") { 48 } & ("HS512") { 64 }
+	@if(bytes.length(secret) < needed, invalid("A secret for " <> algorithm <> " needs at least " <> show(needed) <> " bytes."), ())
+	one(secret, algorithm, #True())
 }
 
-// signing_key returns a key from a private key in PEM, which signs and verifies: an RSA key with "RS256", or "PS256" if
-// asked for, and a key of an elliptic curve with the algorithm of its curve, such as "ES256" for P-256. An 'algorithm'
-// of "" takes the first that the key allows. It raises '#InvalidKey' where the key cannot be read, is too weak, or does
-// not allow the algorithm.
+algorithms = (family : String) -> Array[String] {
+	@if(family == "RSA", arrays.of("RS256", "RS384", "RS512", "PS256", "PS384", "PS512"), arrays.of(family))
+}
+
+pem_key = (pem : String, algorithm : String, signs : Bool) <- (_ : #Fail[#InvalidKey]) -> #Key {
+	(keys, family) = read_pem(pem, signs)
+	handle = arrays.first(keys) |> (#Some(key)) { key } & (#None()) { invalid(family) }
+	allowed = algorithms(family)
+	chosen = @if(algorithm == "", arrays.at(allowed, 0), algorithm)
+	@if(arrays.contains(allowed, chosen), one(handle, chosen, signs), {
+		invalid("This key is not for '" <> chosen <> "', but for " <> strings.join(allowed, ", ") <> ".")
+	})
+}
+
+// signing_key reads a private key in PEM. The default is RS256 for RSA and the algorithm of the curve for EC.
 signing_key = (pem : String, algorithm : String = "") <- (_ : #Fail[#InvalidKey]) -> #Key {
-	key_of(pem_key(pem, algorithm, signs = #True()))
+	pem_key(pem, algorithm, #True())
 }
 
-// verifying_key returns a key from a public key in PEM, which verifies what its private key has signed. 'algorithm' is
-// as for 'signing_key', and so are the failures.
+// verifying_key reads the public key that verifies what its private key has signed.
 verifying_key = (pem : String, algorithm : String = "") <- (_ : #Fail[#InvalidKey]) -> #Key {
-	key_of(pem_key(pem, algorithm, signs = #False()))
+	pem_key(pem, algorithm, #False())
 }
 
-// key_set returns a key that verifies with the public keys of a document of JSON Web Keys (JWKS), such as the one that
-// a provider of identities publishes. It raises '#InvalidKey' where the document has none.
-key_set = (document : String) <- (_ : #Fail[#InvalidKey]) -> #Key { key_of(key_set_of(document)) }
+// Accept only the unpadded URL alphabet, including its canonical last character.
+decode = (part : String) -> Option[Bytes] {
+	options.filter(encoding.from_base64_url(part), (value) { encoding.to_base64_url(value) == part })
+}
 
-key_of : (Result[Any, String]) <- (#Fail[#InvalidKey]) -> #Key =
-	  (#Ok(handle)) { #Key(handle = handle) }
-	& (#Error(message)) { raise(#InvalidKey(message = message)) }
+text_of = (value : Json, name : String) -> String {
+	json.get(value, name) |> (#Some(text : String)) { text } & (_) { "" }
+}
+
+field = (value : Json, name : String) -> Bytes {
+	options.default_value(decode(text_of(value, name)), bytes.empty())
+}
+
+permits = (value : Json, name : String, wanted : String) -> Bool {
+	json.get(value, name)
+	|> (#None()) { #True() }
+	 & (#Some(text : String)) { text == wanted }
+	 & (_) { #False() }
+}
+
+entry_of = (value : Json) -> Option[Entry] {
+	family = text_of(value, "kty")
+		|> ("RSA") { "RSA" }
+		 & ("EC") {
+			text_of(value, "crv")
+			|> ("P-256") { "ES256" }
+			 & ("P-384") { "ES384" }
+			 & ("P-521") { "ES512" }
+			 & (_) { "" }
+		 }
+		 & (_) { "" }
+	uses = json.get(value, "key_ops")
+		|> (#None()) { #True() }
+		 & (#Some(ops : Array[String])) { arrays.contains(ops, "verify") }
+		 & (_) { #False() }
+	allowed = arrays.filter(algorithms(family), (name) { permits(value, "alg", name) })
+	@if(family == "" || not(uses) || not(permits(value, "use", "sig")) || arrays.is_empty(allowed), #None(), {
+		left = field(value, @if(family == "RSA", "n", "x"))
+		right = field(value, @if(family == "RSA", "e", "y"))
+		options.map(arrays.first(read_public(family, left, right)), (handle) {
+			(handle = handle, allows = allowed, id = text_of(value, "kid"))
+		})
+	})
+}
+
+// key_set returns a key that verifies with the public keys of a JSON Web Key Set (JWKS).
+key_set = (document : String) <- (_ : #Fail[#InvalidKey]) -> #Key {
+	bad = "This is not a set of JSON Web Keys."
+	value = catch(() { json.parse(document) }) |> (#Ok(parsed)) { parsed } & (#Error(_)) { invalid(bad) }
+	entries = json.get(value, "keys")
+		|> (#Some(keys : Array[Json])) { arrays.choose(keys, entry_of) }
+		 & (_) { invalid(bad) }
+	@if(arrays.is_empty(entries), invalid("The set of keys has no public key that verifies signatures."), ())
+	#Key(entries = entries, signs = #False())
+}
 
 // sign returns a token with these claims, which 'schema' writes as a record, signed with 'key' and valid for 'lifetime'
-// from now. 'issuer' and 'audience' are written as the claims 'iss' and 'aud', unless they are empty. It stops the
-// program where the claims are not a record, or the key only verifies.
+// from now. 'issuer' and 'audience' become 'iss' and 'aud' unless empty.
 sign = [A](
 	key      : #Key,
 	schema   : schemas.#Schema[A],
@@ -228,15 +150,64 @@ sign = [A](
 	issuer   : String = "",
 	audience : String = "",
 ) <- (clock : #Clock) -> String {
-	payload = schemas.encode(schema, claims)
-		|> (members : #Map[String, Json]) { json.stringify(members) }
+	@if(key.signs, (), panic("jose.sign: this key verifies only."))
+	entry = arrays.at(key.entries, 0)
+	algorithm = arrays.at(entry.allows, 0)
+	header = json.object(alg = algorithm, typ = "JWT")
+	members = schemas.encode(schema, claims)
+		|> (record : Object) { record }
 		 & (_) { panic("jose.sign: the claims of a token are a record.") }
-	signed(key.handle, payload, clock.now(), lifetime.milliseconds, issuer, audience)
+	now = clock.now()
+	timed = maps.insert(maps.insert(members, "iat", now / 1000), "exp", { now + lifetime.milliseconds } / 1000)
+	issued = @if(issuer == "", timed, maps.insert(timed, "iss", issuer))
+	payload = @if(audience == "", issued, maps.insert(issued, "aud", audience))
+	input = encoding.to_base64_url(json.stringify(header)) <> "." <> encoding.to_base64_url(json.stringify(payload))
+	input <> "." <> encoding.to_base64_url(signature(entry.handle, algorithm, encoding.to_utf8(input)))
 }
 
-// verify returns the claims of a token that 'key' accepts, read with 'schema'. An 'issuer' is checked if it is given,
-// and so is the 'audience'. A clock that is 'leeway' apart from the one of the signer does not refuse a token. It
-// raises '#Refused' where the key does not accept the token, or its claims do not fit 'schema'.
+refuse = (message : String) <- (_ : #Fail[#Refused]) -> Never { raise(#Refused(message = message)) }
+
+unreadable = () <- (_ : #Fail[#Refused]) -> Never { refuse("This is not a token that can be read.") }
+
+object_of = (part : String) <- (_ : #Fail[#Refused]) -> Object {
+	text = options.flat_map(decode(part), encoding.from_utf8) |> (#Some(value)) { value } & (#None()) { unreadable() }
+	catch(() { json.parse(text) })
+	|> (#Ok(value : Object)) { value }
+	 & (_) { unreadable() }
+}
+
+authenticated = (key : #Key, token : String) <- (_ : #Fail[#Refused]) -> Object {
+	parts = strings.split(token, ".")
+	@if(arrays.length(parts) == 3, (), unreadable())
+	first = arrays.at(parts, 0)
+	second = arrays.at(parts, 1)
+	header = object_of(first)
+	algorithm = text_of(header, "alg")
+	@if(algorithm == "", unreadable(), ())
+	@if(algorithm == "none", refuse("The token is not signed."), ())
+	allowed = arrays.filter(key.entries, (entry) { arrays.contains(entry.allows, algorithm) })
+	@if(arrays.is_empty(allowed), refuse("The token is signed with another algorithm."), ())
+	input = encoding.to_utf8(first <> "." <> second)
+	signed = decode(arrays.at(parts, 2)) |> (#Some(value)) { value } & (#None()) { unreadable() }
+	id = text_of(header, "kid")
+	valid = arrays.exists(allowed, (entry) {
+		{ id == "" || entry.id == "" || id == entry.id } && accepts(entry.handle, algorithm, input, signed)
+	})
+	@if(valid, (), refuse("The signature is not that of the key."))
+	@if(maps.contains_key(header, "crit"), refuse("The token needs what is not supported."), ())
+	object_of(second)
+}
+
+date_of = (value : Json) <- (_ : #Fail[#Refused]) -> Int {
+	value
+	|> (seconds : Int) {
+		@if(seconds < math.min_int / 1000 || seconds > math.max_int / 1000, unreadable(), seconds * 1000)
+	}
+	 & (_) { unreadable() }
+}
+
+// verify checks a signature and reads the authenticated claims with 'schema'. A clock within 'leeway' of the signer
+// accepts the same time interval. A token that names an audience requires that audience.
 verify = [A](
 	key      : #Key,
 	schema   : schemas.#Schema[A],
@@ -245,13 +216,23 @@ verify = [A](
 	audience : String = "",
 	leeway   : time.#Duration = time.seconds(30),
 ) <- (clock : #Clock, _ : #Fail[#Refused]) -> A {
-	payload = verified(key.handle, token, clock.now(), leeway.milliseconds, issuer, audience)
-		|> (#Ok(written)) { written }
-		 & (#Error(message)) { raise(#Refused(message = message)) }
-	checked = catch(() { schemas.validate(schema, json.parse(payload)) })
-		|> (#Ok(result)) { result }
-		 & (#Error(json.#InvalidJson(..))) { raise(#Refused(message = "The claims are not JSON.")) }
-	checked
+	payload = authenticated(key, token)
+	@if(issuer != "" && issuer != text_of(payload, "iss"), refuse("The token is from another issuer."), ())
+	intended = maps.get(payload, "aud")
+		|> (#None()) { audience == "" }
+		 & (#Some(name : String)) { audience != "" && audience == name }
+		 & (#Some(names : Array[String])) { audience != "" && arrays.contains(names, audience) }
+		 & (_) { #False() }
+	@if(intended, (), refuse("The token is for another audience."))
+	now = clock.now()
+	expires = maps.get(payload, "exp")
+		|> (#Some(value)) { date_of(value) }
+		 & (#None()) { refuse("The token has no expiration time.") }
+	@if(now - leeway.milliseconds >= expires, refuse("The token has expired."), ())
+	maps.get(payload, "nbf")
+	|> (#Some(value)) { @if(now + leeway.milliseconds < date_of(value), refuse("The token is not valid yet."), ()) }
+	 & (#None()) { () }
+	schemas.validate(schema, payload)
 	|> (#Ok(claims)) { claims }
-	 & (#Error(issues)) { raise(#Refused(message = "The claims do not fit: " <> schemas.report(issues))) }
+	 & (#Error(issues)) { refuse("The claims do not fit: " <> schemas.report(issues)) }
 }

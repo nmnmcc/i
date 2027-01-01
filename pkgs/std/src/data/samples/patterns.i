@@ -178,6 +178,11 @@ parse_repetition = (part : Part, input : List[String]) -> Parse {
 		 & ((#Some(least), #Cons(",", others))) {
 			parse_number(others) |> ((most, #Cons("}", left))) { repetition(least, most, left) } & (_) { (part, input) }
 		 }
+		 & ((#None(), #Cons(",", others))) {
+			parse_number(others)
+			|> ((#Some(most), #Cons("}", left))) { repetition(0, #Some(most), left) }
+			 & (_) { (part, input) }
+		 }
 		 & (_) { (part, input) }
 	 }
 	 & (_) { (part, input) }

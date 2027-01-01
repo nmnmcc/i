@@ -205,9 +205,7 @@ numbers_are_added = () {
 }
 
 a_sum_outside_the_range_of_int_stops_the_program = () {
-	// The message is that of .NET, which a test does not compare.
-	_ = testing.panics(() { arrays.sum(arrays.of(math.max_int, 1)) })
-	()
+	testing.equal(testing.panics(() { arrays.sum(arrays.of(math.max_int, 1)) }), "Integer overflow.")
 }
 
 extremes_are_found = () {

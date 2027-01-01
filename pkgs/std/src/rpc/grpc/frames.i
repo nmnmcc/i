@@ -14,7 +14,6 @@
 	std/data/encoding,
 	std/data/regex,
 	std/data/strings,
-	(csharp) = std/languages,
 	(#None, #Some, Option) = std/options,
 	std/rpc/grpc/statuses,
 )
@@ -27,25 +26,19 @@
 	from_text,
 )
 
---- csharp pure
-using System;
-using System.Buffers.Binary;
-using I.Runtime;
-
-public static Bytes Frame(long flag, Bytes content)
-{
-    var target = new byte[5 + content.Length];
-    target[0] = (byte)flag;
-    BinaryPrimitives.WriteUInt32BigEndian(target.AsSpan(1), (uint)content.Length);
-    content.Memory.CopyTo(target.AsMemory(5));
-    return Bytes.Own(target);
+// The length of a gRPC frame is a big-endian, unsigned 32-bit integer.
+frame = (flag : Int, content : Bytes) -> Bytes {
+	n = bytes.length(content)
+	header = bytes.from_array(arrays.of(flag, n / 16777216, n / 65536 % 256, n / 256 % 256, n % 256))
+	bytes.concat(arrays.of(header, content))
 }
 
-public static long Flag(Bytes frame) => frame.Memory.Span[0];
+flag = (frame : Bytes) -> Int { bytes.at(frame, 0) }
 
-public static long Size(Bytes frame) => BinaryPrimitives.ReadUInt32BigEndian(frame.Memory.Span[1..]);
+size = (frame : Bytes) -> Int {
+	bytes.at(frame, 1) * 16777216 + bytes.at(frame, 2) * 65536 + bytes.at(frame, 3) * 256 + bytes.at(frame, 4)
+}
 
---- i
 // Coding is how the messages of a body are compressed, as the header 'grpc-encoding' says.
 Coding = "identity" | "gzip"
 

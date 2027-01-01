@@ -12,6 +12,9 @@
 	each_level_of_the_log_has_its_severity,
 	a_debug_message_is_sent_only_if_asked_for,
 	a_request_belongs_to_the_trace_of_who_makes_it,
+	measurements_and_annotations_are_sent,
+	a_failure_flushes_the_last_batch,
+	grpc_can_carry_compressed_batches,
 )
 
 // The parts of the message of OTLP that the test reads, whose fields are numbered in the order of the members.
@@ -31,8 +34,9 @@ sent_spans = @schemas.of((resource_spans = schemas.array(@schemas.of((
 // Runs 'body' in 'otel.live' with 'I_LOG' as 'log_level', and returns what the collector of the test receives: each
 // request with its path.
 collected = (
-	body      : () <- (#Network, #Log, #Telemetry, #Fail[http.HttpError | server.#ListenFailed]) -> (),
-	log_level : Option[String] = #None(),
+	body       : () <- (#Network, #Log, #Telemetry, #Fail[http.HttpError | server.#ListenFailed]) -> (),
+	log_level  : Option[String] = #None(),
+	compressed : Bool = #False(),
 ) {
 	testing.real(() <- (process : #Process) {
 		received = queues.unbounded[(String, Bytes)]()
@@ -40,7 +44,14 @@ collected = (
 			received.offer((http.path(request), http.body_bytes(request)))
 			http.bytes(bytes.empty(), media_type = "application/x-protobuf")
 		}
-		leveled = #Process(..process, variable = (name) { @if(name == "I_LOG", log_level, process.variable(name)) })
+		leveled = #Process(
+			..process,
+			variable =
+				  ("I_LOG") { log_level }
+				& ("OTEL_EXPORTER_OTLP_PROTOCOL") { @if(compressed, #Some("grpc"), #None()) }
+				& ("OTEL_EXPORTER_OTLP_COMPRESSION") { @if(compressed, #Some("gzip"), #None()) }
+				& (_) { #None() },
+		)
 		server.serve(collector, (address) { otel.live("test-service", body, endpoint = address) <- (leveled) })
 		received.close()
 		queues.drain(received)
@@ -103,6 +114,48 @@ a_debug_message_is_sent_only_if_asked_for = () {
 	testing.check(not(is_sent(sent, "/v1/logs", "a detail")), "A debug message was sent without 'I_LOG'.")
 }
 
+measurements_and_annotations_are_sent = () {
+	sent = collected(() <- (telemetry : #Telemetry) {
+		telemetry.span("download", () { telemetry.annotate(file = "report.txt") })
+		telemetry.record("duration", 1.5)
+		telemetry.gauge("connections", 4.0)
+	})
+	testing.check(is_sent(sent, "/v1/traces", "report.txt"), "Missing annotation.")
+	testing.check(is_sent(sent, "/v1/metrics", "duration"), "Missing distribution.")
+	testing.check(is_sent(sent, "/v1/metrics", "connections"), "Missing gauge.")
+	testing.check(is_sent(sent, "/v1/metrics", "i.runtime.values"), "Missing runtime measurements.")
+}
+
+a_failure_flushes_the_last_batch = () {
+	testing.real(() {
+		messages = queues.unbounded[Bytes]()
+		server.serve((request) {
+			@if(http.path(request) == "/v1/logs", messages.offer(http.body_bytes(request)), ())
+			http.empty()
+		}, (address) {
+			stopped = testing.raises(() {
+				otel.live("test-service", () <- (log : #Log) {
+					log.info("before failure")
+					raise("stopped")
+				}, endpoint = address)
+			})
+			testing.equal(stopped, "stopped")
+		})
+		messages.close()
+		sent = bytes.concat(queues.drain(messages))
+		testing.check(options.is_some(bytes.index_of(sent, encoding.to_utf8("before failure"), from = 0)), "Missing log.")
+	})
+}
+
+grpc_can_carry_compressed_batches = () {
+	sent = collected(() <- (telemetry : #Telemetry) { telemetry.count("example.total", 1) }, compressed = #True())
+	path = "/opentelemetry.proto.collector.metrics.v1.MetricsService/Export"
+	(_, frame) = options.or_panic(arrays.find(sent, ((to, _)) { to == path }))
+	testing.equal(bytes.at(frame, 0), 1)
+	message = options.or_panic(encoding.from_gzip(bytes.skip(frame, 5)))
+	testing.check(options.is_some(bytes.index_of(message, encoding.to_utf8("example.total"), from = 0)), "Missing count.")
+}
+
 a_request_belongs_to_the_trace_of_who_makes_it = () {
 	sent = collected(() <- (telemetry : #Telemetry, _ : #Network) {
 		answering = (_ : #Request) -> #Response { telemetry.span("answering", () { http.text("hi") }) }
@@ -125,7 +178,7 @@ a_request_belongs_to_the_trace_of_who_makes_it = () {
 	})
 	named = (name : String) { options.or_panic(arrays.find(spans, (found) { found.name == name })) }
 	above = (id : Bytes) { options.or_panic(arrays.find(spans, (found) { found.span_id == id })) }
-	// The server span of .NET, whose parent is the request of the client, which is made in 'calling'.
+	// The server span, whose parent is the request of the client, which is made in 'calling'.
 	answering = named("answering")
 	server_span = above(answering.parent_span_id)
 	client_span = above(server_span.parent_span_id)

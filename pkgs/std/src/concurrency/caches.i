@@ -11,7 +11,7 @@
 //     )
 //
 // Calls for a key whose value is being computed wait for it instead of computing it again. A computation belongs to the
-// cache, so a caller that is cancelled does not stop it, and it has the services and surroundings of 'run', not those
+// cache, so a caller that is cancelled does not stop it, and it has the services of 'run', not those
 // of who asks: it is not part of a transaction that a caller is in. A failure reaches the callers that wait for it and
 // is not kept, so the next call tries again; a function that is to keep its failures returns them as values, such as a
 // 'Result'.
@@ -25,7 +25,6 @@
 	(#Cancelled) = std/concurrency/tasks,
 	(bound, if, not) = std/core,
 	(catch, raise) = std/failures,
-	(csharp) = std/languages,
 	(#None, #Some, Option) = std/options,
 	(#Error, #Ok, Result) = std/results,
 	(#Clock) = std/system/clock,
@@ -48,25 +47,6 @@
 	// Returns the number of keys whose values are kept or being computed.
 	size = () -> Int,
 )
-
---- csharp pure
-using System;
-using System.Threading;
-using System.Threading.Tasks;
-
-// The values that .NET carries from a caller to what it calls, such as the transaction that a database is in.
-public static object Surroundings() => ExecutionContext.Capture();
-
-// Calls 'body' with 'surroundings' in place of those of the caller.
-public static ValueTask<R> RunWithin<R>(object surroundings, Func<ValueTask<R>> body)
-{
-    if (surroundings is not ExecutionContext captured) return body();
-    var result = default(ValueTask<R>);
-    ExecutionContext.Run(captured, _ => result = body(), null);
-    return result;
-}
-
---- i
 
 // Where the value of an entry comes from: 'set' gave it, or a task computes it or has computed it.
 #Given = [V](V)
@@ -155,10 +135,9 @@ run = [K, V, E, A, N, M](
 					)
 				})
 			}
-			// The services and surroundings of 'lookup' are those of the cache, not those of who asks.
-			outside = surroundings()
+			// The services of 'lookup' are those of the cache, not those of who asks.
 			launch = bound(((key : K & Data, number : Int)) -> tasks.#Task[Result[V, E], Never] {
-				run_within(outside, () { compute(key, number) <- (scope) })
+				compute(key, number) <- (scope)
 			})
 			is_fresh = (entry : #Entry[V, E], now : Int) -> Bool {
 				entry.expires |> (#Some(end)) { now < end } & (#None()) { #True() }

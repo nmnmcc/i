@@ -13,7 +13,6 @@
 // is lost; 'get' followed by 'put' is two steps, between which another task can write.
 
 (
-	(csharp) = std/languages,
 	(#None, #Some, Option) = std/options,
 )
 
@@ -24,64 +23,10 @@
 	modify,
 )
 
---- csharp pure
-using System;
-using System.Threading;
-using System.Threading.Tasks;
-using I.Runtime;
-
-// cell calls 'body' with functions that read a variable, set it, and change it. 'run' provides the same functions as a
-// service: use 'run' unless you write a service of your own.
-//
-// Setting and changing exclude each other, so no change is lost when tasks share the variable. A value of i is a
-// reference or a number of at most 64 bits, which .NET reads in one step, so reading takes no lock. A task that waits
-// for the variable holds no thread, and a change function can change the variable that it changes.
-public static ValueTask<R> Cell<S, R>(
-    S initial, Func<Func<S>, Func<S, ValueTask>, Func<Func<S, ValueTask<S>>, ValueTask<S>>, ValueTask<R>> body)
-{
-    var variable = new Variable<S> { Value = initial };
-    return body(() => variable.Value, variable.Put, variable.Update);
-}
-
-private sealed class Variable<S>
-{
-    private readonly Permits free = new(1);
-    // The task that is inside a change of this variable. The tasks that it starts are not, though they see the value.
-    private readonly AsyncLocal<object> holder = new();
-    public S Value;
-
-    private static object Current => (object)Fiber.Current ?? Outside;
-    private static readonly object Outside = new();
-    private bool IsHeld => holder.Value is { } task && task == Current;
-
-    public async ValueTask Put(S next)
-    {
-        if (IsHeld)
-        {
-            Value = next;
-            return;
-        }
-        await free.Take();
-        Value = next;
-        free.Give();
-    }
-
-    public async ValueTask<S> Update(Func<S, ValueTask<S>> change)
-    {
-        if (IsHeld) return Value = await change(Value);
-        await free.Take();
-        try
-        {
-            holder.Value = Current;
-            return Value = await change(Value);
-        }
-        finally
-        {
-            holder.Value = null;
-            free.Give();
-        }
-    }
-}
+--- c pure
+// cell calls 'body' with functions to read, replace and update a shared value that starts as 'initial'.
+// It returns the result of 'body'.
+cell : [S, A, N](initial : S, body : (() -> S, (S) -> (), ((S) -> S) -> S) <- (..N) -> A) <- (..N) -> A = i_p_cell
 
 --- i
 

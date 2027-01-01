@@ -1,5 +1,5 @@
 ```
-i Project                                                  December 2026
+i Project                                                   January 2027
 Category: Experimental
 ```
 
@@ -9,7 +9,7 @@ Category: Experimental
 
 i is a small, statically typed programming language in which a program consists of sets and functions. Types are
 sets of values, values are immutable, and a function states what it requires from its caller. This document specifies
-the text, the types, and the execution of i programs, their interoperation with .NET, and their macros.
+the text, the types, and the execution of i programs, their interoperation with C, and their macros.
 
 ## Status of This Memo
 
@@ -30,7 +30,7 @@ implementation or a program subject to that license.
 - [3. Text and Syntax](#3--text-and-syntax)
 - [4. Types](#4--types)
 - [5. Execution](#5--execution)
-- [6. Interoperation with .NET](#6--interoperation-with-net)
+- [6. Interoperation with C](#6--interoperation-with-c)
 - [7. Macros](#7--macros)
 - [8. Security Considerations](#8--security-considerations)
 - [9. IANA Considerations](#9--iana-considerations)
@@ -264,7 +264,7 @@ the right denote the predefined ones of Section 4.15, regardless of definitions 
 | `a \|> f`, where `f` does not end with a call | `f(a)` |
 
 After expansion there are nine kinds of expression: literal, name, set, call, function, block, key access,
-provision (`e <- s`), and type arguments (`f[T]`). Section 6.4 adds the methods that foreign regions export.
+provision (`e <- s`), and type arguments (`f[T]`). Section 6.1 adds the functions declared in C regions.
 
 ### 3.10.  Names
 
@@ -359,7 +359,7 @@ does not mention. A definition in a module therefore hides a name of the library
 
 | Type | Values |
 |---|---|
-| `Int`, `Float`, `String` | 64-bit integers; binary64 numbers; .NET strings |
+| `Int`, `Float`, `String` | signed 64-bit integers, binary64 numbers and sequences of UTF-16 code units, respectively |
 | a literal, such as `"GET"`, `0`, or `-2.5` | that value and no other |
 | `(T0, T1)`, `(k = T)` | sets with exactly these keys, each value in the corresponding type |
 | `(..T)`, `(T0, ..T, k = U)` | sets with the written keys and any number of further positions, each value of which is in `T` |
@@ -367,11 +367,12 @@ does not mention. A definition in a module therefore hides a name of the library
 | `(..)`, `(T0, k = U, ..)` | sets with the written keys and any others |
 | `C(...)`, where `C` is a constructor | sets made by `C`, within the definition of `C` |
 | `Array[T]` | arrays whose elements are all in `T`, including the empty array |
+| `Handle[T]` | native resources of kind `T` (Section 6.3) |
 | function type | see Section 4.5 |
 | `A \| B` | the values that are in `A` or in `B` |
 | `A & B` | the values that are in `A` and in `B` |
 | `A - B` | the values that are in `A` and not in `B` |
-| `Data` | the values without functions and .NET objects: `Int`, `Float`, `String`, `Bytes` of `std/data/bytes`, and sets and arrays with an element of `Data` at each key |
+| `Data` | the values without functions or handles, including `Int`, `Float`, `String`, `Bytes` of `std/data/bytes`, and sets and arrays with an element of `Data` at each key |
 | `Any` | every value |
 | `Never` | none |
 | type parameter | unknown values |
@@ -472,12 +473,13 @@ they have no common value: when `A & B` has none. So there is one question, whet
    of `A & B` when it is outside of `A` or of `B`, and outside of `A - B` when it is outside of `A` or in `B`; each way is
    tried.
 2. There is no value if two members of *P* are separable by Section 4.4, or if `Any` or a member of *P* is in *N*.
-3. Otherwise the members of *P* are of one kind. `Any`, type parameters, and .NET types beside them are left out: what else
+3. Otherwise the members of *P* are of one kind. `Any` and type parameters beside them are left out: what else
    their values are is not known, so if nothing remains, there is a value. So it is if only `Data` remains, as no list of types
    has the sets of every constructor. `Data` beside a member of another kind, or in *N*, stands for the values of that kind
    whose parts are data: for all numbers and strings, for `Array[Data]`, for the sets of a constructor with `Data` at each key,
-   for `(..Data, .. = Data)`, and for no function.
-   - `Int`, `Float`, `String`: there is a value. No number of literals exhausts them.
+   for `(..Data, .. = Data)`, and for no function or handle.
+   - A handle of type `Handle[T]` has a value unless *N* contains a handle with an equivalent parameter.
+   - `Int`, `Float`, `String`, `Bytes`: there is a value. No number of literals exhausts them.
    - A literal type: there is a value, unless its base type is in *N*.
    - `Array[T]`: there is a value, unless *N* has an `Array[U]` such that no value is in all of the `T` and not in `U`.
    - Functions: there is a value, unless one of them, or their branches together, fits a function type of *N* by Section
@@ -499,11 +501,9 @@ a value, there is one that does not contain another value that answers the quest
 Two members are **separable** when they certainly have no common value:
 
 - Literal types of different values are separable, and a literal type is separable from the other base types.
-- `Any` and a type parameter are not separable from any member. Two functions, two arrays, or two .NET types are not
-  separable.
-- `Data` is separable from functions, and from a .NET type that is not that of `Bytes` and can hold no value of `Data`.
-- A .NET type is not separable from an i type whose values it can hold. Every value of i is a .NET object
-  (Section 6.2), so `System.Object` holds every value, and `System.IComparable` holds numbers and strings.
+- `Any` and a type parameter are not separable from any member. Two functions, two arrays or two handles are not
+  separable. Neither are two byte sequences.
+- `Data` is separable from functions and handles.
 - Sets and constructors are separable if their constructors differ, if one writes a key that the other does not allow, or
   if their types at a key that both write or allow are separable.
 - Other members of different kinds are separable.
@@ -601,9 +601,9 @@ When pattern `p` matches type `T`, its names receive these types:
   separable from it, unless `U` is testable, as above. `.. = x` and `.. = x : U`: the same for labels, with `(.. = U)`.
 
 A type is **testable** when a value alone shows whether it is in the type: `Int`, `Float`, `String`, a literal type,
-`Any`, `Data`, a .NET type, `Array[U]` with a testable `U`, sets with testable types at their keys, and a union, an intersection,
+`Any`, `Data`, `Bytes`, `Array[U]` with a testable `U`, sets with testable types at their keys, and a union, an intersection,
 or a difference of testable types. A type of a constructor `C` is testable if, at each key, the type holds everything that `C` can put there, or is testable.
-Functions and type parameters are not testable. The test of an array reads its elements, and that of `Data` the whole value.
+Functions, handles and type parameters are not testable. The test of an array reads its elements, and that of `Data` the whole value.
 
 A pattern `C(...)` or `(...)` also matches a member `Any`, as the set that it describes. Its keys then have the type
 `Any`; the keys of `C(...)` have the types of the definition of `C` with `Any` for each type parameter. A key whose
@@ -721,8 +721,8 @@ override a label before `..e`, whose type is united with theirs.
 
 ### 4.14.  Providing Services
 
-In `e <- s`, `s` MUST be a positional set whose every element is a distinct constructed type; these are the services
-provided.
+In `e <- s`, the type of `s` MUST be a positional set of a known length. Each element MUST have a constructed type,
+and each constructor can occur only once, including through a type alias. These are the services provided.
 
 - A service that `e` needs MUST be fitted by the provided one, and is then removed from the needs. Providing a
   service that `e` does not need is not an error.
@@ -865,7 +865,7 @@ A program **panics**, which means that it has a defect, when:
 
 - `Int` arithmetic overflows, or an integer is divided by zero;
 - `panic` is called;
-- a .NET member throws an exception or returns null;
+- a C function returns zero without a reason (Section 6.4);
 - an array or a string is accessed outside its range, or a function of the standard library cannot do what its
   documentation says it does;
 - a continuation is misused (Section 5.4).
@@ -958,7 +958,7 @@ acquire : [A, N, M](() <- (..N) -> A, (A) <- (..M, #Fail[Never]) -> ()) <- (..N,
   starts can go on. It MUST then be the time at which the next one that sleeps wakes, and one task MUST wake at a time.
   If none sleeps, the program MUST stop with a panic after the cleanups. A task that waits for anything but the clock
   and the other tasks of `body` can go on at any time.
-- A function that .NET calls through a delegate that returns no task holds its thread until it returns.
+- An i function called from C can suspend just as if i had called it. A blocking C call holds the thread that makes it.
 
 ### 5.7.  Tests
 
@@ -989,7 +989,7 @@ in the order of the modules by their paths, and of the exports in each.
 `show` of `std/core` writes a value as **source**: an expression that has this value in a module that can use the names
 in it. It writes a number, a string, and a set as Section 3 does, a constructed value as a call of its constructor, an
 array as a call of `arrays.of`, and infinity and what is not a number by the names that they have in `std/data/math`.
-Functions and .NET objects have no source, so the text for them says only what they are.
+Functions and handles have no source, so the text for them says only what they are.
 
 A module can say what the source of its nominal types is, with a function named `to_source` at its top level:
 
@@ -1003,190 +1003,93 @@ MUST take every value of each, MUST return a `String`, and MUST NOT need a servi
 these values, wherever they are in another value. Without it, the source of a type whose constructor the module does not
 export (Section 3.14) has a meaning only in the module itself.
 
-## 6.  Interoperation with .NET
+## 6.  Interoperation with C
 
-### 6.1.  Access to .NET
+### 6.1.  External Definitions
 
-A program reaches .NET only through foreign regions (Section 6.4). i has no other form of external definition, and the
-standard library uses none: it is a package like any other, with the same regions that a program can write.
-
-### 6.2.  Types
-
-Values that cross to .NET have these types:
-
-| i | .NET |
-|---|---|
-| `Int` | `Int64` |
-| `Float` | `Double` |
-| `String` | `String` |
-| `Bool` | `Boolean` |
-| `()` as a result | `void` |
-| a set of at most seven positions, such as `(X, Y)` | the tuple `(X, Y)`, which is a `ValueTuple<X, Y>`, or a `System.Tuple<X, Y>`, which `x, y` makes in F# |
-| `Array[T]` | `System.Collections.Immutable.ImmutableArray<T>`, or `T[]` |
-| `Bytes` of `std/data/bytes` | `I.Runtime.Bytes`, or `Byte[]` |
-| a .NET type (Section 6.3) | that type |
-| `Any` | `object`: a value of i crosses unchanged, a number, a text, a `Boolean`, bytes, and an array from .NET become those of i, and another object stays what it is |
-| a type parameter of an exported function (Section 6.4) | a type parameter of the method |
-
-Other integer types, `Single`, and other generic types have no i equivalent.
-
-**Values do not change.** An array and a `Bytes` have two .NET types, and a signature chooses. An `ImmutableArray<T>` and an
-`I.Runtime.Bytes` cannot change either, so both sides share the value, and code that wants another one makes it, as i does. A
-`T[]` and a `Byte[]` can change, so each is a copy: the side that receives it can do with it what it likes, and the other side
-does not notice. Where i chooses the type, as for the functions that a region calls, it is the one that both share, and a tuple
-is a `ValueTuple`. The names that C# gives to the elements of a tuple do not cross.
-
-An `ImmutableArray<T>` is the array of i itself, whatever its length, if `T` is a type parameter, or if `T` is `object` and
-the array goes to .NET. The elements of other arrays, such as those of `Array[Int]`, have a type of their own in .NET, so an
-array of either type is made when they cross.
-
-A literal type crosses to .NET as its base type, `Int - 0` as `Int`, and `Data` as `object`. .NET cannot promise a literal
-type, a difference, or `Data`, so a function with one in a parameter is not exported to regions, and a nominal type with one in
-a field has no .NET type.
-
-### 6.3.  .NET Types
-
-A name with `.` that starts with an uppercase letter is a .NET type, such as `System.Text.StringBuilder`; the names
-of i modules start with a lowercase letter. It can be written wherever a type is, and a definition gives it a shorter
-name:
+A C region begins with `--- c` in the first column and ends at the next divider (Section 7.4) or the end of the file.
+It MUST be at the top level. It contains declarations, each of which binds an i name to a C function. A declaration
+MUST give one function type and a symbol spelled as an i name. It brings the name on the left into scope under
+the same rules as other bindings. The symbol on the right is the name of the function as the linker sees it.
 
 ```
-StringBuilder = System.Text.StringBuilder
-```
-
-The type MUST exist in the referenced assemblies. It has no subtypes in i, and it is not separable from other .NET
-types.
-
-### 6.4.  Foreign Regions
-
-The functions `csharp` and `fsharp` of the module `std/languages` are languages (Section 7.4) that give their text to
-`compile` of `#Compiler` (Section 7.1). A text that `compile` reads is a **foreign region**. Its options are the word `pure`,
-which can be absent, and then the name of a .NET shared framework that the region uses in addition to .NET; a region sees no
-framework that it does not name. An implementation MUST support `Microsoft.AspNetCore.App`, and MUST report a framework
-that it does not support. A program that uses such a region needs the framework where it runs; a native executable includes
-it.
-
-| Language | A region contains | Exports |
-|---|---|---|
-| `C#` | `using` directives, then members of a static class | `public static` methods |
-| `F#` | the declarations of a module | functions that are not `private` |
-
-A foreign region defines the functions that it exports. It sees the i names that are defined above it or imported.
-
-Names are respelled when they cross, so each side follows its own conventions:
-
-| From | To | Spelling | Example |
-|---|---|---|---|
-| .NET | i | words in lowercase, joined by `_` | `HTTPGet` is `http_get` |
-| i | C# | each word capitalized | `http_get` is `HttpGet` |
-| i | F# | each word but the first capitalized | `http_get` is `httpGet` |
-
-The public fields of the struct of a nominal type are its labels, spelled as in C#. Type names are the same on both
-sides. An exported name MUST be an i name after it is respelled. It is an error when two names that a region sees have
-the same spelling, such as `a1` and `a_1`.
-
-A region calls the i functions as members of `I`, such as `I.HttpGet()` in C# and `I.httpGet ()` in F#, so their
-names hide no name of .NET. C# cannot call a function named `i`.
-
-The type of an exported function follows from its .NET signature, and so do the names of its parameters, respelled
-as above, so a call can give its arguments by name (Section 4.16). A parameter that .NET declares optional is not
-optional in i, and the parameter of a `params` array has no name. A language MUST report an exported function that is
-overloaded or of an unsupported type. A region can call a function that a definition above it binds.
-
-Types correspond as follows, in addition to the table of Section 6.2:
-
-| i | .NET |
-|---|---|
-| a function without labels | a delegate, such as `Func` or `Action`, which returns no task where i chooses the type |
-| a nominal set type, `#T = [A](label = X, ...)` | a struct `T<A>` with a public field for each label, and with a constructor and a method `Deconstruct` that take them in the order of the definition |
-| a union with a name, `T = [A] X \| Y` | the struct that C# makes for `union T<A>(X, Y)` |
-| the need of a nominal type `#T` | a last parameter of the struct `T`, marked `Need` |
-
-A struct is a value, so a region that sets a field of one, or writes `point with { X = 1 }` in C#, changes no other.
-Its `ToString` writes its fields in the source that `show` gives a value (Section 5.8).
-The struct of a type exists for a region when the type is defined above it or imported, and every field or case has a .NET
-type. The structs of the cases of such a union exist with it, so a region can name a case that its module does not
-import. If another module defines the type and does not export its constructor (Section 3.14), the struct exists only when
-the type has no keys. What a region brings into scope with `using` or `open`, and what F# has in scope, hides the types of i
-with the same names.
-
-**Unions.** A .NET type marked `Union`, as those that C# declares with `union` are, stands for the union of its cases, so a
-region can declare one of its own. i MUST be able to tell the cases apart: two of them cannot be arrays, functions, tuples with
-the same number of elements, or sets that the same constructor makes. `Bool` is `bool`, and not a union. If a type of i that
-crosses to .NET has a union without a name, the region sees the first union that has the same members, of those that it
-mentions, and then of the others in scope. Like the branches of a function (Section 4.7), a `switch` expression of C# and a
-`match` of F# MUST NOT leave a value out.
-
-An F# union stands for the union of the nominal types that its cases name. The case `Circle of radius: float` stands for
-`#Circle`, which MUST be in scope and have the same fields in the same order. A field for a label MUST have its name. So
-`option` stands for `Option`, and `Result` for `Result`, and an F# region sees a union of i with the members of one of these
-two as that type.
-
-```
-#Circle = (radius = Float)
-#Square = (side = Float)
-Shape = #Circle | #Square
---- csharp pure
-public static Option<long> Half(long n) => n % 2 == 0 ? new Some<long>(n / 2) : new None();
-public static double Area(Shape shape) => shape switch { Circle(var r) => 3.14 * r * r, Square(var s) => s * s };
---- fsharp pure
-let third n = if n % 3L = 0L then Some(n / 3L) else None
+--- c pure
+twice : (n : Int) -> Int = example_twice
 --- i
-// half  : (n : Int) -> Option[Int]
-// area  : (shape : Shape) -> Float
-// third : (n : Int) -> Option[Int]
+main = () { print(show(twice(21))) }
 ```
 
-In a region, a function with type parameters is a generic method. A function that needs services is a method with one `Need`
-parameter for each service, after the others. `..N` adds no parameter: a region calls such a function without
-services for `N`. A function whose type has no .NET signature cannot be called.
+A module can supply its definitions in a C source file with the same directory and stem, such as `main.c` for
+`main.i`. The toolchain supplies the runtime headers and declares the functions that the program uses. For example,
+the definition of `example_twice` can be written as follows.
 
-A `params` array in the last place, of either type, takes any number of positions, so
-`ImmutableArray<A> Of<A>(params ImmutableArray<A> items)` is a function `of : [A](..A) -> Array[A]`. A method with `Need`
-parameters cannot have one.
+```c
+#include "native.h"
 
-An exported function has the needs that its `Need` parameters state. They MUST come last, and each MUST be the struct
-of a nominal type, so the caller provides them as for any function.
-
-**Pure regions.** The type of an i function says what the function can do. Nobody checks this for another language, so a
-function that a region exports also needs `#Foreign`, which stands for whatever its type does not say. The word `pure`
-on the divider removes this need. It is a promise of the author, which an implementation cannot check: apart from giving
-a result, the functions of the region read and change only what they receive as arguments and what their needs stand for.
-
-```
---- csharp pure
-public static double Sqrt(double x) => System.Math.Sqrt(x);
-public static bool HasFile(string path, [Need] Foreign foreign) => System.IO.File.Exists(path);
---- csharp
-public static long Processors() => System.Environment.ProcessorCount;
---- i
-// sqrt       : (x : Float) -> Float
-// has_file   : (path : String) <- (#Foreign) -> Bool
-// processors : () <- (#Foreign) -> Int
+I example_twice(I n, Services *services) {
+    return i_p_add(i_keep(n), n, services);
+}
 ```
 
-`main` receives `#Foreign` (Section 5.1), and passes it on like any other service. A value at the top level (Section 4.14)
-and a call that the compiler makes (Section 7.1) therefore cannot depend on a function that is not pure.
+The divider can list the word `pure` (Section 6.4) and the names of libraries, separated by spaces or tabs. A library
+name consists of ASCII letters, digits, `_`, `.`, `+` and `-`, and MUST NOT begin with `-` or `.`. The implementation
+uses `pkg-config` to find the headers and link options of these libraries. For example, `--- c pure libpq` names the
+client library of PostgreSQL. A library applies to the module.
 
-An exported method can be generic. Its type parameters are the type parameters of the function, and they MUST NOT have
-constraints. A value of such a type crosses unchanged.
+### 6.2.  Values
 
-A method or a delegate can return `Task`, `ValueTask`, or one of them with a result. In i its result is that of the
-task, `()` without one: a call waits for the task, and holds no thread while it does (Section 5.6). A task type has no
-i type anywhere else. A delegate that returns a task also holds no thread while the i function that it calls waits.
+Every value of i has the C type `I` of [the runtime](runtime/i.h). This includes `()`, functions, services, values
+of unions and values whose types are parameters. The representation of a value does not depend on the type of the
+expression that supplies it. No extra argument describes a type parameter.
 
-A function that an exported method receives can have needs. The exported function has them too, as `..N`, and the
-method calls what it receives with the services of its own call. In this example, `change` can raise:
+The C function MUST return `I`. It takes one `I` for each position, in order, then one for each label, in the order
+of the labels (Section 4.15). Further positions and other labels each contribute one set of values, in that order.
+An unrestricted `..` discards what none of the written keys takes. The last parameter is always a `Services *`,
+even for a function with no needs. Arguments are placed by Section 4.16 before the C function is called.
+
+The C function owns one reference to each argument of type `I`. It MUST pass each reference on or drop it exactly
+once, including when it leaves without a result. It borrows the services for the duration of the call. It returns
+one reference that the caller owns. For instance, `i_keep(n)` above gives a second reference to the same number,
+so the addition can take both. The function MUST preserve the values that another reference can observe.
+In particular it cannot change the items of a shared array or the bytes of a shared `Bytes`.
+
+The implementation checks the C prototype when it compiles the accompanying file. The author of the function is
+responsible for the i type of the result and for using each input according to its type.
+
+### 6.3.  Handles
+
+`Handle[T]` is a reference to a resource that C owns. The parameter identifies the kind of resource. It is customary
+to use a private nominal type such as `#Reader` for it. `Handle[A]` fits `Handle[B]` only when `A` and `B` fit each other.
+A handle is neither data nor testable by its parameter (Section 4.8). It has no keys.
+
+A C function can use `i_host` to give the runtime a pointer and a function to release it. When the runtime reclaims
+the handle, it calls that function once. A resource such as a file can require earlier, explicit closing. Its owner
+MUST then make closing and releasing safe in that order.
+
+### 6.4.  Calls and Services
+
+A function of a C region needs `#Foreign` in addition to the services in its declaration, unless the divider says
+`pure`. An explicit `#Foreign` in its type always stays. The word `pure` is a promise that the type states all
+effects of the function, including those of the functions that it calls. A top-level value can call a pure function
+with no needs (Section 4.14). The host provides `#Foreign` to the program and its tests (Sections 5.1 and 5.7).
+
+A callback can have needs of its own. The C function passes on the services of the call. For example, the following
+function passes its argument to a callback and returns what the callback returns.
 
 ```
---- csharp
-public static ImmutableArray<B> Map<A, B>(ImmutableArray<A> items, System.Func<A, B> change) => ...
---- i
-// map : [A, B, N](Array[A], (A) <- (..N) -> B) <- (..N) -> Array[B]
+--- c pure
+apply : [A, B, N]((A) <- (..N) -> B, A) <- (..N) -> B = example_apply
 ```
 
-`raise` and coroutines unwind the stack with .NET exceptions. A region that catches every exception intercepts them,
-so it SHOULD rethrow the exceptions that it does not handle.
+```c
+I example_apply(I fn, I value, Services *services) {
+    return i_apply1(fn, value, i_keep_services(services));
+}
+```
+
+A failure, panic or cancellation leaves the call with a zero result and records the reason in `i_leaving`.
+A C function MUST then release what it owns and return zero as well, unless it handles the reason. Zero is never
+an i value. Returning zero without a reason causes a panic.
 
 ## 7.  Macros
 
@@ -1252,7 +1155,7 @@ it runs:
 |---|---|
 | `parse(text, line, column)` | the statements of a text in i that starts at a place, as a list |
 | `at(syntax, line, column)` | the same syntax, at a place |
-| `compile(language, options, text)` | the definitions of a text in `C#` or `F#` (Section 6.4), for an invocation at the top level |
+| `compile(language, options, text)` | the declarations in a C region (Section 6.1) for a top-level invocation, with language `"C"` and options `""` or `"pure"` |
 
 A place is a line and a column of the text of a region (Section 7.4), which count from 1. Line 0 is the rest of the divider. An
 implementation reports what is wrong with a syntax at its place, and an editor finds there what a name means. In any other
@@ -1316,10 +1219,10 @@ is `@name("argument", "text")`. The argument is the rest of the divider without 
 The text has line feeds between its lines, and ends before the line break that precedes the next divider. The name is written as in an
 invocation, `name` or `m.name`, and MUST denote a function that is imported or stands above the region.
 
-A **language** is a function that can be called in this way: `(String, String) -> #Syntax`. Nothing else makes it one, and no
-language is a part of i except i itself. The name `i` on a divider denotes the language of this document, in which every file
-starts. The standard library defines three others: `csharp` and `fsharp` (Section 6.4), and `html`, which gives its text the name
-that the argument states.
+A **language** is a function that can be called in this way, with two strings as arguments and a result of type
+`#Syntax`. Two names on a divider have a fixed meaning. The name `i` denotes the language of this document, in which
+every file starts. The name `c` introduces the declarations of Section 6.1. Other names are looked up like those of
+any macro. For example, the standard library defines `html`, which gives its text the name that the argument states.
 
 ```
 shout = (name : String, text : String) -> #Syntax {
@@ -1337,10 +1240,10 @@ A divider is found before the tokens of Section 3.2, so a region can contain any
 
 **Compiling a program runs code.** A macro is executed by the compiler, with the permissions of the compiler, and
 can loop or exhaust memory. A call that the compiler makes can read any file that the compiler can (Section 7.1). A language is
-such a function (Section 7.4), and the compiler of a foreign region runs what it loads, such as type providers. Compiling
+such a function (Section 7.4). A macro can call a C function, including one supplied by a dependency. Compiling
 untrusted source code is as dangerous as running it. The same applies to any tool that compiles, such as an editor service.
 
-**Programs are not sandboxed.** A region gives a program access to everything that .NET exposes to the process.
+**Programs are not sandboxed.** C code runs with the permissions of the process.
 Needs (Section 4.6) describe what a function requires from its caller. They are a means of composition, not a
 security boundary, because nothing checks what the author of a region promises with the word `pure`.
 
@@ -1361,7 +1264,6 @@ This document has no IANA actions.
   January 2008.
 - [RFC8174] Leiba, B., "Ambiguity of Uppercase vs Lowercase in RFC 2119 Key Words", BCP 14, RFC 8174, May 2017.
 - [IEEE754] IEEE, "IEEE Standard for Floating-Point Arithmetic", IEEE 754-2019.
-- [ECMA335] Ecma International, "Common Language Infrastructure (CLI)", ECMA-335.
 
 ### 10.2.  Informative References
 

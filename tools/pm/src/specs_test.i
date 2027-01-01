@@ -2,7 +2,7 @@
 
 (
 	pm/manifests,
-	(#Directory, #NuGet, #Package, #Repository, #Toolchain) = pm/specs,
+	(#Directory, #Package, #Repository, #Toolchain) = pm/specs,
 )
 
 (
@@ -23,9 +23,8 @@ any_version = (url : String) { #Repository(url = url, constraint = #None()) }
 each_kind_of_package_is_told_apart = () {
 	testing.equal(asked("../lib"), #Directory(path = "../lib"))
 	testing.equal(asked("."), #Directory(path = "."))
-	testing.equal(asked("Newtonsoft.Json"), #Package(name = "Newtonsoft.Json", range = #None()))
-	testing.equal(asked("Newtonsoft.Json@^13.0.0"), #Package(name = "Newtonsoft.Json", range = #Some("^13.0.0")))
-	testing.equal(asked("nuget:postgresql"), #NuGet(id = "postgresql", range = #None()))
+	testing.equal(asked("colors"), #Package(name = "colors", range = #None()))
+	testing.equal(asked("colors@^13.0.0"), #Package(name = "colors", range = #Some("^13.0.0")))
 	testing.equal(asked("postgresql"), #Toolchain(name = "postgresql"))
 	testing.equal(asked("postgresql@1.0.0"), #Package(name = "postgresql", range = #Some("1.0.0")))
 	testing.equal(asked("github.com/owner/colors"), any_version("https://github.com/owner/colors"))

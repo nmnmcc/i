@@ -19,7 +19,6 @@
 	std/data/regex,
 	std/data/strings,
 	(catch, raise) = std/failures,
-	(csharp) = std/languages,
 	(#None, #Some, Option) = std/options,
 	(#Error, #Ok, Result) = std/results,
 	std/syntax,
@@ -120,14 +119,8 @@
 	of,
 )
 
---- csharp pure
-// The number of characters, as JSON Schema counts them: a pair of surrogates is one.
-public static long Characters(string text)
-{
-    long count = 0;
-    foreach (var _ in text.EnumerateRunes()) count++;
-    return count;
-}
+--- c pure
+characters : (String) -> Int = i_p_characters
 
 --- i
 // ---- Shapes: what a schema describes, as data ----
@@ -1364,7 +1357,7 @@ form_syntax = (type : #Syntax, overrides : #Map[String, #Syntax], of : (#Syntax)
 		|> ("String") { `string }
 		 & ("Int") { `int }
 		 & ("Float") { `float }
-		 & ("I.Runtime.Bytes") { `bytes }
+		 & ("Bytes") { `bytes }
 		 & ("Array") { syntax.call(`array, arrays.map(arguments, of)) }
 		 & (_ ? name == map_name && syntax.type_text(arrays.at(arguments, 0)) == "String") {
 			syntax.call(`dictionary, arrays.of(of(arrays.at(arguments, 1))))
@@ -1396,7 +1389,7 @@ either_syntax = (type : #Syntax, members : Array[#Syntax], of : (#Syntax) -> #Sy
 	names = names_of(members)
 	covers = [A](items : Array[A]) -> Bool { arrays.length(items) == arrays.length(members) }
 	forms
-	|> (_ ? arrays.map(members, syntax.bare) == json_members) { `anything }
+	|> (_ ? is_json(type, members)) { `anything }
 	 & (_ ? covers(values)) { syntax.call(`one_of, values) }
 	 & (_ ? names == bool_names) { `bool }
 	 & (_ ? names == option_names) {
@@ -1419,20 +1412,32 @@ names_of = (members : Array[#Syntax]) -> Array[String] {
 	|> arrays.sort
 }
 
-// The members of a union, without the definitions, so that they can be compared.
-members_of_type = (type : #Syntax) -> Array[#Syntax] {
-	syntax.form_of(type)
-	|> (syntax.#Either(members)) { arrays.map(members, syntax.bare) }
-	 & (_) { arrays.of(syntax.bare(type)) }
-}
+// Templates carry the module of a name. Looking at a name does not require calling a macro.
+qualified = (name : #Syntax) -> String { syntax.unbraced(name).1 }
 
-json_members = @members_of_type[Json]()
-bool_names = names_of(@members_of_type[Bool]())
-option_names = names_of(@members_of_type[Option[Int]]())
-map_name = arrays.at(names_of(@members_of_type[#Map[String, Int]]()), 0)
-instant_name = arrays.at(names_of(@members_of_type[time.#Instant]()), 0)
-duration_name = arrays.at(names_of(@members_of_type[time.#Duration]()), 0)
-decimal_name = arrays.at(names_of(@members_of_type[decimals.#Decimal]()), 0)
+bool_names = arrays.of(qualified(`#False), qualified(`#True))
+option_names = arrays.of(qualified(`#None), qualified(`#Some))
+map_name = qualified(`#Map)
+instant_name = qualified(`{ time.#Instant })
+duration_name = qualified(`{ time.#Duration })
+decimal_name = qualified(`{ decimals.#Decimal })
+json_name = qualified(`Json)
+
+// Look through aliases of Json in the definitions that came with the type.
+is_json = (type : #Syntax, members : Array[#Syntax]) -> Bool {
+	type
+	|> (#Syntax("Type", _, parts)) {
+		definitions = arrays.at(parts, 1).2
+		arrays.find(definitions, (entry) { arrays.at(entry.2, 0).1 == json_name })
+		|> (#Some(definition)) {
+			syntax.form_of(#Syntax("Type", "", arrays.of(arrays.at(definition.2, 2), arrays.at(parts, 1))))
+			|> (syntax.#Either(json)) { arrays.map(members, syntax.bare) == arrays.map(json, syntax.bare) }
+			 & (_) { #False() }
+		}
+		 & (#None()) { #False() }
+	}
+	 & (_) { #False() }
+}
 
 // The call of the constructor of a nominal type, with a schema for each key.
 constructor_call = (type : #Syntax, overrides : #Map[String, #Syntax], of : (#Syntax) -> #Syntax) -> #Syntax {

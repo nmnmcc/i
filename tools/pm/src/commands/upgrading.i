@@ -25,37 +25,21 @@ run_upgrade = (version : Option[String]) <- (process : #Process) -> () {
 
 // The i that runs, if the installer installed it: its directory is 'versions/<version>' below a home, and names it in
 // 'VERSION'.
-current_installation = () <- (files : #Files, _ : #Foreign, _ : #Fail[#Refused]) -> #Installation {
-	toolchain = toolchain_directory()
+current_installation = () <- (files : #Files, process : #Process, _ : #Fail[#Refused]) -> #Installation {
+	root = options.or_panic(process.variable("I_TOOLCHAIN"))
+	toolchain = @if(paths.name(root) == "i" && paths.name(paths.directory(root)) == "lib", paths.directory(paths.directory(root)), root)
 	marker = toolchain <> "/VERSION"
 	home_of(toolchain)
 	|> (#Some(home) ? files.exists(marker)) {
 		version = strings.trim(refusals.or_refuse(() { files.read(marker) }))
-		#Installation(home = home, version = version, is_windows = is_windows())
+		#Installation(home = home, version = version)
 	}
 	 & (_) {
 		refusals.refuse("The installer did not install this i, so 'i upgrade' cannot replace it. Update it as you installed it.")
 	 }
 }
 
---- csharp pure
-using System.IO;
-using I.Runtime;
-
-// The home of the installation whose toolchain is in 'versions/<name>', if the toolchain is in one.
-public static Option<string> HomeOf(string toolchain)
-{
-    var versions = Path.GetDirectoryName(toolchain);
-    var home = versions != null && Path.GetFileName(versions) == "versions" ? Path.GetDirectoryName(versions) : null;
-    return string.IsNullOrEmpty(home) ? new None() : new Some<string>(home);
+home_of = (toolchain : String) -> Option[String] {
+	versions = paths.directory(toolchain)
+	@if(paths.name(versions) == "versions", #Some(paths.directory(versions)), #None())
 }
-
---- csharp
-using System;
-using System.IO;
-
-// The directory of the toolchain that runs: the package manager is in its directory 'pm'.
-public static string ToolchainDirectory() =>
-    Path.TrimEndingDirectorySeparator(Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..")));
-
-public static bool IsWindows() => OperatingSystem.IsWindows();

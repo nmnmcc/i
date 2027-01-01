@@ -48,7 +48,7 @@ Where there are several ways, take the one with the least machinery:
 2. The standard library.
 3. Another package.
 4. A macro or a language region.
-5. A foreign region in C# or F#.
+5. A C region and its companion source file.
 
 Each step down is harder to read, to check, and to test. A concept of the language comes before a concept of a library:
 a test double is a value, and a failure is a nominal type. `@if`, which the standard library defines, counts as a part
@@ -66,9 +66,8 @@ main = () { print(show(total(arrays.of(3, 9, 4)))) }
 Bad, because a foreign region does what the standard library does:
 
 ```i
---- csharp pure
-public static long Total(System.Collections.Immutable.ImmutableArray<long> prices) =>
-    System.Linq.Enumerable.Sum(prices);
+--- c pure
+total : (prices : Array[Int]) -> Int = shop_total
 --- i
 
 main = () { print(show(total(arrays.of(3, 9, 4)))) }

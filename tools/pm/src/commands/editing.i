@@ -6,7 +6,6 @@
 (
 	pm/commands/editing/dependencies,
 	pm/commands/locking,
-	pm/nuget,
 	(#Refused) = pm/refusals,
 	pm/repositories,
 	(#Commands) = std/system/commands,
@@ -18,26 +17,23 @@
 	run_update,
 )
 
---- csharp
-// Whether the toolchain, which has the package manager in its directory 'pm', has a package of a name.
-public static bool Ships(string name) =>
-    System.IO.Directory.Exists(System.IO.Path.Combine(System.AppContext.BaseDirectory, "..", "pkgs", name));
-
---- i
-// run_add runs 'dependencies.add' with git and with the NuGet sources of the project that 'path' names.
+// run_add adds the dependencies and locks the versions that the project can use.
 run_add = (path : String, asked : Array[String], subdirectory : String) <- (
-	_ : #Commands,
-	_ : #Files,
-	_ : #Random,
-	_ : #Console,
-	_ : #Process,
-	_ : #Foreign,
-	_ : #Fail[#Refused],
+	_       : #Commands,
+	files   : #Files,
+	_       : #Random,
+	_       : #Console,
+	process : #Process,
+	_       : #Foreign,
+	_       : #Fail[#Refused],
 ) -> () {
 	directory = locking.directory_of(path)
 	previous = locking.read_lock(paths.join(directory, "i.lock"))
 	repositories.live(locking.cache(), previous, () {
-		dependencies.add(directory, asked, subdirectory, ships) <- (nuget.live(directory))
+		root = options.or_panic(process.variable("I_TOOLCHAIN"))
+		dependencies.add(directory, asked, subdirectory, (name) {
+			files.exists(paths.join(root, "pkgs", name, "i.toml"))
+		})
 	})
 }
 
@@ -56,7 +52,7 @@ run_remove = (path : String, names : Array[String]) <- (
 	repositories.live(locking.cache(), previous, () { dependencies.remove(directory, names) })
 }
 
-// run_update runs 'dependencies.update' with git and with the NuGet sources of the project that 'path' names.
+// run_update asks the repositories for newer releases of the dependencies.
 run_update = (path : String, names : Array[String]) <- (
 	_ : #Commands,
 	_ : #Files,
@@ -68,5 +64,5 @@ run_update = (path : String, names : Array[String]) <- (
 ) -> () {
 	directory = locking.directory_of(path)
 	previous = locking.read_lock(paths.join(directory, "i.lock"))
-	repositories.live(locking.cache(), previous, () { dependencies.update(directory, names) <- (nuget.live(directory)) })
+	repositories.live(locking.cache(), previous, () { dependencies.update(directory, names) })
 }

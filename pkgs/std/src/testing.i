@@ -43,7 +43,6 @@
 	std/data/strings,
 	(catch, raise) = std/failures,
 	(#Network) = std/host,
-	(csharp) = std/languages,
 	(#None, #Some, Option) = std/options,
 	(#Error, #Ok) = std/results,
 	(#Clock) = std/system/clock,
@@ -89,183 +88,55 @@ End = #Passed | #Skipped | #Failed
 // It tells the places in the source at which the test was.
 #Failed = (message = String, places = () -> Array[String])
 
---- csharp pure
-using System;
-using System.Collections.Generic;
-using System.Collections.Immutable;
-using System.Diagnostics;
-using System.Linq;
-using System.Runtime.ExceptionServices;
-using System.Threading.Tasks;
-using I.Runtime;
-
-private sealed class Ended(object tag, object value, bool skips)
-    : FailureException("A test raised a failure after it had ended.")
-{
-    public readonly object Tag = tag;
-    public readonly object Value = value;
-    public readonly bool Skips = skips;
-}
-
-// Runs a test as a task, because a panic cancels the task in which it happens, and tells how it has ended. 'body'
-// receives what raises a failure and what skips the test. The result is 'None' if the test does not end within 'limit'
-// milliseconds, if there is a limit.
-public static async ValueTask<Option<End>> Attempt<E, A, B>(
-    Option<long> limit, Func<Func<E, A>, Func<string, B>, ValueTask> body, [Need] Foreign foreign)
-{
-    var tag = new object();
-    Unheard unheard = null;
-    var fiber = new Fiber(async () =>
-    {
-        unheard = Unheard.Listen();
-        await body(value => throw new Ended(tag, value, false), message => throw new Ended(tag, message, true));
-    });
-    Exception error;
-    using (Fiber.Cancellation.Register(fiber.Cancel))
-    {
-        fiber.Start();
-        var ending = fiber.Ended;
-        if (limit is Some<long>(var milliseconds)
-            && await Task.WhenAny(ending, Task.Delay(TimeSpan.FromMilliseconds(milliseconds))) != ending)
-        {
-            fiber.Cancel();
-            // A function of .NET that does not return cannot be cancelled. The other tests do not wait for it.
-            await Task.WhenAny(ending, Task.Delay(5000));
-            return new None();
-        }
-        error = await Settled(ending);
-    }
-    if (error == null)
-        return new Some<End>(unheard.Messages is { Length: > 0 } failures
-            ? new Failed(
-                string.Join("\n", failures.Select(found => $"A task failed, and nothing was waiting for it: {found}")),
-                () => [])
-            : new Passed());
-    // Finding the places takes longer than most tests, so it is left to the report.
-    ImmutableArray<string> Places()
-    {
-        var places = Runtime.Places(error);
-        // Who calls the test does not matter.
-        var outermost = Array.FindLastIndex(places, place => place.Contains("_test.i(", StringComparison.Ordinal));
-        return [.. outermost < 0 ? places : places[..(outermost + 1)]];
-    }
-    if (error is Ended ended && ReferenceEquals(ended.Tag, tag))
-        return new Some<End>(ended.Skips
-            ? new Skipped((string)ended.Value)
-            : new Failed(ended.Value as string ?? Runtime.Show(ended.Value), Places));
-    if (!Runtime.IsPanic(error)) ExceptionDispatchInfo.Throw(error);
-    return new Some<End>(new Failed(Runtime.Message(error), Places));
-}
-
-// Runs 'body' apart from the tasks that the clock of the test waits for.
-public static async ValueTask<R> Outside<R>(Func<ValueTask<R>> body)
-{
-    R result = default;
-    await Bubble.Leave(async () => result = await body());
-    return result;
-}
-
-// The lines in which two texts differ, after '-' if only the first has them and after '+' if only the second has them,
-// with up to three lines around them. '...' stands for others.
-public static string Difference(string expected, string actual)
-{
-    var (a, b) = (expected.Split('\n'), actual.Split('\n'));
-    var shorter = Math.Min(a.Length, b.Length);
-    var start = 0;
-    while (start < shorter && a[start] == b[start]) start++;
-    var end = 0;
-    while (end < shorter - start && a[^(end + 1)] == b[^(end + 1)]) end++;
-    var (n, m) = (a.Length - start - end, b.Length - start - end);
-    // How many lines what follows these two has in common. Texts that are too long for that count as different.
-    var compared = (long)n * m <= 4_000_000;
-    var common = compared ? new int[n + 1, m + 1] : new int[1, 1];
-    if (compared)
-        for (var i = n - 1; i >= 0; i--)
-            for (var j = m - 1; j >= 0; j--)
-                common[i, j] = a[start + i] == b[start + j]
-                    ? common[i + 1, j + 1] + 1
-                    : Math.Max(common[i + 1, j], common[i, j + 1]);
-    var lines = new List<string>();
-    foreach (var line in a.Take(start)) lines.Add("  " + line);
-    for (int i = 0, j = 0; i < n || j < m;)
-        if (compared && i < n && j < m && a[start + i] == b[start + j])
-        {
-            lines.Add("  " + a[start + i]);
-            i++;
-            j++;
-        }
-        else if (i < n && (j == m || !compared || common[i + 1, j] >= common[i, j + 1])) lines.Add("- " + a[start + i++]);
-        else lines.Add("+ " + b[start + j++]);
-    foreach (var line in a.Skip(a.Length - end)) lines.Add("  " + line);
-    var shown = new bool[lines.Count];
-    for (var i = 0; i < lines.Count; i++)
-        if (lines[i][0] != ' ')
-            for (var j = Math.Max(0, i - 3); j <= Math.Min(lines.Count - 1, i + 3); j++) shown[j] = true;
-    var result = new List<string>();
-    for (var i = 0; i < lines.Count; i++)
-        if (shown[i]) result.Add(lines[i].TrimEnd());
-        else if (i == 0 || shown[i - 1]) result.Add("...");
-    return string.Join("\n", result);
-}
-
-// Calls 'body' again and again. The result is how long one call takes, in nanoseconds: the median, the least, and the
-// most of up to 10 rounds, and then how many bytes one call allocates.
-public static async ValueTask<double[]> Measure<A>(Func<ValueTask<A>> body, [Need] Foreign foreign)
-{
-    // A round takes about 0.1 s, so that the clock is precise enough. The rounds before the first that counts let .NET
-    // optimize the code.
-    const double Round = 1e8;
-    var start = Stopwatch.GetTimestamp();
-    var calls = 1L;
-    for (var time = await Rounded(body, 1); time < Round || Stopwatch.GetElapsedTime(start).TotalSeconds < 0.5;)
-    {
-        // As Go does: a little more than is expected to be enough, but the first rounds say little.
-        if (time < Round) calls = Math.Clamp((long)(1.2 * calls * Round / Math.Max(time, 1)), calls + 1, 100 * calls);
-        time = await Rounded(body, calls);
-    }
-    GC.Collect();
-    var times = new List<double>();
-    var bytes = GC.GetTotalAllocatedBytes(true);
-    start = Stopwatch.GetTimestamp();
-    while (times.Count < 10 && (times.Count < 3 || Stopwatch.GetElapsedTime(start).TotalSeconds < 5))
-        times.Add(await Rounded(body, calls) / calls);
-    var allocated = (double)(GC.GetTotalAllocatedBytes(true) - bytes) / (times.Count * calls);
-    times.Sort();
-    return [(times[(times.Count - 1) / 2] + times[times.Count / 2]) / 2, times[0], times[^1], Math.Round(allocated)];
-}
-
-private static async ValueTask<double> Rounded<A>(Func<ValueTask<A>> body, long calls)
-{
-    var start = Stopwatch.GetTimestamp();
-    for (var i = 0L; i < calls; i++) await body();
-    return Stopwatch.GetElapsedTime(start).TotalNanoseconds;
-}
-
-// What a panic of 'body' says, if there is one. 'body' runs as a task for the same reason as a test does.
-public static async ValueTask<Option<string>> Panicking(Func<ValueTask> body)
-{
-    var fiber = new Fiber(async () => await body());
-    Exception error;
-    using (Fiber.Cancellation.Register(fiber.Cancel))
-    {
-        fiber.Start();
-        error = await Settled(fiber.Ended);
-    }
-    if (error == null) return new None();
-    if (!Runtime.IsPanic(error)) ExceptionDispatchInfo.Throw(error);
-    return new Some<string>(Runtime.Message(error));
-}
-
-// The error with which a task has ended, or null. Who cancels it does not want to know, so that is passed on.
-private static async Task<Exception> Settled(Task ending)
-{
-    await Bubble.Idle(Bubble.Current, ending).ConfigureAwait(
-        ConfigureAwaitOptions.ContinueOnCapturedContext | ConfigureAwaitOptions.SuppressThrowing);
-    if (ending.IsCanceled) await ending;
-    return ending.Exception?.InnerException;
-}
+--- c pure
+recover : [A, N](body : () <- (..N) -> A, failed : (String) -> A) <- (..N) -> A = i_p_recover
+measure : [A, N](() <- (..N) -> A) <- (..N, #Foreign) -> Array[Float] = i_p_measure
 
 --- i
+panicking = [N](body : () <- (..N) -> ()) -> Option[String] {
+	recover(() {
+		body()
+		#None()
+	}, #Some)
+}
+
+describe : (Any) -> String = (text : String) { text } & (other) { show(other) }
+
+// The limit uses the clock of the host. The test itself can move its own clock.
+attempt = [E, N](
+	limit : Option[Int],
+	body  : ((E) -> Never, (String) -> Never) <- (..N, #Fail[Never]) -> (),
+) <- (foreign : #Foreign) -> Option[End] {
+	run = () -> End {
+		recover(() -> End {
+			catch(() <- (skipped : #Fail[String]) {
+				catch(() <- (failed : #Fail[E]) { body(failed.raise, skipped.raise) })
+				|> (#Ok(_)) { #Passed() }
+				 & (#Error(error)) { failure(describe(error)) }
+			})
+			|> (#Ok(outcome)) { outcome }
+			 & (#Error(reason)) { #Skipped(message = reason) }
+		}, failure)
+	}
+	limit
+	|> (#None()) { #Some(run()) }
+	 & (#Some(ms)) { tasks.timeout(time.milliseconds(ms), run) <- (clock.live() <- (foreign)) }
+}
+
+difference = (expected : String, actual : String) -> String {
+	before = strings.lines(expected)
+	after = strings.lines(actual)
+	first = (index : Int) -> String {
+		(arrays.get(before, index), arrays.get(after, index))
+		|> ((#None(), #None())) { "Only the line endings differ." }
+		 & ((left, right) ? left == right) { first(index + 1) }
+		 & ((left, right)) {
+			"Line " <> show(index + 1) <> "\n- " <> options.default_value(left, "") <> "\n+ " <> options.default_value(right, "")
+		 }
+	}
+	first(0)
+}
+
 // equal fails the test unless 'actual' equals 'expected' by '=='.
 equal = (actual : Any, expected : Data) <- (_ : #Fail[String]) -> () {
 	@if(actual == expected, (), raise("Expected " <> show(expected) <> ", but got " <> show(actual) <> "."))
@@ -584,19 +455,17 @@ real = [A, N](
 	body : () <- (..N, #Console, #Files, #Clock, #Random, #Process, commands.#Commands, #Log, #Telemetry, #Network) -> A,
 ) <- (test : #Test) -> A {
 	world = test.world
-	outside(() {
-		body() <- (
-			world.console,
-			world.files,
-			world.clock,
-			world.random,
-			world.process,
-			world.commands,
-			world.log,
-			world.telemetry,
-			world.network,
-		)
-	})
+	body() <- (
+		world.console,
+		world.files,
+		world.clock,
+		world.random,
+		world.process,
+		world.commands,
+		world.log,
+		world.telemetry,
+		world.network,
+	)
 }
 
 // Runs a test or a step within a limit, if there is one, and tells 'begin' how it ends.

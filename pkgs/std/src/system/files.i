@@ -26,10 +26,8 @@
 	(Bytes) = std/data/bytes,
 	std/data/encoding,
 	std/data/strings,
-	(raise) = std/failures,
-	(csharp) = std/languages,
-	(#None, #Some, Option) = std/options,
-	(#Error, #Ok, Result) = std/results,
+	(catch, raise) = std/failures,
+	(#None, #Some) = std/options,
 	std/system/paths,
 	std/system/time/time,
 )
@@ -78,422 +76,58 @@ Change = #Created | #Changed | #Removed
 // #Removed says that what was at the path is gone: it was deleted, or moved away.
 #Removed = (String)
 
---- csharp
-using System;
-using System.IO;
-using System.Linq;
-using System.Text;
-using System.Threading.Channels;
-using System.Threading.Tasks;
-using I.Runtime;
+#Stream = ()
+#DirectoryWatch = ()
+Stream = Handle[#Stream]
+Fail = (Int, String, String) <- (#Fail[FileError]) -> Never
 
-// What an operation on a path makes, or why it is not possible.
-public static async ValueTask<Result<Bytes, FileError>> ReadBytes(string path)
-{
-    try
-    {
-        return new Ok<Bytes>(Bytes.Own(await File.ReadAllBytesAsync(path, Fiber.Cancellation)));
-    }
-    catch (Exception e) when (IsFailure(path, e, out var error))
-    {
-        return new Error<FileError>(error);
-    }
-}
-
-public static ValueTask<Result<ValueTuple, FileError>> WriteBytes(string path, Bytes data) => Attempt(path, async () =>
-{
-    using var file = File.Create(path);
-    await file.WriteAsync(data.Memory, Fiber.Cancellation);
-});
-
-public static async ValueTask<Result<ValueTuple, FileError>> ReadChunks(string path, Func<Bytes, ValueTask> action)
-{
-    FileStream file = null;
-    var opened = await Attempt(path, () =>
-    {
-        file = File.OpenRead(path);
-        return Task.CompletedTask;
-    });
-    if (opened is Error<FileError>) return opened;
-    using (file)
-    {
-        var buffer = new byte[64 * 1024];
-        while (true)
-        {
-            var count = 0;
-            var read = await Attempt(path, async () => count = await file.ReadAsync(buffer, Fiber.Cancellation));
-            if (read is Error<FileError> || count == 0) return read;
-            // Outside 'Attempt', so that what 'action' does is not taken for a failure of this file.
-            await action(Bytes.Own(buffer.AsSpan(0, count).ToArray()));
-        }
-    }
-}
-
-// The lines of a file, without their line breaks, '\n' or '\r\n', and without the mark that can start a file.
-public static async ValueTask<Result<ValueTuple, FileError>> ReadLines(string path, Func<string, ValueTask> action)
-{
-    StreamReader reader = null;
-    var opened = await Attempt(path, () =>
-    {
-        reader = new StreamReader(File.OpenRead(path), new UTF8Encoding(false), false, 64 * 1024);
-        return Task.CompletedTask;
-    });
-    if (opened is Error<FileError>) return opened;
-    using (reader)
-    {
-        var buffer = new char[64 * 1024];
-        var line = new StringBuilder();
-        var first = true;
-        while (true)
-        {
-            var count = 0;
-            var read = await Attempt(path, async () => count = await reader.ReadAsync(buffer, Fiber.Cancellation));
-            if (read is Error<FileError>) return read;
-            var start = first && count > 0 && buffer[0] == '\uFEFF' ? 1 : 0;
-            first = false;
-            if (count == 0) break;
-            for (int at; (at = Array.IndexOf(buffer, '\n', start, count - start)) >= 0; start = at + 1)
-            {
-                line.Append(buffer, start, at - start);
-                // Outside 'Attempt', so that what 'action' does is not taken for a failure of this file.
-                await action(Line(line));
-                if (Scheduler.Preempting && Scheduler.Preempt()) await Turn.Next;
-            }
-            line.Append(buffer, start, count - start);
-        }
-        if (line.Length > 0) await action(Line(line));
-        return new Ok<ValueTuple>(default);
-    }
-}
-
-private static string Line(StringBuilder parts)
-{
-    if (parts.Length > 0 && parts[^1] == '\r') parts.Length--;
-    var line = parts.ToString();
-    parts.Clear();
-    return line;
-}
-
-// The parts go to a file beside 'path', which takes its place when all of them have been written. 'refuse' ends the
-// function that produces the parts when one cannot be written.
-public static async ValueTask<Result<ValueTuple, FileError>> WriteChunks(
-    string path, Func<Func<Bytes, ValueTask>, ValueTask> produce, Func<FileError, ValueTask> refuse)
-{
-    var temporary = path + "." + Path.GetRandomFileName() + ".part";
-    FileStream file = null;
-    var done = await Attempt(path, () =>
-    {
-        // As every other way to write a file says it, and before anything is produced.
-        if (Directory.Exists(path)) throw new UnauthorizedAccessException($"Access to the path '{path}' is denied.");
-        file = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write);
-        return Task.CompletedTask;
-    });
-    if (done is Error<FileError>) return done;
-    var moved = false;
-    try
-    {
-        using (file)
-        {
-            await produce(async part =>
-            {
-                var written = await Attempt(path, async () => await file.WriteAsync(part.Memory, Fiber.Cancellation));
-                if (written is Error<FileError>(var error)) await refuse(error);
-            });
-            done = await Attempt(path, () => file.FlushAsync(Fiber.Cancellation));
-        }
-        if (done is Error<FileError>) return done;
-        done = await Attempt(path, () =>
-        {
-            File.Move(temporary, path, true);
-            return Task.CompletedTask;
-        });
-        moved = done is Ok<ValueTuple>;
-        return done;
-    }
-    finally
-    {
-        if (!moved) Discard(temporary);
-    }
-}
-
-public static ValueTask<Result<ValueTuple, FileError>> Append(string path, string text) =>
-    Attempt(path, () => File.AppendAllTextAsync(path, text, Fiber.Cancellation));
-
-public static ValueTask<Result<ValueTuple, FileError>> Remove(string path) => Attempt(path, () =>
-{
-    DeleteFile(path);
-    return Task.CompletedTask;
-});
-
-// Windows removes no file that is read-only, such as the objects of git. As in Go, removing one takes its protection
-// away first. A link is removed, and what it leads to stays as it is.
-private static void DeleteFile(string path)
-{
-    try { File.Delete(path); }
-    catch (UnauthorizedAccessException) when (IsReadOnly(path))
-    {
-        File.SetAttributes(path, File.GetAttributes(path) & ~FileAttributes.ReadOnly);
-        File.Delete(path);
-    }
-}
-
-private static void DeleteTree(string path)
-{
-    try { Directory.Delete(path, true); }
-    catch (UnauthorizedAccessException) when (OperatingSystem.IsWindows())
-    {
-        var inside = new EnumerationOptions { RecurseSubdirectories = true, AttributesToSkip = FileAttributes.ReparsePoint };
-        foreach (var file in Directory.EnumerateFiles(path, "*", inside))
-            if (IsReadOnly(file)) File.SetAttributes(file, File.GetAttributes(file) & ~FileAttributes.ReadOnly);
-        Directory.Delete(path, true);
-    }
-}
-
-private static bool IsReadOnly(string path) =>
-    OperatingSystem.IsWindows() && File.Exists(path) && File.GetAttributes(path).HasFlag(FileAttributes.ReadOnly);
-
-public static ValueTask<Result<ValueTuple, FileError>> MakeDirectory(string path) => Attempt(path, () =>
-{
-    try { Directory.CreateDirectory(path); }
-    // A directory that is missing is created, so a file is in the way. Windows says so, and other systems do not.
-    catch (DirectoryNotFoundException e) { throw new IOException(e.Message, e); }
-    return Task.CompletedTask;
-});
-
-public static Result<string[], FileError> ReadDirectory(string path)
-{
-    try
-    {
-        // Systems name the failure differently if the path is that of a file.
-        if (File.Exists(path)) return new Error<FileError>(new IoFailed(path, $"'{path}' is not a directory."));
-        return new Ok<string[]>(Directory.EnumerateFileSystemEntries(path)
-            .Select(entry => Path.GetFileName(entry)).OrderBy(name => name, StringComparer.Ordinal).ToArray());
-    }
-    catch (Exception e) when (IsFailure(path, e, out var error))
-    {
-        return new Error<FileError>(error);
-    }
-}
-
-public static bool IsFile(string path)
-{
-    try
-    {
-        return Followed(path) is FileInfo;
-    }
-    catch (Exception e) when (IsFailure(path, e, out _))
-    {
-        return false;
-    }
-}
-
-// What a path leads to, through symbolic links, as for Go's 'os.Stat', or null if nothing is there.
-private static FileSystemInfo Followed(string path)
-{
-    FileSystemInfo found = Directory.Exists(path) ? new DirectoryInfo(path) : new FileInfo(path);
-    if (found.LinkTarget != null) found = found.ResolveLinkTarget(true);
-    return found is { Exists: true } ? found : null;
-}
-
-// The copy goes to a file beside 'to', which takes its place when it is whole.
-public static async ValueTask<Result<ValueTuple, FileError>> CopyFile(string from, string to)
-{
-    if (Directory.Exists(from)) return new Error<FileError>(new IoFailed(from, $"'{from}' is a directory."));
-    if (!File.Exists(from)) return new Error<FileError>(new NotFound(from));
-    if (Directory.Exists(to)) return new Error<FileError>(new IoFailed(to, $"'{to}' is a directory."));
-    var temporary = to + "." + Path.GetRandomFileName() + ".part";
-    try
-    {
-        return await Attempt(to, async () =>
-        {
-            using (var source = File.OpenRead(from))
-            using (var target = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write))
-                await source.CopyToAsync(target, Fiber.Cancellation);
-            if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(temporary, File.GetUnixFileMode(from));
-            File.Move(temporary, to, true);
-        });
-    }
-    finally
-    {
-        Discard(temporary);
-    }
-}
-
-public static ValueTask<Result<ValueTuple, FileError>> Move(string from, string to)
-{
-    if (Directory.Exists(from))
-    {
-        if (Directory.Exists(to) || File.Exists(to)) return Refused(to, $"'{to}' exists.");
-        return Attempt(from, () =>
-        {
-            Directory.Move(from, to);
-            return Task.CompletedTask;
-        });
-    }
-    if (!File.Exists(from))
-        return ValueTask.FromResult<Result<ValueTuple, FileError>>(new Error<FileError>(new NotFound(from)));
-    if (Directory.Exists(to)) return Refused(to, $"'{to}' is a directory.");
-    return Attempt(to, () =>
-    {
-        File.Move(from, to, true);
-        return Task.CompletedTask;
-    });
-}
-
-public static Result<(bool, long, long), FileError> Status(string path)
-{
-    try
-    {
-        var found = Followed(path);
-        if (found == null) return new Error<FileError>(new NotFound(path));
-        var size = found is FileInfo file ? file.Length : 0;
-        return new Ok<(bool, long, long)>((found is DirectoryInfo, size, Milliseconds(found.LastWriteTimeUtc)));
-    }
-    catch (Exception e) when (IsFailure(path, e, out var error))
-    {
-        return new Error<FileError>(error);
-    }
-}
-
-private static long Milliseconds(DateTime time) => new DateTimeOffset(time, TimeSpan.Zero).ToUnixTimeMilliseconds();
-
-public static ValueTask<Result<ValueTuple, FileError>> RemoveAll(string path)
-{
-    // What the program stands on, or all of a disk, is not removed.
-    var full = Path.GetFullPath(path);
-    var current = Path.GetFullPath(".") + Path.DirectorySeparatorChar;
-    var above = Path.TrimEndingDirectorySeparator(full) + Path.DirectorySeparatorChar;
-    // Windows and macOS do not tell names apart by case.
-    var cases = OperatingSystem.IsLinux() ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
-    if (path == "" || full == Path.GetPathRoot(full) || current.StartsWith(above, cases))
-        return Refused(path, $"'{path}' is not removed: it is a root, or the current directory, or one above it.");
-    return Attempt(path, () =>
-    {
-        if (Directory.Exists(path)) DeleteTree(path);
-        else if (File.Exists(path)) DeleteFile(path);
-        return Task.CompletedTask;
-    });
-}
-
-public static Result<string, FileError> TemporaryDirectoryOf(string prefix)
-{
-    try
-    {
-        return new Ok<string>(Directory.CreateTempSubdirectory(prefix).FullName.Replace('\\', '/'));
-    }
-    catch (Exception e) when (IsFailure(prefix, e, out var error))
-    {
-        return new Error<FileError>(error);
-    }
-}
-
-// What watches the file at 'path', or the directory and below it, from now on.
-public static Result<object, FileError> StartWatching(string path)
-{
-    var isFile = File.Exists(path);
-    if (!isFile && !Directory.Exists(path)) return new Error<FileError>(new NotFound(path));
-    try
-    {
-        return new Ok<object>(new Watching(path, isFile));
-    }
-    catch (Exception e) when (IsFailure(path, e, out var error))
-    {
-        return new Error<FileError>(error);
-    }
-}
-
-// The next change, or '#None' once the watching has ended.
-public static async ValueTask<Option<Change>> NextChange(object watching)
-{
-    var changes = ((Watching)watching).Changes.Reader;
-    while (await changes.WaitToReadAsync(Fiber.Cancellation))
-        if (changes.TryRead(out var change)) return new Some<Change>(change);
-    return new None();
-}
-
-public static void StopWatching(object watching) => ((Watching)watching).Dispose();
-
-private sealed class Watching : IDisposable
-{
-    public readonly Channel<Change> Changes = Channel.CreateUnbounded<Change>();
-    private readonly FileSystemWatcher watcher;
-
-    public Watching(string path, bool isFile)
-    {
-        var full = Path.GetFullPath(path);
-        watcher = isFile
-            ? new FileSystemWatcher(Path.GetDirectoryName(full)!, Path.GetFileName(full))
-            : new FileSystemWatcher(full) { IncludeSubdirectories = true };
-        watcher.InternalBufferSize = 64 * 1024;
-        // The path as it was given, with what it has below it.
-        void Report(Func<string, Change> change, string changed)
-        {
-            var below = isFile ? "." : Path.GetRelativePath(full, changed).Replace('\\', '/');
-            Changes.Writer.TryWrite(change(below == "." ? path : Path.TrimEndingDirectorySeparator(path) + "/" + below));
-        }
-        watcher.Created += (_, e) => Report(at => new Created(at), e.FullPath);
-        watcher.Changed += (_, e) => Report(at => new Changed(at), e.FullPath);
-        watcher.Deleted += (_, e) => Report(at => new Removed(at), e.FullPath);
-        watcher.Renamed += (_, e) =>
-        {
-            Report(at => new Removed(at), e.OldFullPath);
-            Report(at => new Created(at), e.FullPath);
-        };
-        // Changes were lost, so all of it may have changed.
-        watcher.Error += (_, _) => Report(at => new Changed(at), full);
-        watcher.EnableRaisingEvents = true;
-    }
-
-    public void Dispose()
-    {
-        watcher.Dispose();
-        Changes.Writer.TryComplete();
-    }
-}
-
-private static ValueTask<Result<ValueTuple, FileError>> Refused(string path, string message) =>
-    ValueTask.FromResult<Result<ValueTuple, FileError>>(new Error<FileError>(new IoFailed(path, message)));
-
-private static async ValueTask<Result<ValueTuple, FileError>> Attempt(string path, Func<Task> operation)
-{
-    try
-    {
-        await operation();
-        return new Ok<ValueTuple>(default);
-    }
-    catch (Exception e) when (IsFailure(path, e, out var error))
-    {
-        return new Error<FileError>(error);
-    }
-}
-
-// Whether an exception is about the file, and the failure that it stands for.
-private static bool IsFailure(string path, Exception exception, out FileError error)
-{
-    error = exception switch
-    {
-        FileNotFoundException or DirectoryNotFoundException => new NotFound(path),
-        // Reading or writing a directory as a file is denied, which does not say what is wrong.
-        UnauthorizedAccessException when Directory.Exists(path) => new IoFailed(path, $"'{path}' is a directory."),
-        UnauthorizedAccessException => new Denied(path),
-        _ => new IoFailed(path, exception.Message),
-    };
-    return exception is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException;
-}
-
-// Removes a file that is no longer wanted, if that is possible.
-private static void Discard(string path)
-{
-    try
-    {
-        File.Delete(path);
-    }
-    catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-    {
-    }
-}
+--- c
+open : (String, Int, Fail) <- (#Fail[FileError]) -> Stream = i_p_file_open
+commit : (Stream, Fail) <- (#Fail[FileError]) -> () = i_p_file_commit
+close : (Stream, Fail) <- (#Fail[FileError]) -> () = i_p_file_close
+read : (Stream, Fail) <- (#Fail[FileError]) -> Bytes = i_p_file_read
+write : (Stream, Bytes, Fail) <- (#Fail[FileError]) -> () = i_p_file_write
+each : [A, N](Stream, Bool, (A) <- (..N) -> (), Fail) <- (..N, #Fail[FileError]) -> () = i_p_file_each
+remove : (String, Bool, Fail) <- (#Fail[FileError]) -> () = i_p_file_remove
+read_directory : (String, Fail) <- (#Fail[FileError]) -> Array[String] = i_p_file_list
+is_file : (String) -> Bool = i_p_is_file
+mkdir : (String, Fail) <- (#Fail[FileError]) -> () = i_p_mkdir
+transfer : (String, String, Bool, Fail) <- (#Fail[FileError]) -> () = i_p_file_transfer
+status : (String, Fail) <- (#Fail[FileError]) -> (Bool, Int, Int) = i_p_file_stat
+temporary : (String, Fail) <- (#Fail[FileError]) -> String = i_p_temp_dir
+observe : (String, Fail) <- (#Fail[FileError]) -> Handle[#DirectoryWatch] = i_p_watch
+events : (Handle[#DirectoryWatch]) -> Array[(Int, String)] = i_p_changes
 
 --- i
+failure : Fail =
+	  (1, path, _) { raise(#NotFound(path = path)) }
+	& (2, path, _) { raise(#Denied(path = path)) }
+	& (3, path, _) { raise(directory_failure(path)) }
+	& (4, path, _) { raise(#IoFailed(path = path, message = "'" <> path <> "' is not a directory.")) }
+	& (5, path, _) { raise(#IoFailed(path = path, message = "'" <> path <> "' exists.")) }
+	& (6, path, _) { raise(#IoFailed(path = path, message = "'" <> path <> "' is not removed: it is a root, or the current directory, or one above it.")) }
+	& (_, path, message) { raise(#IoFailed(path = path, message = message)) }
+
+with_file = [A, N](path : String, mode : Int, body : (Stream) <- (..N) -> A) <- (_ : #Foreign, _ : #Fail[FileError]) -> A {
+	stream = open(paths.normalize(path), mode, (kind, _, detail) { failure(kind, path, detail) })
+	scopes.ensure(() { body(stream) }, () { close(stream, failure) })
+}
+
+contents = (path : String) <- (_ : #Foreign, _ : #Fail[FileError]) -> Bytes {
+	with_file(path, 0, (stream) { read(stream, failure) })
+}
+
+save = (path : String, data : Bytes, mode : Int) <- (_ : #Foreign, _ : #Fail[FileError]) -> () {
+	with_file(path, mode, (stream) { write(stream, data, failure) })
+}
+
+pass_on = (watch : Handle[#DirectoryWatch], changes : queues.#Queue[Change]) <- (_ : #Foreign) -> () {
+	arrays.each(events(watch), ((kind, path)) {
+		changes.offer(kind |> (0) { #Created(path) } & (1) { #Changed(path) } & (_) { #Removed(path) })
+	})
+	pass_on(watch, changes)
+}
+
 // Contents is what a file holds: a text, or bytes.
 Contents = String | Bytes
 
@@ -549,53 +183,49 @@ Contents = String | Bytes
 // live returns the files of the computer.
 live = () <- (foreign : #Foreign) -> #Files {
 	#Files(
-		read        = (path) { to_text(results.or_raise(read_bytes(path))) <- (foreign) },
-		read_bytes  = (path) { results.or_raise(read_bytes(path)) <- (foreign) },
-		read_chunks = [N](path : String, action : (Bytes) <- (..N) -> ()) { results.or_raise(read_chunks(path, action)) <- (foreign) },
-		write       = (path, text) { results.or_raise(write_bytes(path, encoding.to_utf8(text))) <- (foreign) },
-		write_bytes = (path, data) { results.or_raise(write_bytes(path, data)) <- (foreign) },
-		write_chunks = [N](path : String, produce : ((Bytes) -> ()) <- (..N) -> ()) {
-			results.or_raise(write_chunks(path, produce, (error) { raise(error) })) <- (foreign)
+		read       = (path) { to_text(contents(path) <- (foreign)) },
+		read_bytes = (path) { contents(path) <- (foreign) },
+		read_chunks = [N](path : String, action : (Bytes) <- (..N) -> ()) {
+			with_file(path, 0, (stream) { each(stream, #False(), action, failure) }) <- (foreign)
 		},
-		append           = (path, text) { results.or_raise(append(path, text)) <- (foreign) },
-		delete           = (path) { results.or_raise(remove(path)) <- (foreign) },
+		read_lines = [N](path : String, action : (String) <- (..N) -> ()) {
+			with_file(path, 0, (stream) { each(stream, #True(), action, failure) }) <- (foreign)
+		},
+		write       = (path, text) { save(path, encoding.to_utf8(text), 1) <- (foreign) },
+		write_bytes = (path, data) { save(path, data, 1) <- (foreign) },
+		write_chunks = [N](path : String, produce : ((Bytes) -> ()) <- (..N) -> ()) {
+			with_file(path, 3, (stream) <- (failed : #Fail[FileError]) {
+				produce((data) { write(stream, data, failure) <- (foreign, failed) })
+				commit(stream, failure) <- (foreign, failed)
+			}) <- (foreign)
+		},
+		append           = (path, text) { save(path, encoding.to_utf8(text), 2) <- (foreign) },
+		delete           = (path) { remove(path, #False(), failure) <- (foreign) },
 		exists           = (path) { is_file(path) <- (foreign) },
-		list             = (path) { results.or_raise(read_directory(path)) <- (foreign) },
-		create_directory = (path) { results.or_raise(make_directory(path)) <- (foreign) },
-		read_lines       = [N](path : String, action : (String) <- (..N) -> ()) { results.or_raise(read_lines(path, action)) <- (foreign) },
-		copy             = (source, target) { results.or_raise(copy_file(source, target)) <- (foreign) },
-		rename           = (source, target) { results.or_raise(move(source, target)) <- (foreign) },
+		list             = (path) { arrays.sort(read_directory(path, failure) <- (foreign)) },
+		create_directory = (path) { mkdir(path, failure) <- (foreign) },
+		copy             = (source, target) { transfer(source, target, #False(), failure) <- (foreign) },
+		rename           = (source, target) { transfer(source, target, #True(), failure) <- (foreign) },
 		stat = (path) {
-			(is_directory, size, modified) = results.or_raise(status(path)) <- (foreign)
+			(is_directory, size, modified) = status(path, failure) <- (foreign)
 			#Stat(is_directory = is_directory, size = size, modified = time.#Instant(milliseconds = modified))
 		},
-		delete_all = (path) { results.or_raise(remove_all(path)) <- (foreign) },
+		delete_all = (path) { remove(path, #True(), failure) <- (foreign) },
 		temporary_directory = (prefix : String = "i-") <- (_ : #Scope) {
-			scopes.acquire(() { results.or_raise(temporary_directory_of(prefix)) <- (foreign) }, (path) {
-				// A directory that cannot be removed stays among the temporary files.
-				_ = remove_all(path) <- (foreign)
+			@if(strings.contains(prefix, "/"), raise(#IoFailed(path = prefix, message = "The prefix of a name cannot contain '/'.")), ())
+			scopes.acquire(() { temporary(prefix, failure) <- (foreign) }, (path) {
+				_ = catch(() { remove(path, #True(), failure) <- (foreign) })
 				()
 			})
 		},
 		watch = (path) <- (_ : #Scope) {
-			watching = scopes.acquire(() { results.or_raise(start_watching(path)) <- (foreign) }, (held) { stop_watching(held) <- (foreign) })
+			watch = observe(path, failure) <- (foreign)
 			changes = queues.unbounded[Change]()
 			scopes.defer(changes.close)
-			_ = tasks.start(() { pass_on(watching, changes) <- (foreign) })
+			_ = tasks.start(() { pass_on(watch, changes) <- (foreign) })
 			changes
 		},
 	)
-}
-
-// Puts each change that the watching reports into the queue, until it ends.
-pass_on = (watching : Any, changes : queues.#Queue[Change]) <- (foreign : #Foreign) -> () {
-	next = next_change(watching) <- (foreign)
-	next
-	|> (#Some(change)) {
-		changes.offer(change)
-		pass_on(watching, changes)
-	}
-	 & (#None()) { () }
 }
 
 // memory runs 'body' with files that are kept in memory, which start as 'initial', pairs of a path and what the file

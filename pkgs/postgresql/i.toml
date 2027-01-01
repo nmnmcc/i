@@ -1,5 +1,2 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 name = "postgresql"
-
-[dependencies]
-Npgsql = "^11.0.0"

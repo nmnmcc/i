@@ -23,7 +23,7 @@ add_input = @schemas.of((
 	packages = schemas.array(schemas.string)
 		|> schemas.min_items(1)
 		|> cli.positional
-		|> schemas.describe("NuGet packages, git repositories, directories, or packages of the toolchain, each with '@' and a version if you like."),
+		|> schemas.describe("Git repositories, directories or packages of the toolchain. Use '@' to select a version."),
 	project   = project,
 	directory = schemas.optional(schemas.string) |> schemas.describe("The directory of the package in its git repository."),
 ))
@@ -90,7 +90,7 @@ upgrade = rpc.mutation(
 	summary = "Installs the latest version of i, or a given one.",
 )
 
-main = () -> Int {
+commands = () -> Int {
 	cli.commands("i", "Manages the packages of a project.", arrays.of(
 		rpc.handle(lock, (input) { locking.lock(input.directory) }),
 		rpc.handle(fetch, (input) { locking.fetch(input.directory) }),
@@ -101,4 +101,16 @@ main = () -> Int {
 		rpc.handle(why, (input) { listing.run_why(input.project, input.package) }),
 		rpc.handle(upgrade, (input) { upgrading.run_upgrade(input.version) }),
 	))
+}
+
+main = () <- (process : #Process) -> Int {
+	args = process.arguments()
+	@if(arrays.first(args) == #Some("--sources") && arrays.length(args) == 2, {
+		catch(() { listing.packages(arrays.at(args, 1)) })
+		|> (#Ok(_)) { 0 }
+		 & (#Error(refusals.#Refused(message))) {
+			print(message)
+			1
+		 }
+	}, commands())
 }

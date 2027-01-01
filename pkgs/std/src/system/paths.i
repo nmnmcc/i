@@ -5,11 +5,14 @@
 // platform. Windows, which accepts it, also has '\', and a path that has it is given back with '/'.
 //
 //     source = paths.join("src", "main.i")                        // "src/main.i"
-//     compiled = paths.name(paths.with_extension(source, ".dll")) // "main.dll"
+//     compiled = paths.name(paths.with_extension(source, ".o")) // "main.o"
 
 (
 	std/collections/arrays,
-	(csharp) = std/languages,
+	(#Cons, #Nil, List) = std/collections/lists,
+	(if) = std/core,
+	std/data/strings,
+	(#None, #Some) = std/options,
 )
 
 (
@@ -32,55 +35,91 @@ join = (..parts : String) -> String { combined(arrays.of(..parts)) }
 // directory returns the path without its last part, or "" if it has one part only.
 directory = (path : String) -> String { parent(path) }
 
---- csharp pure
-using System;
-using System.Collections.Generic;
-using System.Collections.Immutable;
-using System.IO;
-
-public static string Combined(ImmutableArray<string> parts) => parts.Length == 0 ? "" : Plain(Path.Combine([.. parts]));
-
-public static string Parent(string path) => Plain(Path.GetDirectoryName(path) ?? "");
-
-// name returns the last part of a path, such as "main.i".
-public static string Name(string path) => Path.GetFileName(path);
-
-// stem returns the name of a path without its extension, such as "main".
-public static string Stem(string path) => Path.GetFileNameWithoutExtension(path);
-
-// extension returns the extension of a path with its '.', such as ".i", or "" if it has none.
-public static string Extension(string path) => Path.GetExtension(path);
-
-// with_extension returns the path with the extension 'extension', with or without its '.', in place of its own.
-public static string WithExtension(string path, string extension) => Plain(Path.ChangeExtension(path, extension));
-
-// is_absolute reports whether the path starts at a root.
-public static bool IsAbsolute(string path) => Path.IsPathRooted(path);
-
-// normalize returns the path without '.', without '..' where a directory comes before it, and without repeated
-// separators. A path of which nothing is left is ".".
-public static string Normalize(string path)
-{
-    path = Plain(path);
-    var root = Plain(Path.GetPathRoot(path) ?? "");
-    var kept = new List<string>();
-    foreach (var segment in Segments(path.Substring(root.Length)))
-    {
-        if (segment == ".") continue;
-        if (segment == ".." && kept.Count > 0 && kept[^1] != "..") kept.RemoveAt(kept.Count - 1);
-        else if (segment != ".." || root.Length == 0) kept.Add(segment);
-    }
-    var joined = root + string.Join('/', kept);
-    return joined.Length == 0 ? "." : joined;
+combined = (parts : Array[String]) -> String {
+	arrays.fold(parts, "", (before, part) {
+		@if(
+			before == "" || is_absolute(part),
+			part,
+			@if(part == "" || strings.ends_with(before, "/"), before <> part, before <> "/" <> part),
+		)
+	})
 }
 
-// relative returns the path that leads from the directory 'from' to the path 'to'. An empty path is the current
-// directory.
-public static string Relative(string from, string to) =>
-    Plain(Path.GetRelativePath(from.Length == 0 ? "." : from, to.Length == 0 ? "." : to));
+parent = (path : String) -> String {
+	strings.last_index_of(path, "/")
+	|> (#None()) { "" }
+	 & (#Some(0)) { @if(path == "/", "", "/") }
+	 & (#Some(end)) { strings.take(path, end) }
+}
 
-// segments returns the parts of a path between its separators.
-public static string[] Segments(string path) => Plain(path).Split('/', StringSplitOptions.RemoveEmptyEntries);
+// name returns the last part of a path.
+name = (path : String) -> String {
+	strings.last_index_of(path, "/") |> (#None()) { path } & (#Some(at)) { strings.skip(path, at + 1) }
+}
 
-// The path with '/' as its only separator. Where '\' is not a separator, it is a part of a name.
-private static string Plain(string path) => path.Replace(Path.DirectorySeparatorChar, '/');
+// stem returns the last part without its extension.
+stem = (path : String) -> String {
+	text = name(path)
+	strings.last_index_of(text, ".") |> (#None()) { text } & (#Some(at)) { strings.take(text, at) }
+}
+
+// extension returns the last extension, including the dot.
+extension = (path : String) -> String {
+	text = name(path)
+	strings.last_index_of(text, ".")
+	|> (#None()) { "" }
+	 & (#Some(at)) { @if(at == strings.length(text) - 1, "", strings.skip(text, at)) }
+}
+
+// with_extension replaces the extension of 'path'.
+with_extension = (path : String, extension : String) -> String {
+	text = name(path)
+	root = strings.take(path, strings.length(path) - strings.length(text))
+	separator = @if(extension == "" || strings.starts_with(extension, "."), "", ".")
+	@if(path == "", "", root <> stem(text) <> separator <> extension)
+}
+
+// is_absolute reports whether the path starts at the root.
+is_absolute = (path : String) -> Bool { strings.starts_with(path, "/") }
+
+// segments returns the nonempty parts of a path.
+segments = (path : String) -> Array[String] { arrays.filter(strings.split(path, "/"), (part) { part != "" }) }
+
+// normalize removes extra separators, the current directory, and parts cancelled by a parent directory.
+normalize = (path : String) -> String {
+	root = is_absolute(path)
+	empty : List[String] = #Nil()
+	kept = arrays.fold(segments(path), empty, (before, part) {
+		part
+		|> (".") { before }
+		 & ("..") {
+			before
+			|> (#Cons(last, rest) ? last != "..") { rest }
+			 & (_) { @if(root, before, #Cons(part, before)) }
+		 }
+		 & (_) { #Cons(part, before) }
+	})
+	text = strings.join(lists.to_array(lists.reverse(kept)), "/")
+	@if(root, "/" <> text, @if(text == "", ".", text))
+}
+
+// relative returns the path from directory 'from' to 'to'. An empty path is the current directory.
+relative = (from : String, to : String) -> String {
+	start = normalize(from)
+	end = normalize(to)
+	@if(is_absolute(start) != is_absolute(end), end, {
+		left = @if(start == ".", arrays.of(), segments(start))
+		right = @if(end == ".", arrays.of(), segments(end))
+		first = common(left, right, 0)
+		up = arrays.init(arrays.length(left) - first, (_) { ".." })
+		normalize(strings.join(arrays.append(up, arrays.skip(right, first)), "/"))
+	})
+}
+
+common = (left : Array[String], right : Array[String], index : Int) -> Int {
+	@if(
+		index < arrays.length(left) && index < arrays.length(right) && arrays.at(left, index) == arrays.at(right, index),
+		common(left, right, index + 1),
+		index,
+	)
+}

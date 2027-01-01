@@ -1,0 +1,156 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Exercise native build inputs, reuse, concurrent builds and process lifetime."""
+from concurrent.futures import ThreadPoolExecutor
+import os
+from pathlib import Path
+import select
+import signal
+import subprocess
+from tempfile import TemporaryDirectory
+
+compiler = Path(os.getenv("I_COMPILER", "bin/i")).absolute()
+
+
+def write(name, text):
+    file = root / name
+    file.parent.mkdir(parents=True, exist_ok=True)
+    file.write_text(text, encoding="utf-8")
+    return file
+
+
+def command(*args, status=0, **variables):
+    result = subprocess.run([compiler, *args], cwd=root, env={**env, **variables}, timeout=120,
+                            capture_output=True, text=True)
+    assert result.returncode == status, (args, result.returncode, result.stdout, result.stderr)
+    return result.stdout, result.stderr
+
+
+def compiled():
+    return {p.name: p.stat().st_mtime_ns for p in (root / "cache/programs").iterdir()}
+
+
+def inputs():
+    write("parts/i.toml", 'name = "parts"\n')
+    write("parts/src/reader.i", """(contents, names, title)
+contents = (path : String) <- (files : #Files) -> String { files.read(path) }
+names = (path : String) <- (files : #Files) -> Array[String] { files.list(path) }
+title = @contents("title.txt")
+""")
+    write("parts/title.txt", "One")
+    write("shop/i.toml", 'name = "shop"\n[dependencies]\nparts = { path = "../parts" }\n')
+    write("shop/src/main.i", """(parts/reader)
+greeting = @reader.contents("greeting.txt")
+pages = @reader.names("pages")
+main = () { print(reader.title <> ": " <> greeting <> " " <> show(pages)) }
+""")
+    greeting = write("shop/greeting.txt", "hello")
+    write("shop/pages/a.html", "")
+    initial = 'One: hello arrays.of("a.html")\n'
+    assert command("run", "shop")[0] == initial
+    before = compiled()
+    assert before and command("run", "shop")[0] == initial and before == compiled()
+    write("shop/greeting.txt", "bye")
+    os.utime(greeting, (0, 0))
+    write("shop/pages/b.html", "")
+    write("parts/title.txt", "Two")
+    changed = 'Two: bye arrays.of("a.html", "b.html")\n'
+    assert command("run", "shop")[0] == changed
+    assert before != compiled()
+    before = compiled()
+    write("shop/pages/a.html", "irrelevant")
+    assert command("run", "shop")[0] == changed and before == compiled()
+    greeting.rename(root / "shop/moved.txt")
+    _, error = command("run", "shop", status=1)
+    assert ":2:" in error and "I0701" in error and "greeting.txt" in error, error
+    (root / "shop/moved.txt").rename(greeting)
+    assert command("run", "shop", I_CACHE="off")[0] == changed
+
+
+def together():
+    write("hello.i", 'main = () { print("built") }\n')
+    with ThreadPoolExecutor(max_workers=4) as group:
+        outputs = list(group.map(lambda _: command("run", "hello.i"), range(4)))
+        assert all(o[0] == "built\n" for o in outputs), outputs
+        list(group.map(lambda _: command("build", "hello.i", "-o", "build folder"), range(4)))
+    assert subprocess.check_output([root / "build folder/hello"]) == b"built\n"
+    assert list((root / "build folder").iterdir()) == [root / "build folder/hello"]
+
+
+def eviction():
+    directory = root / "cache/programs"
+    oldest = directory / ("A" * 32)
+    with oldest.open("wb") as file:
+        file.truncate(256 * 1024 * 1024)
+    os.utime(oldest, (0, 0))
+    other = directory / "unrelated"
+    other.write_text("keep")
+    write("hello.i", 'main = () { print("new") }\n')
+    assert command("run", "hello.i")[0] == "new\n"
+    assert not oldest.exists() and other.read_text() == "keep"
+    before = compiled()
+    assert command("run", "hello.i")[0] == "new\n" and before == compiled()
+
+
+def replace_compiler():
+    opts = dict(CC="test-cc", PATH=f"{root}:{env['PATH']}")
+    cc = "/usr/bin/clang" if os.uname().sysname == "Darwin" else "clang"
+    wrapper = write("test-cc", f'#!/bin/sh\nexec {cc} "$@"\n')
+    wrapper.chmod(0o700)
+    assert command("run", "hello.i", **opts)[0] == "new\n"
+    wrapper.write_text("#!/bin/sh\necho 'replaced' >&2\nexit 1\n")
+    assert "replaced" in command("run", "hello.i", status=1, **opts)[1]
+
+
+def signals():
+    write("stop/i.toml", 'name = "stop"\n')
+    serve = """main = () <- (clock : #Clock) {
+    ensure(() {
+        server.serve((_ : #Request) { http.empty() }, (_address : String) {
+            console.print_error("serving")
+            clock.sleep(60000)
+            print("slept through the signal")
+        })
+    }, () { print("cleaned up") })
+}
+"""
+    wait = """main = () <- (clock : #Clock) {
+    ensure(() {
+        console.print_error("running")
+        clock.sleep(60000)
+    }, () {
+        console.print_error("cleaning up")
+        clock.sleep(60000)
+    })
+}
+"""
+    for source, signum, lines, expected in [
+        (serve, signal.SIGTERM, ["serving"], "cleaned up\n"),
+        (wait, signal.SIGINT, ["running", "cleaning up"], ""),
+    ]:
+        write("stop/src/main.i", source)
+        with subprocess.Popen([compiler, "run", "stop"], cwd=root, env=env, text=True,
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True) as child:
+            try:
+                for line in lines:
+                    assert select.select([child.stderr], [], [], 30)[0], line
+                    actual = child.stderr.readline()
+                    assert actual.strip() == line, actual
+                    child.send_signal(signum)
+                output, errors = child.communicate(timeout=10)
+                assert child.returncode == 128 + signum and output == expected, (child.returncode, output, errors)
+            finally:
+                if child.poll() is None:
+                    os.killpg(child.pid, signal.SIGKILL)
+
+
+with TemporaryDirectory(prefix="i native ") as temp:
+    root = Path(temp).resolve()
+    env = dict(os.environ, I_CACHE=str(root / "cache"), I_LEAKS="1", TMPDIR=str(root))
+    assert command("--version") == (Path("VERSION").read_text(), "")
+    signals()
+    inputs()
+    together()
+    eviction()
+    replace_compiler()
+    assert not list(root.glob(".i.*")), list(root.glob(".i.*"))
+    print("Build inputs, concurrent output and signal handling passed")

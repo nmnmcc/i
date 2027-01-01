@@ -12,7 +12,6 @@
 	std/collections/arrays,
 	(#Map) = std/collections/maps,
 	(if, not, show) = std/core,
-	std/data/regex,
 	std/data/strings,
 	(#None, #Some, Option) = std/options,
 )
@@ -194,7 +193,7 @@ name_of : (syntax : #Syntax) -> String =
 
 // spelling returns a name as it is written. In a module, the text of syntax that names a top-level definition also
 // tells which module the definition is in, so that the expansion denotes it; 'spelling' removes that part.
-spelling = (name : String) -> String { regex.replace(name, "~[a-zA-Z0-9_/]+", "") }
+spelling = (name : String) -> String { arrays.at(strings.split(name, "~"), 0) }
 
 // text_of returns the value of a string literal. Other syntax stops the program.
 text_of : (syntax : #Syntax) -> String =
@@ -222,7 +221,7 @@ mentions = (syntax : #Syntax, name : #Syntax) -> Bool {
 // Form is what a type is, after the names of other types are replaced by what they stand for.
 Form = #Name | #Literal | #Keys | #Either | #Part | #Other
 
-// A #Name is a type that is known by its name: a nominal type, one of the language or of .NET, or a type parameter.
+// A #Name is a type that is known by its name: a nominal type, a built-in type, or a type parameter.
 #Name = (name = String, arguments = Array[#Syntax])
 
 // A #Literal is the type of one value, which is this expression.

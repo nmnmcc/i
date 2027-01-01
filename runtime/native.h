@@ -1,0 +1,105 @@
+// SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-i-runtime-exception
+// See RUNTIME-EXCEPTION for the additional permission for your programs.
+#ifndef I_NATIVE_H
+#define I_NATIVE_H
+#include "i.h"
+#include <stdio.h>
+extern bool i_testing;
+
+typedef struct {
+    I file;
+    int line;
+    bool hit;
+} Coverage;
+
+extern Coverage *i_coverage;
+
+// The third constructor in compiler/foundation.i, after #True and #False.
+enum { I_SYNTAX = 3 };
+
+I i_compiler_input(void);
+I i_write_expansion(I value);
+I i_located(I syntax, int line, int column);
+I i_read_stream(FILE *stream);
+
+typedef struct Fiber Fiber;
+I i_context(void);
+Fiber *i_fiber(void (*start)(void *), void *argument, I context);
+void i_suspend(void);
+bool i_resume(Fiber *fiber);
+void i_free_fiber(Fiber *fiber);
+bool i_on_stack(Fiber *fiber);
+
+char *i_c_string(I value);
+I i_optional(I value);
+I i_decode(const uint8_t *bytes, size_t length);
+I i_p_utf8_encode(I text, Services *services);
+I i_p_show(I value, Services *services);
+I i_p_hash(I value, Services *services);
+I i_p_order(I first, I second, Services *services);
+I i_p_bound(I function, Services *services);
+I i_p_set_values(I set, Services *services);
+I i_p_set_labels(I set, Services *services);
+
+static inline I i_move(I *slot) {
+    I result = *slot;
+    *slot = 0;
+    return result;
+}
+
+static inline void i_clear(I slots[], int count) {
+    for (int n = count; n > 0; n--)
+        if (slots[n - 1]) i_drop(slots[n - 1]);
+}
+
+static inline I i_call(I f, I args, Services *s) {
+    if (!i_is(f, I_FUNCTION)) {
+        i_drop(f);
+        i_drop(args);
+        i_drop_services(s);
+        return i_panic("Expected a function.");
+    }
+    return ((Function *) f)->code->any(f, args, 0, 0, 0, s, 0);
+}
+
+static inline I i_get(I value, int index, I label) {
+    I found = 0;
+    if (i_is(value, I_SET)) {
+        const Shape *shape = ((Set *) value)->shape;
+        if (label) {
+            for (int j = shape->positions; j < shape->count; ++j)
+                if (i_equal(shape->labels[j - shape->positions], label)) {
+                    found = i_keep(I_FIELD(value, j));
+                    break;
+                }
+        } else if (index >= 0 && index < shape->positions)
+            found = i_keep(I_FIELD(value, index));
+    }
+    i_drop(value);
+    return found ? found : i_panic("Missing key.");
+}
+
+static inline bool i_every(I value, bool (*test)(I)) {
+    if (i_is(value, I_ARRAY)) {
+        for (int64_t i = 0; i < ((Array *) value)->length; i++)
+            if (!test(I_ITEM(value, i))) return false;
+    } else if (i_is(value, I_SET)) {
+        for (int i = 0; i < ((Set *) value)->shape->count; i++)
+            if (!test(I_FIELD(value, i))) return false;
+    } else
+        return false;
+    return true;
+}
+
+static inline bool i_matches(I value, I literal) {
+    bool result = i_equal(value, literal);
+    i_drop(literal);
+    return result;
+}
+
+static inline I i_field(I set, int offset) {
+    I result = i_keep(I_FIELD(set, offset));
+    i_drop(set);
+    return result;
+}
+#endif

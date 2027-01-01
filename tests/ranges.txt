@@ -1,4 +1,4 @@
-# Which versions a range takes, as npm does. The loader of projects (F#) and the package manager (i) pass these cases.
+# Which versions a range takes, as npm does. The package manager uses these cases to check resolution.
 # Each line has a range, a version, and 'yes' or 'no', separated by tabs. A line with 'invalid' has no version.
 ^1.2.3	1.2.3	yes
 ^1.2.3	1.9.0	yes

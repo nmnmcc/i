@@ -8,7 +8,6 @@
 	std/concurrency/tasks,
 	(if, not, show) = std/core,
 	(raise) = std/failures,
-	(csharp) = std/languages,
 	(#None, #Some) = std/options,
 	(#Error, #Ok) = std/results,
 	(#Clock, elapsed) = std/system/clock,
@@ -38,19 +37,15 @@
 	a_task_sees_what_was_set_when_it_was_made,
 )
 
---- csharp pure
-private static readonly System.Threading.AsyncLocal<bool> Mark = new();
+// A service of the caller is inherited when a task starts. Changing it inside a call is local to the call.
+#Mark = (active = Bool)
 
-// Runs 'body' with a mark, which .NET gives to nobody else.
-public static async System.Threading.Tasks.ValueTask Marked(System.Func<System.Threading.Tasks.ValueTask> body)
-{
-    Mark.Value = true;
-    await body();
-}
+is_marked = () <- (mark : #Mark) -> Bool { mark.active }
 
-public static bool IsMarked() => Mark.Value;
+marked = [A, N](body : () <- (..N, #Mark) -> A) -> A { body() <- (#Mark(active = #True())) }
 
---- i
+unmarked = [A, N](body : () <- (..N, #Mark) -> A) -> A { body() <- (#Mark(active = #False())) }
+
 // The names of the tasks that have ended, in order.
 Ended = states.#State[Array[String]]
 
@@ -259,27 +254,31 @@ spin = (count : Int, value : Int) -> Int {
 	@if(count == 0, value, spin(count - 1, { value * 31 + count } % 1000003))
 }
 
-// Tasks that compute for long need more threads, which run other tasks afterward.
+// Two tasks can use different instances of the same service.
 a_task_does_not_see_what_another_one_set = () {
-	marks = tasks.map(arrays.range(0, 40), (index : Int) {
-		tasks.map(arrays.range(0, 5), (round : Int) {
-			before = is_marked()
-			marked(() { testing.not_equal(spin(150000, index + round), -1) })
-			(before, is_marked())
-		}, concurrency = 1)
+	unmarked(() {
+		marks = tasks.map(arrays.range(0, 40), (index : Int) {
+			tasks.map(arrays.range(0, 5), (round : Int) {
+				before = is_marked()
+				marked(() { testing.not_equal(spin(150000, index + round), -1) })
+				(before, is_marked())
+			}, concurrency = 1)
+		})
+		seen = arrays.count(arrays.concat(marks), ((before, after)) { before || after })
+		testing.check(seen == 0, show(seen) <> " tasks saw what another one had set.")
 	})
-	seen = arrays.count(arrays.concat(marks), ((before, after)) { before || after })
-	testing.check(seen == 0, show(seen) <> " tasks saw what another one had set.")
 }
 
 a_task_sees_what_was_set_when_it_was_made = () {
-	found = states.run(#False(), () <- (inside : states.#State[Bool]) {
-		marked(() {
-			(seen, _) = tasks.both(is_marked, () { () })
-			_ = inside.update((_) { seen })
-			()
+	unmarked(() {
+		found = states.run(#False(), () <- (inside : states.#State[Bool]) {
+			marked(() {
+				(seen, _) = tasks.both(is_marked, () { () })
+				_ = inside.update((_) { seen })
+				()
+			})
 		})
+		testing.check(found.1, "The task did not see the mark.")
+		testing.check(not(is_marked()), "The mark stayed after 'marked' had returned.")
 	})
-	testing.check(found.1, "The task did not see the mark.")
-	testing.check(not(is_marked()), "The mark stayed after 'marked' had returned.")
 }

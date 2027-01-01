@@ -40,7 +40,6 @@
 	std/data/schemas,
 	std/data/strings,
 	(catch, raise) = std/failures,
-	(csharp) = std/languages,
 	(#None, #Some, Option) = std/options,
 	(#Error, #Ok) = std/results,
 	(#Clock) = std/system/clock,
@@ -84,18 +83,10 @@
 	record_of,
 )
 
---- csharp pure
-using System;
-using System.Threading;
-using System.Threading.Tasks;
-using I.Runtime;
-
-public static object Local(object value) => new Ambient(value);
-
-public static object ValueOf(object local) => ((Ambient)local).Value;
-
-public static ValueTask<A> Bind<A>(object local, object value, Func<ValueTask<A>> body) =>
-    ((Ambient)local).During(value, body);
+--- c pure
+local : (Any) -> Any = i_p_scoped
+value_of : (Any) -> Any = i_p_value_of
+bind : [A, N](Any, Any, () <- (..N) -> A) <- (..N) -> A = i_p_run_with_value
 
 --- i
 // Value is what a column holds, and what a parameter of a statement can be. What a database has beyond these is a text:

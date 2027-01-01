@@ -15,7 +15,7 @@ Read them in this order to learn the language:
 | [`packages`](packages) | a program of several packages |
 | [`coroutines`](coroutines) | a function that pauses and is resumed |
 | [`macros`](macros) | functions that run at compile time, on syntax and on values |
-| [`interop`](interop) | regions of C#, F#, and HTML |
+| [`interop`](interop) | C declarations, callbacks and HTML regions |
 | [`languages`](languages) | two languages that are written in i: one for state machines, and one for texts with values in them |
 
 Then some programs of a few hundred lines:

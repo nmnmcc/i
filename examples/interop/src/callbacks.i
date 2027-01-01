@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Regions that call the i functions above them.
+// A callback receives the services of the code that calls it.
 
 (
 	#Counter(..),
@@ -29,43 +29,33 @@ first = [A, N](items : Array[A], wanted : (A) <- (..N) -> Bool) -> Option[A] { a
 
 stamp = (message : String) <- (counter : #Counter) -> String { show(counter.next()) <> " " <> message }
 
---- csharp pure
-using System.Collections.Immutable;
-using System.Linq;
-
-// quadruple returns 4 times 'n'.
-public static long Quadruple(long n) => I.Twice(I.Twice(n));
-
-// sum returns the sum of the items.
-public static long Sum(ImmutableArray<long> items) => items.Sum();
-
-// repeat calls 'action' with each number from 0 to 'count' - 1, in order.
-public static void Repeat(long count, System.Action<long> action)
-{
-    for (var i = 0L; i < count; i++) action(i);
-}
-
-private static string Hidden() => "not exported";
-
-// greet returns a greeting for 'name'.
-public static string Greet(string name) => $"Hello, {name}!";
-
-// pick returns the first of a few words that has more than three characters.
-public static Option<string> Pick() => I.First(["one", "three"], word => word.Length > 3);
-
-// status returns the message that says that the program has started, with its number.
-public static string Status([Need] Counter counter) => I.Stamp("started", counter);
-
---- fsharp pure
-open System
-
-// shout returns 'text' in capitals.
-let shout (text: string) = text.ToUpperInvariant()
-
-// clamped returns 4 times 'n', kept between 0 and 100.
-let clamped (n: int64) = Math.Clamp(I.quadruple n, 0L, 100L)
+--- c pure
+apply_twice : ((Int) -> Int, Int) -> Int = sample_twice
+// repeat calls 'action' for each number from 0 to 'count' minus one, in order.
+repeat : [N](Int, (Int) <- (..N) -> ()) <- (..N) -> () = sample_repeat
+call : [A, B, N]((A) <- (..N) -> B, A) <- (..N) -> B = sample_call
 
 --- i
+// quadruple returns four times the number.
+quadruple = (n : Int) -> Int { apply_twice(twice, n) }
+
+// sum returns the sum of the items.
+sum = (items : Array[Int]) -> Int { arrays.sum(items) }
+
+// greet returns a greeting for 'name'.
+greet = (name : String) -> String { "Hello, " <> name <> "!" }
+
+// pick returns the first word that has more than three characters.
+pick = () -> Option[String] { first(arrays.of("one", "three"), (word) { strings.length(word) > 3 }) }
+
+// status returns the message that says that the program has started, with its number.
+status = () <- (_ : #Counter) -> String { call(stamp, "started") }
+
+// shout returns 'text' in capitals.
+shout = (text : String) -> String { call(strings.to_upper, text) }
+
+// clamped returns four times the number, kept between 0 and 100.
+clamped = (n : Int) -> Int { math.clamp(quadruple(n), 0, 100) }
+
 // page is a page of HTML.
---- html page
-<h1>Hello</h1>
+page = "<h1>Hello</h1>\n"

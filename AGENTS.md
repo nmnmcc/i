@@ -44,26 +44,22 @@ If the change makes or reverses a decision, change `DESIGN.md` as well.
 - Write i code as the [style guide](style/README.md) says. The guide guides the code: where the code does not follow a
   rule, change the code, and where a rule is wrong, change the rule first, with its reason.
 - Format i code with `i fmt`. The tests fail if a `.i` file of the repository is not formatted.
-- `dotnet test` must pass. Warnings are errors. The tests of `i publish` are skipped where the C compiler and linker
-  of the platform are missing; change the compiler, the runtime, or the standard library with them present.
-- Nix builds the toolchain from the sources in [`nix/`](nix). After a change of its NuGet packages, write
-  `nix/deps.json` again, as `nix/package.nix` says.
-- Use an established library of the .NET and F# ecosystem before you write your own. The compiler uses FParsec and
-  Tomlyn, the languages of foreign regions use Roslyn and FSharp.Compiler.Service, the command line uses Argu and StreamJsonRpc, and the
-  tests use xunit and ILVerify.
-- `I.Compiler` does not reference the compiler of a foreign language: C# and F# implement `ILanguage`. Every other language of a
-  region is a function that is written in i.
-- The packages in `pkgs/` come with the toolchain. They are ordinary packages: the toolchain gives none of them a
-  private mechanism. `std`, the standard library, reaches .NET only through foreign regions. See
-  [`pkgs/README.md`](pkgs/README.md).
-- `I.Runtime` depends only on .NET and `FSharp.Core`, because it ships with users' programs.
+- Use i and C11. Do not write C++. Use Clang for guaranteed tail calls. Make every decision that depends only
+  on types and definitions at compile time. Keep the runtime representation simple and test the generated code.
+- Build with `make -j8` and run `make -j8 test` before committing. Warnings in project code are errors.
+  See [the test guide](tests/README.md) for the compiler, linker and database client requirements.
+- Format C sources and headers with `clang-format` using the repository's `.clang-format`.
+- Make and Nix share the fixed inputs in [build-aux/sources](build-aux/sources). Update the archive digest,
+  extraction rules, installed licenses and third-party notices together. Verify changes with `nix flake check`.
+- Use an established C library for a standard protocol or file format. Prefer static archives. A program should
+  link only the runtime objects it uses. Check the dependencies of the final executable.
+- The compiler reads C declarations. Clang checks the definitions in the adjacent C file. A user-defined
+  language of a region is an i function. Every package uses the same interface, including [std](pkgs/std).
+- C functions called from i own their arguments and borrow services. Follow the [runtime guide](runtime/README.md).
 - Every directory in `examples/` is a project that a newcomer can learn from: an `i.toml` file, a `README.md`, modules
   under `src` that each have one responsibility, and its output in `expected.out`. A test program in `tests/run/` is
   one file with a `.out` file. Set `I_ACCEPT=1` to update expected output, and review the difference.
-- The tests of a package are its modules whose names end with `_test`. Run them with `i test`; `dotnet test` includes
-  them.
-- Do not work around a defect of .NET. Add it to the known limits, with a link to its report, and let no test depend on
-  what it prevents.
+- Package tests are modules whose names end with `_test`. Run them with `i test`. The full suite includes them.
 - A test that starts a server uses port 0 or a port that it has found to be free. After a program that opens thousands of
   connections, wait half a minute before you test the network: the system keeps their ports for a while.
 - Each project has a `README.md` that explains it. Keep it true.
@@ -75,7 +71,7 @@ If the change makes or reverses a decision, change `DESIGN.md` as well.
 
 ## Releasing
 
-Raise the `<Version>` in `src/I.Cli/I.Cli.fsproj`, push it to `main`, and once CI has passed, push the tag `v<version>` of
+Raise the version in `VERSION`, push it to `main`, and once CI has passed, push the tag `v<version>` of
 that commit. The release workflow builds and installs every platform again before it publishes.
 
 ## Licensing
@@ -86,5 +82,4 @@ exception to the header of the file. `THIRD-PARTY-NOTICES.md` lists the librarie
 
 ## Wording
 
-Everything in the repository is written in professional English that follows the Microsoft Writing Style Guide and
-.NET terminology.
+Everything in the repository is written in professional English that follows the Microsoft Writing Style Guide.

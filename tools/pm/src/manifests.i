@@ -15,12 +15,11 @@
 	#Commit(..),
 	#Directory(..),
 	#Toolchain(..),
-	#NuGet(..),
-	#Assembly(..),
 	Source,
 	#Manifest(..),
 	parse_document,
 	parse,
+	is_name,
 	is_address,
 	is_commit,
 	constraint,
@@ -44,93 +43,22 @@ Constraint = #Range | #Commit
 // A #Toolchain is a package that comes with the toolchain.
 #Toolchain = ()
 
-// A #NuGet is a NuGet package, at a range of versions.
-#NuGet = (range = String)
-
-// An #Assembly is a .NET assembly, named by a path.
-#Assembly = (path = String)
-
 // Source is where a dependency comes from.
-Source = #Git | #Directory | #Toolchain | #NuGet | #Assembly
+Source = #Git | #Directory | #Toolchain
 
 // A #Manifest is what the package manager needs of an 'i.toml': the name of the package, and its dependencies and
 // overrides, in the order of their names.
 #Manifest = (name = String, dependencies = Array[(String, Source)], overrides = Array[(String, Source)])
 
---- csharp pure
-using System;
-using System.Buffers;
-using System.Globalization;
-using System.Text;
-using System.Text.Json;
-using Tomlyn;
-using Tomlyn.Model;
-using I.Runtime;
-
-// A TOML document as JSON, which i reads as its own values.
-public static Result<string, string> TomlToJson(string text)
-{
-    try
-    {
-        var document = TomlSerializer.Deserialize<TomlTable>(text)!;
-        var buffer = new ArrayBufferWriter<byte>();
-        using (var writer = new Utf8JsonWriter(buffer)) WriteValue(writer, document);
-        return new Ok<string>(Encoding.UTF8.GetString(buffer.WrittenSpan));
-    }
-    catch (TomlException e)
-    {
-        return new Error<string>(e.Message);
-    }
-}
-
-private static void WriteValue(Utf8JsonWriter writer, object value)
-{
-    switch (value)
-    {
-        case TomlTable table:
-            writer.WriteStartObject();
-            foreach (var pair in table)
-            {
-                writer.WritePropertyName(pair.Key);
-                WriteValue(writer, pair.Value);
-            }
-            writer.WriteEndObject();
-            break;
-        case TomlTableArray tables:
-            writer.WriteStartArray();
-            foreach (var item in tables) WriteValue(writer, item);
-            writer.WriteEndArray();
-            break;
-        case TomlArray array:
-            writer.WriteStartArray();
-            foreach (var item in array) WriteValue(writer, item!);
-            writer.WriteEndArray();
-            break;
-        case bool flag:
-            writer.WriteBooleanValue(flag);
-            break;
-        case long integer:
-            writer.WriteNumberValue(integer);
-            break;
-        default:
-            writer.WriteStringValue(Convert.ToString(value, CultureInfo.InvariantCulture));
-            break;
-    }
-}
+--- c pure
+document : [N](String, (Array[(String, Json)]) -> Json, (String) <- (..N) -> Never) <- (..N) -> Json = pm_document
 
 --- i
-// parse_document returns the tables of a TOML text as JSON values. It raises '#Refused' where the text cannot be read;
-// 'file' names the text in the message.
+// parse_document reads the tables of a package file. It raises '#Refused' if the text cannot be read.
 parse_document = (text : String, file : String) <- (_ : #Fail[#Refused]) -> Json {
-	toml_to_json(text)
-	|> (#Error(message)) { refusals.refuse("'" <> file <> "' is not valid TOML: " <> message) }
-	 & (#Ok(written)) {
-		catch(() { json.parse(written) })
-		|> (#Ok(value)) { value }
-		 & (#Error(json.#InvalidJson(message = message, ..))) {
-			refusals.refuse("'" <> file <> "' cannot be read: " <> message)
-		 }
-	 }
+	document(text, (items) { maps.from_array(items) }, (message) {
+		refusals.refuse("'" <> file <> "' is not valid TOML: " <> message)
+	})
 }
 
 // parse returns the manifest that a text writes. It raises '#Refused' where the text is not TOML, has no valid name, or
@@ -141,12 +69,15 @@ parse = (text : String, file : String) <- (_ : #Fail[#Refused]) -> #Manifest {
 		|> (#Some(name : String)) { name }
 		 & (_) { refusals.refuse("'" <> file <> "' has no 'name'.") }
 	@if(
-		regex.is_match(name, "^[a-z][A-Za-z0-9_]*$"),
+		is_name(name),
 		(),
 		refusals.refuse("'" <> name <> "' in '" <> file <> "' is not a valid package name."),
 	)
 	#Manifest(name = name, dependencies = sources(value, "dependencies", file), overrides = sources(value, "overrides", file))
 }
+
+// is_name reports whether the text is a package name.
+is_name = (name : String) -> Bool { regex.is_match(name, "^[a-z][A-Za-z0-9_]*\\z") }
 
 // The dependencies that a table names, in the order of their names.
 sources = (value : Json, key : String, file : String) <- (_ : #Fail[#Refused]) -> Array[(String, Source)] {
@@ -159,24 +90,27 @@ sources = (value : Json, key : String, file : String) <- (_ : #Fail[#Refused]) -
 }
 
 source = (name : String, value : Json, file : String) <- (_ : #Fail[#Refused]) -> Source {
+	@if(is_name(name) && name != "std", (), refusals.refuse("Invalid dependency name '" <> name <> "' in '" <> file <> "'."))
 	at = "The dependency '" <> name <> "' in '" <> file <> "' "
 	invalid = () -> Never { refusals.refuse(at <> "has a form that is not known.") }
 	value
-	|> (range : String) { #NuGet(range = range) }
-	 & (table : #Map[String, Json]) {
+	|> (table : #Map[String, Json]) {
 		text = (key : String) -> Option[String] {
 			maps.get(table, key)
 			|> (#None()) { #None() }
-			 & (#Some(written : String)) { #Some(written) }
+			 & (#Some(written : String) ? not(strings.contains(written, "\u{0}"))) { #Some(written) }
 			 & (_) { invalid() }
 		}
-		(text("path"), text("assembly"), maps.get(table, "toolchain"), text("git"))
-		|> ((#Some(path), #None(), #None(), #None())) { #Directory(path = path) }
-		 & ((#None(), #Some(path), #None(), #None())) { #Assembly(path = path) }
-		 & ((#None(), #None(), #Some(#True()), #None())) { #Toolchain() }
-		 & ((#None(), #None(), #None(), #Some(url))) { git(url, text("directory"), text("version"), text("commit"), at) }
+		(text("path"), maps.get(table, "toolchain"), text("git"))
+		|> ((#Some(path), #None(), #None()) ? maps.size(table) == 1 && path != "") { #Directory(path = path) }
+		 & ((#None(), #Some(#True()), #None()) ? maps.size(table) == 1) { #Toolchain() }
+		 & ((#None(), #None(), #Some(url))) {
+			keys = arrays.of("git", "version", "commit", "directory")
+			@if(arrays.all(maps.keys(table), (key) { arrays.contains(keys, key) }), (), invalid())
+			git(url, text("directory"), text("version"), text("commit"), at)
+		 }
 		 & (_) { invalid() }
-	 }
+	}
 	 & (_) { invalid() }
 }
 
@@ -215,14 +149,14 @@ git = (
 // is_address reports whether git can clone from the text. A user or a host that starts with '-' could be read as an
 // option of a program.
 is_address = (text : String) -> Bool {
-	regex.is_match(
+	not(strings.contains(text, "\u{0}")) && regex.is_match(
 		text,
-		"^(https?|ssh|git|file)://[^\\s]+$|^[A-Za-z0-9._][A-Za-z0-9._-]*@[A-Za-z0-9][A-Za-z0-9._-]*:[^\\s]+$",
+		"^(https?|ssh|git|file)://[^\\s]+\\z|^[A-Za-z0-9._][A-Za-z0-9._-]*@[A-Za-z0-9][A-Za-z0-9._-]*:[^\\s]+\\z",
 	)
 }
 
 // is_commit reports whether the text is the full hash of a commit, which is that of SHA-1 or of SHA-256.
-is_commit = (text : String) -> Bool { regex.is_match(text, "^([0-9a-f]{40}|[0-9a-f]{64})$") }
+is_commit = (text : String) -> Bool { regex.is_match(text, "^([0-9a-f]{40}|[0-9a-f]{64})\\z") }
 
 // constraint returns what a text after '@' asks of a repository: the commit with a hash, and otherwise a range.
 constraint = (text : String) -> Constraint { @if(is_commit(text), #Commit(hash = text), #Range(text = text)) }
@@ -231,6 +165,6 @@ constraint = (text : String) -> Constraint { @if(is_commit(text), #Commit(hash =
 // start in.
 within = (directory : String, path : String) -> Option[String] {
 	joined = paths.normalize(@if(directory == "", path, directory <> "/" <> path))
-	outside = paths.is_absolute(path) || strings.contains(path, ":") || joined == ".." || strings.starts_with(joined, "../")
+	outside = strings.contains(path, "\u{0}") || paths.is_absolute(path) || strings.contains(path, ":") || joined == ".." || strings.starts_with(joined, "../")
 	@if(outside, #None(), #Some(@if(joined == ".", "", joined)))
 }

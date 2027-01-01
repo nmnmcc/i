@@ -14,7 +14,6 @@
 	std/collections/arrays,
 	std/concurrency/coroutines,
 	(compare, hash, if, show) = std/core,
-	(csharp) = std/languages,
 	(#None, #Some, Option) = std/options,
 )
 
@@ -45,19 +44,10 @@
 // The map is a treap: a search tree whose nodes are also heap-ordered by the hashes of their keys. Its shape depends
 // only on its keys, so '==' compares maps by their contents.
 
---- csharp pure
-using System.Collections.Immutable;
-using System.Linq;
-using I.Runtime;
+--- c pure
+labels : (Any) -> Array[String] = i_p_set_labels
+labeled_values : [V](Any) -> Array[V] = i_p_set_values
 
-// The labels of a set in ordinal order, and their values. A set of i keeps the values after those of its positions.
-public static string[] Labels(object set) => ((SetValue)set).Shape.Labels;
-
-public static ImmutableArray<V> LabeledValues<V>(object set)
-{
-    var value = (SetValue)set;
-    return [.. value.Fields.Skip(value.Shape.Positions).Cast<V>()];
-}
 --- i
 
 // A #Map maps keys to values. Its constructor is not exported: only this module looks inside one.

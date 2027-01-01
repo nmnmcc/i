@@ -18,7 +18,6 @@
 	(#Network) = std/host,
 	(#Http, #Request, #Response) = std/http,
 	std/http/server,
-	(csharp) = std/languages,
 	(#None, #Some, Option) = std/options,
 	(#Error, #Ok) = std/results,
 	std/rpc/api,
@@ -64,7 +63,11 @@
 	a_server_that_stops_cancels_what_takes_longer_than_its_grace,
 	procedures_are_called_over_a_network,
 	a_client_keeps_no_cookies,
+	a_client_follows_redirects,
+	a_client_checks_the_end_of_a_compressed_response,
+	an_idle_server_does_not_hold_back_the_clock,
 	a_client_whose_authority_holds_no_certificate_is_a_mistake,
+	a_client_verifies_the_certificate_of_a_server,
 	a_body_that_arrives_is_taken_in_parts_once,
 	a_body_is_gone_after_its_request_has_been_answered,
 	a_body_is_gone_when_receive_has_returned,
@@ -73,49 +76,15 @@
 	writing_after_a_response_has_ended_is_a_mistake,
 )
 
---- csharp pure
-using System;
-using System.IO;
-using System.Net.Sockets;
-using System.Text;
-using System.Threading.Tasks;
+--- c pure
+linger : (String, String) <- (#Network) -> Any = server_test_linger
+exchange : (String, String) <- (#Network) -> String = server_test_exchange
 
-// Connects, says the beginning of something, and stays.
-public static object Linger(string address, string beginning, [Need] Network network)
-{
-    var target = new Uri(address);
-    var client = new TcpClient(target.Host, target.Port);
-    client.GetStream().Write(Encoding.ASCII.GetBytes(beginning));
-    return client;
-}
-
-// Sends a text as it is and returns the answer, which the server ends.
-public static async Task<string> Exchange(string address, string request, [Need] Network network)
-{
-    var target = new Uri(address);
-    using var client = new TcpClient();
-    await client.ConnectAsync(target.Host, target.Port);
-    using var stream = client.GetStream();
-    await stream.WriteAsync(Encoding.ASCII.GetBytes(request));
-    return await new StreamReader(stream).ReadToEndAsync();
-}
-
---- csharp
-using System;
-using System.Security.Cryptography;
-using System.Security.Cryptography.X509Certificates;
-
-// A certificate and its key, in PEM, that may only identify a client, so that no server can use them.
-public static (string, string) ClientCertificate()
-{
-    using var key = RSA.Create(2048);
-    var request = new CertificateRequest("CN=localhost", key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
-    request.CertificateExtensions.Add(new X509EnhancedKeyUsageExtension([new Oid("1.3.6.1.5.5.7.3.2")], false));
-    using var certificate = request.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(1));
-    return (certificate.ExportCertificatePem(), key.ExportPkcs8PrivateKeyPem());
-}
+--- c
+make_certificate : (Bool) -> (String, String) = server_test_certificate
 
 --- i
+
 // both_ways runs 'body' with the address of 'handler', in memory and over the network with HTTP/1.1 and with HTTP/2.
 both_ways = [E](
 	handler : http.Handler[(#Clock)],
@@ -887,6 +856,53 @@ a_client_keeps_no_cookies = () {
 	})
 }
 
+a_client_follows_redirects = () {
+	handler = (request : #Request) -> #Response {
+		http.path(request)
+		|> ("/books/new") { http.redirect("../other/./title", status = 303) }
+		 & ("/again") { http.redirect("/other/title", status = 307) }
+		 & ("/other/title") {
+			credentials = options.default_value(http.header(request, "Authorization"), "none")
+			http.text(request.method <> ":" <> credentials <> ":" <> http.body_text(request))
+		 }
+		 & (_) { http.empty(404) }
+	}
+	served(handler, (address) {
+		testing.each(arrays.of(address, with_http_2(address)), (base) {
+			headers = arrays.of(("Authorization", "private"))
+			testing.equal(http.post(base <> "/books/new", "Emma", headers = headers).body, "GET:none:")
+			testing.equal(http.post(base <> "/again", "Emma", headers = headers).body, "POST:none:Emma")
+		})
+	})
+}
+
+a_client_checks_the_end_of_a_compressed_response = () {
+	zipped = encoding.to_gzip("The title")
+	handler = (request : #Request) -> #Response {
+		data = @if(http.path(request) == "/short", bytes.take(zipped, bytes.length(zipped) - 1), zipped)
+		http.with_header(http.bytes(data, media_type = "text/plain"), "Content-Encoding", "gzip")
+	}
+	served(handler, (address) {
+		testing.equal(http.get(address).body, "The title")
+		testing.raises(() { http.get(address <> "/short") })
+		|> (http.#Unreachable(message = message, ..)) { testing.equal(message, "Invalid compressed content.") }
+		 & (other) { testing.fail("Expected '#Unreachable', but got " <> show(other) <> ".") }
+	})
+}
+
+an_idle_server_does_not_hold_back_the_clock = () <- (clock : #Clock) {
+	testing.real(() {
+		server.serve((_) { http.text(show(clock.now())) }, (address) {
+			http.live(() {
+				before = clock.now()
+				testing.equal(http.get(address).body, show(before))
+				clock.sleep(86400000)
+				testing.equal(http.get(address).body, show(before + 86400000))
+			})
+		})
+	})
+}
+
 a_client_whose_authority_holds_no_certificate_is_a_mistake = () {
 	testing.real(() {
 		testing.equal(
@@ -975,7 +991,7 @@ a_server_with_a_setting_that_cannot_be_is_a_mistake = () {
 }
 
 a_server_that_cannot_listen_raises_why = () <- (_ : #Foreign) {
-	(certificate, key) = client_certificate()
+	(certificate, key) = make_certificate(#True())
 	testing.real(() {
 		idle = (_ : #Request) -> #Response { http.empty() }
 		no_address = server.#ListenFailed(message = "'here' is not an IP address or 'localhost'.")
@@ -1007,5 +1023,20 @@ writing_after_a_response_has_ended_is_a_mistake = () {
 			write = soon(written)
 			testing.equal(testing.panics(() { write("late") }), "server.serve: the response has ended.")
 		})
+	})
+}
+
+a_client_verifies_the_certificate_of_a_server = () <- (_ : #Foreign) {
+	(chain, key) = make_certificate(#False())
+	(other, _) = make_certificate(#False())
+	testing.real(() {
+		server.serve((request) { http.text(http.path(request)) }, (address) {
+			url = address <> "/private"
+			answer = http.live(() { http.get(url) }, authority = chain)
+			testing.equal(answer.body, "/private")
+			testing.raises(() { http.live(() { http.get(url) }, authority = other) })
+			|> (http.#Unreachable(..)) { () }
+			 & (_) { testing.fail("Expected the client to reject an untrusted certificate.") }
+		}, certificate = chain, key = key)
 	})
 }

@@ -42,15 +42,8 @@
 // The commit of each tag of a repository.
 TagIndex = #Map[String, String]
 
---- csharp
-using System.IO;
-
-// Files of a package of the cache are read-only, so that nothing changes them by mistake.
-public static void Protect(string directory)
-{
-    foreach (var file in Directory.EnumerateFiles(directory, "*", SearchOption.AllDirectories))
-        File.SetAttributes(file, File.GetAttributes(file) | FileAttributes.ReadOnly);
-}
+--- c
+protect : (String) -> Bool = pm_protect
 
 --- i
 // live runs 'body' with the repositories that git reaches, with the packages in the directory 'cache'. A package that
@@ -272,7 +265,10 @@ install = (cache : String, final : String, contents : Array[(String, Bytes)]) <-
 				files.write_bytes(path, data)
 			})
 		})
-		protect(staging)
+		arrays.each(contents, ((name, _)) {
+			path = staging <> "/" <> name
+			@if(protect(path), (), refusals.refuse("Cannot make '" <> path <> "' read-only."))
+		})
 		catch(() { files.rename(staging, final) })
 		|> (#Ok(_)) { () }
 		 & (#Error(error)) {
@@ -330,7 +326,7 @@ requirements_of = (directory : String, inside : String, manifest : manifests.#Ma
 				(arrays.append(found, more), after)
 			 }
 		 }
-		 & (_ : manifests.#Toolchain | manifests.#NuGet | manifests.#Assembly) { (found, done) }
+		 & (_ : manifests.#Toolchain) { (found, done) }
 	})
 }
 
@@ -410,4 +406,4 @@ variables_in = (repository : String) -> Array[(String, String)] {
 }
 
 // The variables of a command that reads another repository only, which no repository here configures.
-no_repository = arrays.of(("GIT_DIR", ""))
+no_repository = arrays.of(("GIT_DIR", "/dev/null"))

@@ -1,8 +1,7 @@
 # Languages of your own
 
 A region is a call: `--- machine Door` and the lines below it are `@machine("Door", "...")`. So a language is a function that
-takes the rest of the divider and a text, and returns the syntax of definitions. The compiler calls it, and `csharp`, `fsharp`,
-and `html` are such functions as well.
+takes the rest of the divider and a text, and returns the syntax of definitions. The compiler calls it during expansion. The standard library uses the same interface for `html`.
 
 | Module | Contents |
 |---|---|

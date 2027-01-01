@@ -8,6 +8,7 @@
 (
 	a_lock_reads_what_it_writes,
 	a_lock_of_another_version_is_refused,
+	a_lock_records_each_package_once,
 	a_lock_with_entries_that_i_does_not_write_is_refused,
 )
 
@@ -29,6 +30,11 @@ a_lock_reads_what_it_writes = () {
 	testing.equal(locks.parse(locks.to_text(entries), "i.lock"), arrays.reverse(entries))
 }
 
+a_lock_records_each_package_once = () {
+	text = locks.to_text(arrays.of(good, good))
+	testing.equal(testing.raises(() { locks.parse(text, "i.lock") }), #Refused(message = "Duplicate packages in 'i.lock'."))
+}
+
 a_lock_of_another_version_is_refused = () {
 	testing.equal(
 		testing.raises(() { locks.parse("version = 2\n", "i.lock") }),
@@ -40,6 +46,8 @@ a_lock_of_another_version_is_refused = () {
 a_lock_with_entries_that_i_does_not_write_is_refused = () {
 	bad = arrays.of(
 		locks.#Entry(..good, name = "../a"),
+		locks.#Entry(..good, version = #Some("latest")),
+		locks.#Entry(..good, name = "std"),
 		locks.#Entry(..good, url = "ext::sh -c whoami"),
 		locks.#Entry(..good, directory = "../.."),
 		locks.#Entry(..good, commit = "--upload-pack=whoami"),

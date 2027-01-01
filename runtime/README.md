@@ -1,0 +1,83 @@
+# The native runtime
+
+The compiler supplies the [value interface](i.h) and [native helpers](native.h) to the C translation units
+it builds. The generated program starts in [values.c](values.c). It initializes the constant tables and
+runs its entry point under the [scheduler](scheduler.c).
+
+## Linking
+
+The compiler links archive members for the runtime functions a program uses. Unused function and data
+sections can be discarded. The toolchain includes static libraries for decimal arithmetic, UTF-16 regular
+expressions, compression, SQLite, HTTP/2 and TLS. The build inputs and licenses are listed in
+[third-party notices](../THIRD-PARTY-NOTICES.md).
+
+| Target | Default link |
+|---|---|
+| Linux with musl | Static, including libc and libucontext, unless a C region requests an external library. |
+| Linux with glibc | Static when the build has a static libc and the program uses neither the resolver nor companion C files. The system resolver can load host-specific name service modules. |
+| macOS | System libraries from macOS, including libSystem. The toolchain's own libraries are static. |
+
+The build detects the availability of `libc.a` on Linux. Set `STATIC_LIBC=no` when building with a
+toolchain that requires a shared libc. Rebuild with `make clean` when changing compilers or link settings.
+Use `readelf -d` on Linux or `otool -L` on macOS to inspect the result. Nix builds can retain store references.
+
+A project can request a C library by its pkg-config name on a region divider. The PostgreSQL package uses
+`libpq`. MySQL and MariaDB use `libmariadb`. These drivers use the system's client libraries, which can
+introduce additional shared dependencies. A program using only SQLite needs neither client.
+
+Some services read operating system data even in a fully static executable. Named time zones require
+the zoneinfo database, usually supplied by `tzdata`. `TZDIR` selects another directory. HTTPS verification
+uses system trust roots or a certificate authority supplied by the caller. Name lookup uses the host's
+resolver configuration.
+
+## Representation and ownership
+
+An `I` is one machine word. An odd word holds a signed small integer. Larger integers, strings, sets,
+functions, arrays and other heap values have an object header. A zero result signals a pending failure,
+panic or cancellation. Use `i_unit` for the i value `()`.
+
+- The caller transfers one reference per argument to an external C function. Return a reference, pass it
+  on or release it with `i_drop`. Use `i_keep` when two operations need the same value.
+- The final `Services *` parameter of an external function is borrowed. Pass `i_keep_services(services)`
+  when calling an i function with an `i_apply` helper. The helper consumes the function, arguments and
+  services.
+- Strings contain UTF-16 code units. `i_text` copies a null-terminated UTF-8 string. `i_c_string` consumes its
+  argument and returns an allocated C string. It fails if the value contains an embedded null. Call `free`
+  when you have finished using the result.
+- A `Handle[T]` can own a C resource through `i_host`. Its release callback runs when the handle is freed.
+  Code that closes a resource explicitly must also handle that final release.
+
+The runtime reuses storage when a value has a single owner. Releasing a tree uses an explicit work list.
+A separate pass handles cycles through mutable cells. `I_LEAKS=1` reports the count of live i objects on exit
+and changes the exit status to 99 if any remain. It does not count independent allocations by C libraries.
+
+## Calling a function
+
+The compiler places known arguments in declaration order. A direct entry can take up to four values in
+addition to the closure and service environment. The general entry takes one set and places its fields
+according to a constant plan. Both have the same C function type, so Clang can enforce a jump for a tail
+call. A 64-bit word holds the indices of two tail-call locations for panic traces.
+
+A shape describes a set's constructor and ordered fields. Generated shapes, labels and functions without
+captures are read-only. The compiler initializes a shape's `to_source` function by address, even if that
+function uses the same shape. A set made entirely of literals and other constant sets can live in the
+executable. At module scope it can also contain functions and constructors. The compiler places the fields
+in layout order and shares identical initializers. Only a value computed at startup needs a writable global
+slot. The runtime also interns shapes built from values whose keys become known during execution.
+
+The program starts with a read-only service table that grants `#Foreign`. A provider copies the table
+before writing to it. Later providers can reuse a table that they own exclusively.
+
+See [Section 6](../SPEC.md#6--interoperation-with-c) and the
+[interoperability example](../examples/interop).
+
+## The scheduler
+
+Ready tasks execute cooperatively on one thread. Each running task has a [stack](fibers.c). The runtime
+reserves virtual memory and guards its lower boundary. It switches stacks at a wait or after a computation
+uses its current budget. A queue keeps a ready waiter's place until that waiter runs. Cancellation releases
+its place and wakes the successor.
+
+The scheduler polls nonblocking sockets and timers. The PostgreSQL and MySQL clients use this same polling
+interface while waiting for data. Synchronous foreign code can delay other tasks until it returns. A test can
+use a virtual clock. Its time advances when all tasks in its world are waiting.
