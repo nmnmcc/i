@@ -33,10 +33,12 @@ Rest = "single" | "positions" | "labels" | "others"
 // belong to this occurrence of the node in a set. An absent name is the empty string.
 // The resolver gives each node an id. A binding is the id of a declaration, or zero
 // for a name that denotes no definition. A row carries a list of services [4.6].
+// A generated node comes from an expansion rather than a written declaration.
 #Node = (
 	id         = Int,
 	binding    = Int,
 	row        = Bool,
+	generated  = Bool,
 	form       = Form,
 	token      = #Token,
 	name       = String,
@@ -67,6 +69,7 @@ node = (form : Form, token : #Token, name : String = "", parts : Array[#Node] = 
 		id         = 0,
 		binding    = 0,
 		row        = #False(),
+		generated  = #False(),
 		form       = form,
 		token      = token,
 		name       = name,

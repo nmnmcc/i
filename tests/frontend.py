@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Compare the two front ends on the repository, the specification and incomplete input."""
 
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import os
 import re
@@ -80,12 +81,16 @@ def projects(directory):
     yield directory / "one"
 
 
-def resolved(directory):
-    # Include both sides of rules that do not need a user-defined evaluator yet.
+def checked_programs():
     yield Path("compiler")
     for name in ("coroutines", "interop", "raytracer", "regex", "tour", "type_inference", "virtual_machine"):
         yield Path("examples") / name
     yield from sorted(Path("tests/run").glob("*.i"))
+
+
+def resolved(directory):
+    # Include both sides of rules that do not need a user-defined evaluator yet.
+    yield from checked_programs()
     for index, (_, program) in enumerate(cases()):
         if not re.search(r"@(?!if\b|extern\b)[a-zA-Z_]", program):
             path, _ = sources(directory / str(index), program, False)
@@ -130,9 +135,17 @@ with TemporaryDirectory(prefix="i-front-") as work:
         compare(root / "frontend", mode, inputs)
     print(f"Compared module graphs and test runners for {len(inputs)} inputs")
     programs = list(resolved(root))
-    for index in range(0, len(programs), 20):
-        compare(root / "frontend", "resolve", programs[index:index + 20])
-    print(f"Compared definitions, references and validation for {len(programs)} programs")
+    with ThreadPoolExecutor(max_workers=min(4, os.cpu_count() or 1)) as pool:
+        checks = []
+        for index in range(0, len(programs), 15):
+            for mode in ("resolve", "types"):
+                checks.append(pool.submit(compare, root / "frontend", mode, programs[index:index + 15]))
+        for project in checked_programs():
+            checks.append(pool.submit(compare, root / "frontend", "details", [project]))
+        for check in checks:
+            check.result()
+    print(f"Compared references, types and diagnostics for {len(programs)} programs")
+    print("Compared local types, numeric operations and exhaustiveness for projects and run tests")
     for batch in relations.models():
         relations.run(batch, [root / "frontend", "relations"])
     print("Checked type relations and normalization against the finite models")

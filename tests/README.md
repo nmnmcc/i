@@ -21,7 +21,8 @@ export PKG_CONFIG_PATH="$(brew --prefix libpq)/lib/pkgconfig:$(brew --prefix mar
   [assertions.c](assertions.c) compares inferred types with the assertions in the examples.
 - [frontend.py](frontend.py) compares the [front end written in i](frontend) with the C compiler
   on modules, specification examples, invalid encodings and unfinished programs. It checks tokens,
-  syntax trees, macro inputs, module graphs, generated test entries, name resolution and diagnostics.
+  syntax trees, macro inputs, module graphs, generated test entries, name resolution, inferred types,
+  overloads, numeric operations, exhaustiveness and diagnostics.
 - [relations.py](relations.py) checks both implementations of the type algebra against finite models. [diagnostics.py](diagnostics.py) checks
   diagnostic messages. [mistakes.py](mistakes.py) makes reproducible edits to projects. Set
   `I_MISTAKES` to change the sample size.

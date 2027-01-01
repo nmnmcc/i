@@ -84,6 +84,13 @@ that a finite tree can give. If the table would grow too large, the general sear
 [Normalization](src/types/normalize.i) narrows products without losing the relationships between
 their fields. [Placement](src/types/placements.i) assigns named arguments before positional ones.
 
+The [checker](src/checking.i) computes the types and services of definitions in dependency order.
+[Inference](src/inference.i) estimates the results of mutually recursive functions together.
+A [specialized branch](src/check/specialize.i) has its own local names and inferred types, so the
+same expression in two overloads can use different numeric instructions. The [results](src/typing.i)
+also record which last patterns cover all remaining inputs. After a name error, the
+[analysis](src/analysis.i) skips dependent statements and still checks unrelated definitions.
+
 Run `make -j8` to build the compiler and package manager, then `bin/i test compiler` for unit tests.
 The [comparison program](../tests/frontend) exercises
 both front ends on whole projects, including its own source. The command line still uses the C front end.

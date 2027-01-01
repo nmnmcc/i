@@ -204,7 +204,7 @@ unused = (m : #Module) <- (defs : #Bindings, _ : #Modules, _ : #Fail[#Fault]) ->
 		_ = arrays.fold(unit.body.parts, seen, (before, s) { @if(defs.binds.has(s.id), before, mark(s.id, before)) })
 		arrays.each(items, (id) {
 			x = binding(id).target
-			@if(defs.roots.has(id), (), fail("3.14", x.token.at, "'" <> x.name <> "' is neither exported nor used."))
+			@if(defs.roots.has(id) || x.generated, (), fail("3.14", x.token.at, "'" <> x.name <> "' is neither exported nor used."))
 		})
 	})
 }

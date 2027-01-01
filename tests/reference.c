@@ -131,24 +131,41 @@ static void references(Node *x) {
     references(x->fallback);
 }
 
+// Compare the decisions consumed by the back end, including specialized copies.
+static void decisions(Node *x) {
+    if (!x) return;
+    if (x->inferred || x->numeric || x->exhaustive)
+        printf("checked %d %d %s %d %s\n", at(x).line, at(x).column, kinds[x->numeric], x->exhaustive,
+               x->inferred ? describe(x->inferred) : "-");
+    if (x->form != FROZEN)
+        each (i, x->parts) decisions(part(x, i));
+    each (i, x->needs) decisions(x->needs.items[i]);
+    decisions(x->guard);
+    decisions(x->fallback);
+}
+
 static void graph(Text mode, Text path) {
     Program *p = alloc(sizeof *p);
     p->library = fmt("%s/pkgs", installation());
-    problems = &p->errors;
-    GUARD(
-        {
-            load(p, path, same(mode, "all") || same(mode, "runner"));
-            if (same(mode, "resolve")) {
-                resolve(p);
-                each (i, p->order) {
-                    Module *m = p->order.items[i];
-                    if (m->resolved) validate_module(m);
+    if (same(mode, "types") || same(mode, "details")) {
+        analyze(p, path, false, false);
+    } else {
+        problems = &p->errors;
+        GUARD(
+            {
+                load(p, path, same(mode, "all") || same(mode, "runner"));
+                if (same(mode, "resolve")) {
+                    resolve(p);
+                    each (i, p->order) {
+                        Module *m = p->order.items[i];
+                        if (m->resolved) validate_module(m);
+                    }
                 }
-            }
-            if (same(mode, "runner") && !p->errors.len) tests(p);
-        },
-        (void) 0);
-    problems = NULL;
+                if (same(mode, "runner") && !p->errors.len) tests(p);
+            },
+            (void) 0);
+        problems = NULL;
+    }
     printf("project %s %s\n", p->project ? p->project->name : "-", p->main ? p->main->path : "-");
     each (i, p->tests) printf("test %s\n", p->tests.items[i]->path);
     each (i, p->order) {
@@ -160,11 +177,13 @@ static void graph(Text mode, Text path) {
         }
         putchar('\n');
         if (m == p->runner) tree(m->body);
+        if (same(mode, "details") && !p->errors.len) decisions(m->body);
         if (same(mode, "resolve") && !p->errors.len) {
             each (j, m->libraries) printf("library %s\n", m->libraries.items[j]);
             references(m->body);
         }
     }
+    if ((same(mode, "types") || same(mode, "details")) && !p->errors.len) types(p, stdout);
     if (p->errors.len > 1) qsort(p->errors.items, p->errors.len, sizeof(Problem), by_source);
     each (i, p->errors) {
         Problem e = p->errors.items[i];
@@ -174,7 +193,8 @@ static void graph(Text mode, Text path) {
 
 int main(int argc, char **argv) {
     for (int i = 2; i < argc; i++) {
-        if (same(argv[1], "load") || same(argv[1], "all") || same(argv[1], "runner") || same(argv[1], "resolve"))
+        if (same(argv[1], "load") || same(argv[1], "all") || same(argv[1], "runner") || same(argv[1], "resolve") ||
+            same(argv[1], "types") || same(argv[1], "details"))
             graph(argv[1], argv[i]);
         else
             inspect(argv[1], argv[i]);

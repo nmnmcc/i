@@ -32,6 +32,11 @@ The inputs include the compiler and programs that use `@if` and `@extern`. The
 [resolution tests](../../compiler/src/resolution_test.i) supply an evaluator to check the order
 of other macro invocations and the scope of the generated code.
 
+The `types` mode checks the program and compares the type of every top-level value or the complete
+list of diagnostics. The `details` mode also compares the type at each expression, the choice of
+integer or floating-point operations and which branches are exhaustive. It visits the checked copies
+of a branch specialized for different inputs.
+
 The `relations` mode reads the questions from [relations.py](../relations.py) on standard input.
 The generator enumerates finite sets of values and closes recursive constructors over all possible
 membership combinations. Both implementations must agree with these answers. For each normalization
