@@ -103,8 +103,9 @@ format its examples, and check the doc comments of the modules.
 C compiler in the [comparison tests](tests/frontend). The [command line](compiler/src/main.i) and
 [build driver](compiler/src/driver/build.i) can build the compiler itself. The
 [macro evaluator](compiler/src/expansion.i) and [parser service](compiler/bridge.i) also run in i.
-`make bootstrap` compares the generated C across three generations. Complete formatting, caching
-and watched tests before switching the installed command and running the full suite with the result.
+The [cache](compiler/src/driver/cache.i) and [watched tests](compiler/src/driver/watch.i) share
+the inputs observed during expansion. `make bootstrap` compares generated C across three generations.
+Complete formatting before switching the installed command and running the full suite with the result.
 
 ## Later
 

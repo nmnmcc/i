@@ -6,6 +6,8 @@
 (
 	(#Bindings) = compiler/bindings,
 	(#Build) = compiler/driver/build,
+	(#Cache) = compiler/driver/cache,
+	compiler/driver/foreground,
 	(#Options) = compiler/driver/requests,
 	(#Toolchain) = compiler/driver/toolchain,
 	(#Output) = compiler/emission,
@@ -24,7 +26,7 @@
 )
 
 // A #Program owns its private directory until it has run or been installed.
-#Program = (dir = String, job = #Build, install = String, arguments = Array[String], directory = Option[String])
+#Program = (dir = String, job = #Build, install = String, coverage = Bool, arguments = Array[String], directory = Option[String])
 
 test_directory = (path : String) <- (files : #Files, _ : #Foreign, _ : #Fail[#Fault]) -> String {
 	absolute = platform.absolute(path)
@@ -73,7 +75,7 @@ prepare = (o : #Options, code : #Output) <- (
 	mode = @if(publish, "published", @if(o.release, "optimized", "development"))
 	dir = toolchain.work(out)
 	catch(() { build.prepare(code, dir, mode) })
-	|> (#Ok(job)) { #Program(dir = dir, job = job, install = install, arguments = args, directory = directory) }
+	|> (#Ok(job)) { #Program(dir = dir, job = job, install = install, coverage = o.coverage, arguments = args, directory = directory) }
 	 & (#Error(fault)) {
 		toolchain.remove(dir)
 		raise(fault)
@@ -87,8 +89,9 @@ invoke = (cmd : #Command) <- (_ : #Commands, _ : #Fail[#Fault]) -> Int {
 	 & (#Error(commands.#NotStarted(program = name, message = reason))) { fail_here("", "Cannot start " <> name <> ": " <> reason) }
 }
 
-run = (tc : #Toolchain, p : #Program) <- (files : #Files, _ : #Commands, _ : #Console, _ : #Fail[#Fault]) -> Int {
-	status = build.compile(tc, p.job)
+run = (tc : #Toolchain, p : #Program) <- (entries : #Cache, files : #Files, _ : #Commands, _ : #Console, _ : #Fail[#Fault]) -> Int {
+	binary = @if(p.install == "", cache.program(p.job, p.coverage), "")
+	status = cache.compile(tc, p.job, binary)
 	@if(status != 0, status, @if(p.install != "", {
 		file(() { files.rename(p.job.executable, p.install) })
 		print(p.install)
@@ -98,7 +101,13 @@ run = (tc : #Toolchain, p : #Program) <- (files : #Files, _ : #Commands, _ : #Co
 			files.delete(p.job.source)
 			@if(arrays.is_empty(p.job.link.companions), (), files.delete(p.job.header))
 		})
-		invoke(#Command(..commands.command(p.job.executable), arguments = p.arguments, directory = p.directory))
+		cmd = #Command(..commands.command(p.job.executable), arguments = p.arguments, directory = p.directory)
+		entries.watch
+		|> (#None()) { foreground.run(cmd) }
+		 & (#Some(w)) {
+			w.ready()
+			invoke(cmd)
+		 }
 	}))
 }
 

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "compiler.h"
 #include "../../runtime/digest.h"
+#include "../src/driver/cache_files.h"
 #include <errno.h>
 #include <dirent.h>
 #include <sys/stat.h>
@@ -144,12 +145,6 @@ static Text toolchain(Program *p, Text root) {
     return p->toolchain = finish(&d);
 }
 
-static bool folder(Text path) {
-    if (mkdir(path, 0700) && errno != EEXIST) return false;
-    struct stat st;
-    return !lstat(path, &st) && S_ISDIR(st.st_mode) && st.st_uid == geteuid() && !(st.st_mode & 022);
-}
-
 void prepare_cache(Program *p, Text root) {
     if (p->cache) return;
     Text dir = getenv("I_CACHE");
@@ -162,11 +157,11 @@ void prepare_cache(Program *p, Text root) {
         Text base = getenv("XDG_CACHE_HOME");
         if (!base || *base != '/') base = fmt("%s/.cache", home);
 #endif
-        if (!folder(base)) return;
+        if (!cache_folder(base)) return;
         dir = fmt("%s/i", base);
     }
-    if (*dir != '/' || !folder(dir)) return;
-    if (!folder(fmt("%s/expansions", dir)) || !folder(fmt("%s/programs", dir))) return;
+    if (*dir != '/' || !cache_folder(dir)) return;
+    if (!cache_folder(fmt("%s/expansions", dir)) || !cache_folder(fmt("%s/programs", dir))) return;
     p->cache = dir;
     toolchain(p, root);
 }
@@ -217,7 +212,7 @@ void cache_executable(Text executable, Text path) {
         if (strlen(item->d_name) != 32 || strspn(item->d_name, "0123456789ABCDEF") != 32) continue;
         Text name = fmt("%s/%s", dir, item->d_name);
         struct stat st;
-        if (!lstat(name, &st) && S_ISREG(st.st_mode) && st.st_uid == geteuid()) {
+        if (cache_entry(name, &st)) {
             push(files, ((Entry) {name, st.st_mtime, st.st_size}));
             total += st.st_size;
         }
@@ -232,37 +227,7 @@ void cache_executable(Text executable, Text path) {
     }
 }
 
-// Publish a complete entry atomically. A full or read-only cache cannot
-// prevent a build, nor can a cache on a different volume.
-bool reuse(Text from, Text to) {
-    if (!from || !to) return false;
-    struct stat st;
-    if (lstat(from, &st) || !S_ISREG(st.st_mode) || st.st_uid != geteuid() || (st.st_mode & 022)) return false;
-    if (!link(from, to)) return true;
-    if (errno != EXDEV) return false;
-    Text temp = fmt("%s.XXXXXX", to);
-    int fd = mkstemp((char *) temp);
-    if (fd < 0) return false;
-    FILE *in = fopen(from, "rb"), *out = fdopen(fd, "wb");
-    bool ok = in && out && !fchmod(fd, st.st_mode & 0700);
-    char buf[16384];
-    while (ok) {
-        size_t n = fread(buf, 1, sizeof buf, in);
-        if (!n) {
-            ok = !ferror(in);
-            break;
-        }
-        ok = fwrite(buf, 1, n, out) == n;
-    }
-    if (in) fclose(in);
-    if (!out)
-        close(fd);
-    else if (fclose(out))
-        ok = false;
-    if (ok && !rename(temp, to)) return true;
-    unlink(temp);
-    return false;
-}
+bool reuse(Text from, Text to) { return cache_link(from, to); }
 
 void test_codes(Program *p, Text root, bool release) {
     Digest d;

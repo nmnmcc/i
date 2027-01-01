@@ -112,6 +112,22 @@ def eviction():
     assert command("run", "hello.i")[0] == "new\n" and before == compiled()
 
 
+def cache_fallback():
+    # A disabled or unusable cache must not prevent ordinary builds.
+    target = root / "unused"
+    target.mkdir()
+    alias = root / "alias"
+    alias.symlink_to(target, target_is_directory=True)
+    assert command("run", "hello.i", I_CACHE=str(alias))[0] == "new\n"
+    assert not list(target.iterdir())
+    target.chmod(0o770)
+    assert command("run", "hello.i", I_CACHE=str(target))[0] == "new\n"
+    assert not list(target.iterdir())
+    target.chmod(0o700)
+    assert command("run", "hello.i", I_CACHE="unused")[0] == "new\n"
+    assert not list(target.iterdir())
+
+
 def replace_compiler():
     opts = dict(CC="test-cc", PATH=f"{root}:{env['PATH']}")
     cc = "/usr/bin/clang" if os.uname().sysname == "Darwin" else "clang"
@@ -173,6 +189,7 @@ with TemporaryDirectory(prefix="i native ") as temp:
     external_functions()
     together()
     eviction()
+    cache_fallback()
     replace_compiler()
     assert not list(root.glob(".i.*")), list(root.glob(".i.*"))
     print("Build inputs, concurrent output and signal handling passed")

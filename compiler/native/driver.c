@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "compiler.h"
+#include "../src/driver/foreground.h"
 #include <errno.h>
 #include <limits.h>
 #include <signal.h>
@@ -164,37 +165,9 @@ static void cleanup(void) {
     reset();
 }
 
-static volatile sig_atomic_t running;
-
-static void forward(int signal, siginfo_t *info, void *context) {
-    // A terminal interrupts the foreground group, including the child.
-    // A caller that signals i by PID expects its program to be interrupted.
-    int saved = errno;
-    if (running && info->si_pid > 0) kill(running, signal);
-    errno = saved;
-}
-
 static int run_program(const char *const *args) {
-    sigset_t set, previous;
-    sigemptyset(&set);
-    sigaddset(&set, SIGINT);
-    sigaddset(&set, SIGTERM);
-    sigprocmask(SIG_BLOCK, &set, &previous);
-    pid_t program = fork();
-    if (program < 0) fatal("Cannot run the program: %s", strerror(errno));
-    if (!program) {
-        sigprocmask(SIG_SETMASK, &previous, NULL);
-        execv(executable, (char *const *) args);
-        perror(executable);
-        _exit(127);
-    }
-    running = program;
-    struct sigaction handler = {.sa_sigaction = forward, .sa_flags = SA_SIGINFO};
-    handler.sa_mask = set;
-    sigaction(SIGINT, &handler, NULL);
-    sigaction(SIGTERM, &handler, NULL);
-    sigprocmask(SIG_SETMASK, &previous, NULL);
-
+    Foreground state;
+    if (!foreground_start(&state, args, NULL)) fatal("Cannot run the program: %s", strerror(errno));
     watch_ready();
     // The child owns its copy of the arguments. Keep just the two paths
     // needed for cleanup, even when the program runs for days.
@@ -204,15 +177,13 @@ static int run_program(const char *const *args) {
     unlink(header);
     source = header = NULL;
     reset();
-    int status;
-    while (waitpid(program, &status, 0) < 0)
-        if (errno != EINTR) fatal("Cannot wait for the program.");
-    running = 0;
+    int status = foreground_wait(&state);
+    if (status < 0) fatal("Cannot wait for the program.");
     if (binary) unlink(binary);
     if (dir) rmdir(dir);
     free(binary);
     free(dir);
-    return WIFSIGNALED(status) ? 128 + WTERMSIG(status) : WEXITSTATUS(status);
+    return status;
 }
 
 static void save(Program *program, Text file) {

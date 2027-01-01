@@ -64,7 +64,7 @@ bin/compiler/config.h: VERSION Makefile FORCE
 .PHONY: FORCE
 FORCE:
 
-bin/compiler/driver.o: bin/compiler/config.h
+bin/compiler/driver.o: bin/compiler/config.h compiler/src/driver/foreground.h
 bin/compiler/driver.o: CPPFLAGS += -include bin/compiler/config.h
 bin/compiler/project.o: bin/toml/src/tomlc17.h
 bin/compiler/project.o: CPPFLAGS += -Ibin/toml/src
@@ -114,6 +114,7 @@ bin/libmpdec.a: $(addprefix bin/mpdecimal/,$(addsuffix .o,$(MPDECIMAL)))
 	mv -f $@.tmp $@
 
 bin/runtime/testing.o bin/compiler/cache.o: runtime/digest.h
+bin/compiler/cache.o: compiler/src/driver/cache_files.h
 bin/compiler/read.o $(RUNTIME): runtime/float_text.h
 ifdef ZONEINFO
 bin/runtime/calendar.o: CPPFLAGS += -DI_ZONEINFO='"$(ZONEINFO)"'

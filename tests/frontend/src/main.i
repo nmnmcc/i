@@ -9,6 +9,7 @@
 	(#Place) = compiler/core,
 	compiler/core/write,
 	compiler/coverage,
+	compiler/driver/cache,
 	(#Toolchain) = compiler/driver/toolchain,
 	compiler/emission,
 	compiler/expansion,
@@ -154,7 +155,7 @@ graph = (mode : String, path : String) <- (process : #Process, defs : #Bindings,
 	modules.run(layout, () {
 		generate = mode == "emit" || mode == "coverage"
 		points = @if(mode == "details" || mode == "coverage", #Some(coverage.create()), #None())
-		evaluate = expansion.evaluator(tc, points)
+		evaluate = expansion.evaluator(tc, points) <- (cache.create(tc))
 		(_, errors) = faults.run(() {
 			faults.attempt(() {
 				@if(mode == "types" || mode == "details" || mode == "core" || generate, {

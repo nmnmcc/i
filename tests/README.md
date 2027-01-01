@@ -41,8 +41,10 @@ export PKG_CONFIG_PATH="$(brew --prefix libpq)/lib/pkgconfig:$(brew --prefix mar
 - [values.py](values.py) compiles the source produced by `show` for 400 generated values, checks
   floating-point boundaries and compiles a 70,000-character string.
 - [build.py](build.py), [packages.py](packages.py), [testing.py](testing.py) and [watch.py](watch.py)
-  run the CLI in temporary projects. They cover compiler replacement, cache eviction, package locks, compile-time reads,
-  coverage, isolated outputs, cancellation and ordered reports across groups of concurrent tests.
+  run the CLI in temporary projects. They cover compiler replacement, cache eviction and fallback,
+  package locks, compile-time reads, coverage, isolated outputs, cancellation and ordered reports
+  across groups of concurrent tests. A watched project must recover from an invalid manifest or
+  a missing input and rerun after a change to an i module, C file, header or local dependency.
 - [http_client.py](http_client.py) runs a separate HTTP peer. [process.py](process.py) exercises
   streams, task scheduling, deadlock detection with real and virtual clocks, SQLite writers and shutdown.
   The [interrupt test](process/interrupt.i) delivers a signal on a C thread while the scheduler waits.

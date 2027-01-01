@@ -126,7 +126,13 @@ The [C interface](bridge.c) gives a returned `#Syntax` the same shape as the cal
 so pattern matching still compares addresses. The compiler [checks returned trees](src/expansion/trees.i)
 and [maps positions](src/expansion/positions.i) to the original string arguments.
 
-Formatting, caching and watched tests still need the installed command, which uses the C compiler.
+The [cache](src/driver/cache.i) records each file that a macro reads, including failed lookups.
+The [test driver](src/driver/test_keys.i) uses these inputs when it identifies a test.
+The [watcher](src/driver/watch.i) tracks them alongside the source files and manifests of the
+project and its local dependencies. Each build and test runs in a new scope. On a change, the
+watcher cancels the current test and waits for cleanup before starting the next build.
+
+Formatting still needs the installed command, which uses the C compiler.
 
 ## Layout
 
@@ -150,7 +156,7 @@ The default project result file is `obj/test/results.json`. Use `--results file`
 `--fresh` to run tests again. The compiler includes code, dependencies and compile-time inputs in the
 decision to reuse a result. Tests that ask for live external services can run again even when code is unchanged.
 
-The [build cache](native/cache.c) separately keeps binaries for `run` and compile-time calls and expansion
+The [build cache](src/driver/cache.i) separately keeps binaries for `run` and compile-time calls and expansion
 results with no observed file reads. A program with C companions, external libraries or coverage instrumentation
 bypasses binary reuse. `I_CACHE` selects an absolute directory. Set `I_CACHE=off` to disable the build cache.
 

@@ -54,6 +54,10 @@ with TemporaryDirectory() as folder:
         unread = ""
         try:
             expect("1 passed", waiting)
+            change("i.toml", "name = [", "I0313", waiting)
+            change("i.toml", 'name = "tried"\n', "1 passed", waiting)
+            change("src/part.h", "/* a header */\n", "1 passed", waiting)
+            change("src/part.c", "/* a companion */\n", "1 passed", waiting)
             change(test, source("testing.equal(1, 2)"), "Expected 2, but got 1.", "1 failed", waiting)
             change(test, source("testing.equal(1, two)"), "I0310", "two", waiting)
             change(test, source('testing.real(() <- (clock : #Clock) { print("asleep")\nclock.sleep(600000) })'),

@@ -9,10 +9,13 @@
 	compiler/checking,
 	compiler/core/write,
 	compiler/coverage,
+	(#Cache) = compiler/driver/cache,
 	compiler/driver/diagnostics,
 	(#Program) = compiler/driver/programs,
 	(#Options) = compiler/driver/requests,
+	compiler/driver/test_keys,
 	(#Toolchain) = compiler/driver/toolchain,
+	compiler/driver/watch,
 	compiler/emission,
 	compiler/expansion,
 	(#Fault, fail_here) = compiler/faults,
@@ -39,6 +42,7 @@ translate = (tc : #Toolchain, o : #Options) <- (
 		}, () { () })
 	})
 	@if(arrays.is_empty(errors), {
+		@if(test && o.results && { o.custom || options.is_some(modules.layout().project) }, test_keys.identify(o.release), ())
 		o.mode
 		|> ("check") { 0 }
 		 & ("types") {
@@ -60,8 +64,9 @@ translate = (tc : #Toolchain, o : #Options) <- (
 	})
 }
 
-compile = (tc : #Toolchain, o : #Options) -> Int {
+compile = (tc : #Toolchain, o : #Options) <- (entries : #Cache) -> Int {
 	layout = packages.open(o.input, paths.join(tc.root, "pkgs"))
+	options.each(entries.watch, (w) { watch.dependencies(w, layout) })
 	result = modules.run(layout, () {
 		catch(() { translate(tc, o) <- (bindings.create(), typing.create()) })
 		|> (#Ok(outcome)) { outcome }
@@ -73,6 +78,15 @@ compile = (tc : #Toolchain, o : #Options) -> Int {
 	result
 	|> (code : Int) { code }
 	 & (program : #Program) { programs.execute(tc, program) }
+}
+
+report = [N](input : String, body : () <- (..N, #Fail[#Fault]) -> Int) <- (console : #Console) -> Int {
+	catch(body)
+	|> (#Ok(code)) { code }
+	 & (#Error(fault)) {
+		console.write_error(diagnostics.describe(arrays.of(fault), (_) { (input, "") }))
+		1
+	 }
 }
 
 dispatch = (tc : #Toolchain, request : requests.Request) -> Int {
@@ -91,23 +105,22 @@ dispatch = (tc : #Toolchain, request : requests.Request) -> Int {
 		programs.invoke(#Command(..pm, arguments = args, variables = arrays.of(("I_TOOLCHAIN", tc.root))))
 	 }
 	 & (requests.#Format(_)) { fail_here("", "Cannot format source files.") }
-	 & (o : #Options) { compile(tc, o) }
+	 & (o : #Options ? o.watch) {
+		watch.run(o.input, (w) {
+			report(o.input, () { compile(tc, o) <- (cache.create(tc, #True(), #Some(w))) })
+		})
+	 }
+	 & (o : #Options) { compile(tc, o) <- (cache.create(tc, o.mode == "test")) }
 }
 
-main = () <- (process : #Process, console : #Console) -> Int {
+main = () <- (process : #Process) -> Int {
 	args = process.arguments()
-	result = catch(() {
-		request = catch(() { requests.parse(args) })
-			|> (#Ok(r)) { r }
-			 & (#Error(message)) { fail_here("", message) }
-		dispatch(toolchain.find(), request)
-	})
-	status = result
-		|> (#Ok(code)) { code }
-		 & (#Error(fault)) {
-			console.write_error(diagnostics.describe(arrays.of(fault), (_) { (options.default_value(arrays.get(args, 1), ""), "") }))
-			1
-		 }
-	platform.finish()
-	status
+	ensure(() {
+		report(options.default_value(arrays.get(args, 1), ""), () {
+			request = catch(() { requests.parse(args) })
+				|> (#Ok(r)) { r }
+				 & (#Error(message)) { fail_here("", message) }
+			dispatch(toolchain.find(), request)
+		})
+	}, platform.finish)
 }
