@@ -46,8 +46,9 @@ provide the definition.
 A macro can interpret a string and return syntax, as the [state machine and template examples](examples/languages)
 show. The `#Compiler` service parses i code and maps the resulting syntax back to the arguments of the macro.
 
-A single scheduler runs the tasks of a program. A wait frees it to run another task. The compiler inserts checks
-so a computation can yield or respond to cancellation. Resources and tasks live in scopes, as in ZIO and Effect.
+The tasks of a program run on all processors, or on as many as `I_PROCESSORS` says. A wait frees a processor to run
+another task. The compiler inserts checks so a computation can yield or respond to cancellation. Resources and tasks
+live in scopes, as in ZIO and Effect.
 A panic stops the program after the cleanups. `queues.select` waits for several queues, and `clock.virtual` tests
 the program without waiting for real time to pass.
 If every task is waiting and no timer or I/O can wake one, the scheduler reports a deadlock.
@@ -119,32 +120,46 @@ emitter needs the types inside the bodies. Names are resolved and sources are pa
 - Clang and the platform's C development files must be present to compile a program. A macOS executable
   uses the system libraries. A glibc build that can use the system resolver keeps the host libc. PostgreSQL,
   MySQL and MariaDB use external client libraries. See [linking](runtime/README.md#linking).
-- A task running synchronous foreign code can delay other tasks. Such code must return or cooperate with the
-  scheduler before cancellation can take effect. The editor runs macro expansions in a separate process
+- A task running synchronous foreign code keeps its processor, unless the code uses `I_BLOCKING`. It must return or
+  cooperate with the scheduler before cancellation can take effect. The editor runs macro expansions in a separate process
   with a time limit.
-- The scheduler runs on one thread. A task with an active stack reserves virtual address space, and pages it
-  touches count towards the process's memory use.
+- One lock guards the scheduler, the queues, files, connections and databases. A file system or a statement of SQLite
+  that takes long delays all tasks that need one of these, but not those that compute.
+- A task with an active stack reserves virtual address space, and pages it touches count towards the process's memory
+  use.
 
 ### Speed and size
 
 i has to be fast enough, not the fastest. The numbers are medians of at least five runs of release builds on an M5 Pro
-with 15 processors.
+with 15 processors, unless an item names another computer. Those of tasks on several processors come from a virtual
+machine with 16 processors of an EPYC Genoa, where programs that have nothing to do with each other slow each other down
+as well. They have not been measured on the M5 Pro yet.
 
-- Tasks that compute take turns on one processor: eight tasks that each compute `fib(33)` take 0.28 s. The runtime on
-  .NET, which used all processors, took 0.27 s, and Go 1.27.4 takes 0.008 s.
+- Eight tasks that each compute `fib(33)` take 0.63 s with one processor of the virtual machine, 0.14 s with two, 0.07 s
+  with four, and 0.04 to 0.06 s with 16. On the M5 Pro they took 0.28 s with one processor. The runtime on .NET, which
+  used all processors, took 0.27 s there, and Go 1.27.4 takes 0.008 s. With one processor, a task that computes while
+  others are ready runs more slowly, because it counts its calls to give them a turn.
+- Eight tasks that read the same tree take 1.6 times as long as one, and eight separate programs 1.3 to 2 times. But if a
+  function passes the tree on in its last call, which is a jump, every visit counts a reference, and then eight tasks
+  take 2.3 times as long as one.
+- Counting for several processors and looking up the processor make the compiler 5% slower than before on the virtual
+  machine. Calls, maps and records are not slower.
 - A naive `fib(35)` takes 0.065 s, and 0.019 s in Go. A call passes the services and counts a reference to them.
 - A function that is used as a value takes a reference to each argument, even if it only reads it. So do most C functions.
   Those that compare values, hash them, or read the length or an element of a sequence borrow their arguments.
 - `arrays.set` copies the array if the same call also uses another part of the record that has the array.
 - The cost of tasks in nanoseconds: `start` starts 10,000 tasks that do nothing and waits for them, `hand over` passes a
   value to another task and back, `share` has five tasks fill a queue that five others empty, and `tree` starts ten tasks
-  that each start ten, down to 100,000.
+  that each start ten, down to 100,000. The numbers are from the time when all tasks ran on one processor.
 
   | | start | hand over | share | tree |
   |---|---|---|---|---|
   | i | 78 | 198 | 189 | 235 |
   | i on .NET, measured earlier | 220 | 800 | 210 | 530 |
   | Go 1.27.4 | 219 | 166 | 42 | 142 |
+
+  Such short tasks gain nothing from more processors. On the virtual machine, the four take 150, 360, 340 and 830 with
+  one processor, and 200, 400, 350 and 1,350 with 16.
 
 - Making 100,000 numbers into strings and sorting these takes 26 ms, and 9 ms in Go.
 - A program of one line takes 0.16 s with `i run`, and 0.43 s if nothing of it is in the cache. Its executable has

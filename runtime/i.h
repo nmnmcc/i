@@ -131,6 +131,9 @@ typedef struct Cell {
     struct Cell *next, **back;
 } Cell;
 
+// The flags of a cell: its call has ended, several tasks can reach it, and a processor is changing its value.
+enum { I_ENDED = 1, I_COMMON = 2, I_CHANGING = 4 };
+
 // Something of the computer, such as an open file. 'close' is called when it is freed, unless it is 0.
 typedef struct {
     Object object;
@@ -187,8 +190,22 @@ static inline bool i_is_unique(I v) {
     return n == 1 || (I_UNLIKELY(n == -2) && i_is_last(i_object(v)));
 }
 
+// The same for an array that is to get this value. It stays shared, so that it costs nothing to share it again.
+bool i_can_change(I items, I value);
+
 // Makes the value, and all that it refers to, ready for other tasks. The owner calls this before they can see it.
 void i_share(I v);
+
+// Whether the program has more than one processor, and whether it has more than one stack as well, so that tasks can run at
+// the same time. Only then are objects shared.
+extern bool i_several;
+extern bool i_parallel;
+
+// What a value has to go through on its way to another task.
+static inline I i_shared(I v) {
+    if (i_parallel && v) i_share(v);
+    return v;
+}
 
 // ---- The processor ----
 
@@ -219,7 +236,10 @@ typedef struct {
     char *spares; // the regions of tasks that have ended
     size_t spare_count;
     struct Task *task;
-} Processor;
+    int held;                      // see 'i_lock' in tasks.h
+    unsigned ticks;                // see 'want_tick' in scheduler.c
+    uint16_t foreign[I_STEPS + 1]; // how many shared objects it has freed since it last gave a list away
+} __attribute__((aligned(128))) Processor;
 
 // Each stack is in a region of this size, whose address is a multiple of it, and has a Here at its end. So the address of
 // the stack leads to what belongs to the running function. That stays true when a task continues on another thread, where an
@@ -233,13 +253,22 @@ typedef struct {
 #define I_REGION ((uintptr_t) 1 << 27)
 #endif
 
+// The cells of a stack that no other stack can reach, or those that several can.
+typedef struct {
+    struct Cell *first;
+    size_t count, threshold; // and how many there are when the next walk looks for cycles
+} Cells;
+
 typedef struct {
     Processor *processor;
     Leaving leaving;
     void *next; // while the region waits for another task
+    Cells cells;
 } __attribute__((aligned(64))) Here;
 
-extern Processor i_processors[];
+enum { I_PROCESSORS = 256 };
+
+extern Processor i_processors[I_PROCESSORS];
 
 static inline Here *i_here(void) {
     uintptr_t stack;
@@ -254,6 +283,7 @@ static inline Here *i_here(void) {
 // ---- Memory ----
 
 int64_t i_live(void);        // how many objects there are, without those that are never freed
+uint64_t i_allocated(void);  // how many bytes of objects the program has asked for
 Object *i_more(size_t size); // memory that is in no list, with 'room' set
 
 // An object with one reference, of 'size' bytes with its header, whose content the caller writes at once.
@@ -271,8 +301,8 @@ static inline void *i_new(int kind, size_t size) {
     o->count = 1;
     o->kind = (uint8_t) kind;
     o->flags = 0;
-    p->live++;
-    p->allocated += size;
+    I_STORE(p->live, p->live + 1);
+    I_STORE(p->allocated, p->allocated + size);
     return o;
 }
 
@@ -363,6 +393,7 @@ static inline void i_drop_services(Services *s) {
         i_drop_last(&s->object);
 }
 
+Services *i_copy_services(Services *s);       // for another task. It borrows the table.
 Services *i_writable(Services *s, int count); // takes s, reuses it if uniquely owned
 
 static inline void i_supply(Services *s, int slot, I value) {
@@ -431,6 +462,18 @@ void i_report(I panic);    // writes a panic to standard error, and borrows it
 // itself asks at its start: 'if (I_UNLIKELY(i_asked) && !i_answer()) { drop what it owns; return 0; }'.
 #define i_asked I_LOAD(i_here()->processor->asked)
 bool i_answer(void); // returns false if the function is to be left
+
+// Gives the processor to other tasks while a C function waits, and yields what the function returns: 'I_BLOCKING(fsync(fd))'.
+// Meanwhile the function must not use any i value. With one processor, the other tasks wait as well.
+#define I_BLOCKING(call)                                                                                               \
+    ({                                                                                                                 \
+        int held_ = i_begin_blocking();                                                                                \
+        __typeof__(call) result_ = (call);                                                                             \
+        i_end_blocking(held_);                                                                                         \
+        result_;                                                                                                       \
+    })
+int i_begin_blocking(void);
+void i_end_blocking(int held);
 
 // ---- Patterns [4.16] ----
 

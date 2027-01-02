@@ -78,6 +78,12 @@ I i_p_protect(I body, I cleanup, Services *s) {
 
 I i_p_pass_on(I defer, I cleanup, Services *s) { return i_apply1(defer, cleanup, i_keep_services(s)); }
 
+static void clean_freely(I fn, Services *s, Leaving *reason) {
+    int held = i_let_go();
+    clean(fn, s, reason);
+    i_take_back(held);
+}
+
 typedef struct Step {
     struct Step *next;
     Task *owner;
@@ -94,18 +100,18 @@ typedef struct {
 
 // A reference to a step or a scope can escape, but it does not keep the scope alive.
 static I finish(I self, I args, I b, I c, I d, Services *s, Sites sites) {
+    i_lock();
     Step *step = ((Host *) I_CAPTURED(self, 0))->pointer;
     if (step) {
         if (i_equal(I_FIELD(args, 0), i_true) && !step->broken) {
             // A child panic interrupts this scope only. A test that observes it
             // must still be able to run the rest of the enclosing task.
             step->broken = true;
-            step->owner->broken++;
-            if (!step->owner->shield) i_wake(step->owner);
-            i_ask();
+            i_break(step->owner);
         } else
             step->done = true;
     }
+    i_unlock();
     i_drop(self);
     i_drop(args);
     i_drop_services(s);
@@ -118,7 +124,7 @@ static void release(Step *step) {
         ((Host *) step->ref)->pointer = NULL;
         i_drop(step->ref);
     }
-    if (step->broken) step->owner->broken--;
+    if (step->broken) I_STORE(step->owner->broken, step->owner->broken - 1);
     free(step);
 }
 
@@ -140,6 +146,7 @@ static void prune(Scope *scope) {
 }
 
 static I add(I self, I args, I b, I c, I d, Services *s, Sites sites) {
+    I_LOCKED;
     Scope *scope = ((Host *) I_CAPTURED(self, 0))->pointer;
     bool adopt = ((Set *) args)->shape->count == 2;
     I result = i_unit;
@@ -149,19 +156,20 @@ static I add(I self, I args, I b, I c, I d, Services *s, Sites sites) {
         Step *step = calloc(1, sizeof *step);
         if (!step) abort();
         step->owner = scope->owner;
-        step->cleanup = i_keep(I_FIELD(args, adopt ? 1 : 0));
-        step->services = i_keep_services(s);
+        step->cleanup = i_keep(i_shared(I_FIELD(args, adopt ? 1 : 0)));
+        step->services = i_copy_services(s);
         step->next = scope->steps;
         scope->steps = step;
         if (adopt) {
             static const Code code = {NULL, finish, -1, 1, "task finished"};
             step->ref = i_host(step, NULL);
-            step->cancel = i_keep(I_FIELD(args, 0));
+            step->cancel = i_keep(i_shared(I_FIELD(args, 0)));
             result = i_function(&code);
             I_CAPTURED(result, 0) = i_keep(step->ref);
+            i_shared(step->ref);
         }
     } else if (adopt) {
-        I cancelled = i_apply0(i_keep(I_FIELD(args, 0)), i_keep_services(s));
+        I cancelled = I_FREELY(i_apply0(i_keep(I_FIELD(args, 0)), i_keep_services(s)));
         if (cancelled) {
             i_drop(cancelled);
             static const Code code = {NULL, finish, -1, 1, "task finished"};
@@ -185,6 +193,7 @@ I i_p_open_scope(I body, Services *s) {
     I_CAPTURED(fn, 0) = i_keep(ref);
     I result = i_apply2(body, i_keep(fn), fn, i_keep_services(s));
     Leaving reason = i_leave();
+    I_LOCKED;
     ((Host *) ref)->pointer = NULL;
     i_drop(ref);
     while (scope.steps) {
@@ -195,14 +204,14 @@ I i_p_open_scope(I body, Services *s) {
                 if (child->done)
                     i_drop(child->cancel);
                 else
-                    clean(child->cancel, child->services, &reason);
+                    clean_freely(child->cancel, child->services, &reason);
                 child->cancel = 0;
             }
         }
         if (step->done)
             i_drop(step->cleanup);
         else
-            clean(step->cleanup, step->services, &reason);
+            clean_freely(step->cleanup, step->services, &reason);
         scope.steps = step->next;
         release(step);
     }

@@ -63,7 +63,7 @@ I i_p_measure(I f, Services *s) {
         int64_t next = (int64_t) (calls * 120000000.0 / (time ? time : 1));
         calls = next > 100 * calls ? 100 * calls : next > calls ? next : calls + 1;
     }
-    uint64_t bytes = i_here()->processor->allocated;
+    uint64_t bytes = i_allocated();
     int64_t start = nanos();
     int n = 0;
     while (n < 10 && (n < 3 || nanos() - start < INT64_C(5000000000))) {
@@ -80,7 +80,7 @@ I i_p_measure(I f, Services *s) {
         }
         times[pos] = average;
     }
-    double allocated = (double) (i_here()->processor->allocated - bytes) / (calls * n);
+    double allocated = (double) (i_allocated() - bytes) / (calls * n);
     i_drop(f);
     I result = i_array(4, 4);
     I_ITEM(result, 0) = i_float((times[(n - 1) / 2] + times[n / 2]) / 2);

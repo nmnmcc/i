@@ -31,8 +31,10 @@ static bool choose(Group *group) {
 }
 
 static I choose_now(I self, I args, I b, I c, I d, Services *s, Sites sites) {
+    i_lock();
     Group *group = ((Host *) I_CAPTURED(self, 0))->pointer;
     if (group) choose(group);
+    i_unlock();
     i_drop(self);
     i_drop(args);
     i_drop_services(s);
@@ -40,13 +42,13 @@ static I choose_now(I self, I args, I b, I c, I d, Services *s, Sites sites) {
 }
 
 static I perform(Group *g, int64_t index) {
-    Services *s = i_keep_services(g->services);
-    if (g->mode == ALL) return i_apply1(i_keep(g->first), i_int(index), s);
-    if (g->mode == BOTH) return i_apply0(i_keep(index ? g->second : g->first), s);
+    Services *s = i_copy_services(g->services);
+    if (g->mode == ALL) return i_shared(I_FREELY(i_apply1(i_keep(g->first), i_int(index), s)));
+    if (g->mode == BOTH) return i_shared(I_FREELY(i_apply0(i_keep(index ? g->second : g->first), s)));
     static const Code code = {NULL, choose_now, -1, 1, "win"};
     I callback = i_function(&code), ref = i_host(g, NULL);
     I_CAPTURED(callback, 0) = i_keep(ref);
-    I value = i_apply2(i_keep(g->first), i_int(index), callback, s);
+    I value = i_shared(I_FREELY(i_apply2(i_keep(g->first), i_int(index), callback, s)));
     ((Host *) ref)->pointer = NULL;
     i_drop(ref);
     return value;
@@ -59,6 +61,7 @@ static void worker(void *argument) {
         I value = i_continue() ? perform(g, index) : 0;
         if (!value) {
             Leaving reason = i_leave();
+            i_shared(reason.value);
             if (reason.why == I_PANICS || (g->mode != SUCCESS && choose(g)) || !g->winner)
                 i_merge(&g->reason, reason);
             else if (reason.value)
@@ -79,7 +82,8 @@ static void worker(void *argument) {
     if (!--g->left) i_wake(g->owner);
 }
 
-static I run(Group *g) {
+static I run_with(Group *g) {
+    I_LOCKED;
     if (g->count < 1 || g->size < 1 || g->count > INT32_MAX) {
         i_drop(g->first);
         if (g->second) i_drop(g->second);
@@ -124,6 +128,17 @@ static I run(Group *g) {
         }
     }
     return i_conclude(g->result, g->reason);
+}
+
+// The services that the workers copy are those of this call.
+static I run(Group *g) {
+    i_begin_parallel();
+    i_shared(g->first);
+    i_shared(g->second);
+    g->services = i_copy_services(g->services);
+    I result = run_with(g);
+    i_drop_services(g->services);
+    return result;
 }
 
 I i_p_run_all(I count, I concurrency, I task, Services *s) {

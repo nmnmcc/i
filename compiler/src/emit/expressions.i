@@ -75,7 +75,7 @@ conditional = (f : #Frame, condition : #Node, yes : #Node, no : #Node, tail : Bo
 
 // hit records the execution of a numbered statement in a coverage build.
 hit = (f : #Frame, x : #Node) -> () {
-	@if(x.point == 0, (), add(f, #Do(code = arrays.of("i_coverage[" <> show(x.point - 1) <> "].hit=true;\n"))))
+	@if(x.point == 0, (), add(f, #Do(code = arrays.of("I_STORE(i_coverage[" <> show(x.point - 1) <> "].hit,true);\n"))))
 }
 
 // statement emits a binding or an expression used for its effects.

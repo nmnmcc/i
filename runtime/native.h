@@ -3,8 +3,18 @@
 #ifndef I_NATIVE_H
 #define I_NATIVE_H
 #include "i.h"
+#include <errno.h>
 #include <stdio.h>
+
+// A task can go on in another thread after it has waited. So its C code must not keep the address of 'errno', which the
+// headers of the system allow.
+int *i_errno(void);
+#undef errno
+#define errno (*i_errno())
+
 extern bool i_testing;
+// Whether the program uses one processor: a compile-time call, which shares state with the compiler.
+extern bool i_alone;
 
 typedef struct {
     I file;
@@ -24,6 +34,11 @@ I i_read_stream(FILE *stream);
 
 typedef struct Fiber Fiber;
 I i_context(void);
+void i_begin_parallel(void);    // before there is a second stack
+void i_limit_processors(int n); // at the start of the program
+void i_stop(void);              // stops all other processors, where no value is half changed
+void i_go_on(void);
+void i_end_cells(void);                                                    // when a stack has ended
 void i_enter(Processor *processor, void (*start)(void *), void *argument); // runs it on a stack of i
 Fiber *i_fiber(void (*start)(void *), void *argument, I context);
 void i_suspend(void);

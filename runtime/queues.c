@@ -76,7 +76,7 @@ static I offer(Queue *q, I item) {
         if (q->surplus == DROP) return i_unit;
         i_drop(pop(q));
     }
-    push(q, i_keep(item));
+    push(q, i_keep(i_shared(item)));
     ready(q);
     return i_unit;
 }
@@ -96,6 +96,7 @@ static I take(Queue *q) {
 }
 
 static I pass(I self, I args, I b, I c, I d, Services *s, Sites sites) {
+    I_LOCKED;
     Queue *q = ((Host *) I_CAPTURED(self, 0))->pointer;
     I result;
     switch (i_to_int(I_CAPTURED(self, 1))) {

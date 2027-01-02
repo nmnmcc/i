@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-i-runtime-exception
 // See RUNTIME-EXCEPTION for the additional permission for your programs.
 
-// Tasks: functions that run at the same time. They take turns on one thread, so tasks that wait overlap, but tasks that
-// compute take as long together as one after another. A task that waits holds no thread, so there can be as many as
-// memory holds. They can share any value, because values cannot change. They share the services of their caller, such
-// as its console and its log.
+// Tasks: functions that run at the same time, on all processors of the computer. What tasks do that do not wait for each
+// other can happen in any order. A task that waits holds no thread, so there can be as many as memory holds. They can
+// share any value, because values cannot change. They share the services of their caller, such as its console and its
+// log. The environment variable I_PROCESSORS limits how many processors a program uses.
 //
 // Concurrency is structured: no task runs longer than the function that started it, or than the scope that it was
 // started in. When a task fails, or when its result is no longer wanted, the others are cancelled. A cancelled task

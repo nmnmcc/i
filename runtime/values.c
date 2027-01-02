@@ -6,10 +6,12 @@
 #include "native.h"
 
 #include <pthread.h>
+#include <sched.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 // ---- Memory ----
 
@@ -50,6 +52,44 @@ size_t i_room(const Object *o) {
     return base + (above % 8 + 1) * (base / 8);
 }
 
+// What several processors use together has this lock: the pool, and the cells that several tasks can reach.
+static pthread_mutex_t together = PTHREAD_MUTEX_INITIALIZER;
+
+// A processor that frees what others have made would collect all memory. So after some shared objects of a size, it gives
+// its list of that size to the pool, where a processor without any looks first.
+typedef struct Batch {
+    Freed *next;
+    struct Batch *more;
+} Batch;
+
+static Batch *pool[I_STEPS + 1];
+
+enum { HANDFUL = 256 };
+
+static __attribute__((noinline)) void hand_over(Processor *p, int step) {
+    p->foreign[step] = 0;
+    Batch *batch = (Batch *) p->freed[step];
+    if (!batch) return;
+    p->freed[step] = NULL;
+    pthread_mutex_lock(&together);
+    batch->more = pool[step];
+    I_STORE(pool[step], batch);
+    pthread_mutex_unlock(&together);
+}
+
+static Object *from_pool(Processor *p, int step) {
+    if (I_LIKELY(!I_LOAD(pool[step]))) return NULL;
+    pthread_mutex_lock(&together);
+    Batch *batch = pool[step];
+    if (batch) I_STORE(pool[step], batch->more);
+    pthread_mutex_unlock(&together);
+    if (!batch) return NULL;
+    p->freed[step] = batch->next;
+    Object *o = (Object *) batch;
+    o->room = (uint16_t) step;
+    return o;
+}
+
 Object *i_more(size_t size) {
     uint16_t step = step_of(&size);
     Object *o;
@@ -57,6 +97,7 @@ Object *i_more(size_t size) {
         o = check(malloc(size));
     } else {
         Processor *p = i_here()->processor;
+        if ((o = from_pool(p, step))) return o;
         if ((size_t) (p->chunk_end - p->chunk) < size) {
             p->chunk = check(malloc(CHUNK));
             p->chunk_end = p->chunk + CHUNK;
@@ -68,18 +109,36 @@ Object *i_more(size_t size) {
     return o;
 }
 
-static Cell *cells;
-static size_t cell_count, threshold = 256;
+static Cells common = {.threshold = 256};
+bool i_several;
 
-static void give(Object *o) {
-    if (o->kind == I_CELL) {
-        Cell *cell = (Cell *) o;
-        *cell->back = cell->next;
-        if (cell->next) cell->next->back = cell->back;
-        cell_count--;
-    }
-    Processor *p = i_here()->processor;
-    p->live--;
+// The cells of the running stack. One processor needs only one list.
+static Cells *cells_here(void) { return i_several ? &i_here()->cells : &common; }
+
+static void link_cell(Cells *cells, Cell *cell) {
+    cell->back = &cells->first;
+    cell->next = cells->first;
+    if (cell->next) cell->next->back = &cell->next;
+    cells->first = cell;
+    I_STORE(cells->count, cells->count + 1);
+}
+
+static void unlink_cell(Cells *cells, Cell *cell) {
+    *cell->back = cell->next;
+    if (cell->next) cell->next->back = cell->back;
+    I_STORE(cells->count, cells->count - 1);
+}
+
+static __attribute__((noinline)) void forget(Cell *cell) {
+    bool shared = cell->object.flags & I_COMMON;
+    if (shared) pthread_mutex_lock(&together);
+    unlink_cell(shared ? &common : cells_here(), cell);
+    if (shared) pthread_mutex_unlock(&together);
+}
+
+static inline void give(Processor *p, Object *o) {
+    if (o->kind == I_CELL) forget((Cell *) o);
+    I_STORE(p->live, p->live - 1);
     if (I_GIVES_BACK || o->room > I_STEPS) {
         free(o);
         return;
@@ -102,7 +161,7 @@ void *i_grow(void *object, size_t size) {
     uint16_t room = more->room;
     memcpy(more, o, i_room(o));
     more->room = room;
-    give(o);
+    give(i_here()->processor, o);
     return more;
 }
 
@@ -133,15 +192,23 @@ bool i_is_last(Object *o) {
     return true;
 }
 
+bool i_can_change(I items, I value) {
+    int32_t n = __atomic_load_n(&i_object(items)->count, __ATOMIC_ACQUIRE);
+    if (n == -2) i_share(value);
+    return n == 1 || n == -2;
+}
+
 // Gives up a reference, and says whether it was the last one. What other tasks have done with a shared object happens
 // before it is freed.
-static inline bool lose(Object *o) {
+static inline bool lose(Processor *p, Object *o) {
     int32_t n = I_LOAD(o->count);
     if (n > 0) {
         I_STORE(o->count, n - 1);
         return n == 1;
     }
-    return n != -1 && __atomic_fetch_add(&o->count, 1, __ATOMIC_ACQ_REL) == -2;
+    if (n == -1 || __atomic_fetch_add(&o->count, 1, __ATOMIC_ACQ_REL) != -2) return false;
+    if (o->room <= I_STEPS && ++p->foreign[o->room] == HANDFUL) hand_over(p, o->room);
+    return true;
 }
 
 // The objects that are dead, but whose parts have not been dropped, are a list, which is linked in the place of the first
@@ -157,22 +224,22 @@ static void bury(Processor *p, Object *o) {
                 pointer = ((Host *) o)->pointer;
                 close = ((Host *) o)->close;
             }
-            give(o);
+            give(p, o);
             if (close) close(pointer);
             return;
         }
         I first = parts[0];
         parts[0] = (I) p->dead;
         p->dead = o;
-        if (i_is_small(first) || !lose(i_object(first))) return;
+        if (i_is_small(first) || !lose(p, i_object(first))) return;
         o = i_object(first);
     }
 }
 
 void i_drop_last(Object *last) {
-    if (!lose(last)) return;
-    // What a host object closes can free other objects. They wait in the same list.
     Processor *p = i_here()->processor;
+    if (!lose(p, last)) return;
+    // What a host object closes can free other objects. They wait in the same list.
     bury(p, last);
     if (p->frees) return;
     p->frees = true;
@@ -182,8 +249,8 @@ void i_drop_last(Object *last) {
         I *parts = parts_of(o, &count);
         p->dead = (Object *) parts[0];
         for (int64_t i = 1; i < count; i++)
-            if (!i_is_small(parts[i]) && lose(i_object(parts[i]))) bury(p, i_object(parts[i]));
-        give(o);
+            if (!i_is_small(parts[i]) && lose(p, i_object(parts[i]))) bury(p, i_object(parts[i]));
+        give(p, o);
     }
     p->frees = false;
 }
@@ -201,8 +268,10 @@ I i_big(int64_t value) {
 // just this subgraph when the number of surviving cells grows and at shutdown.
 // A few cells can lead to all the data of a program. So a walk also has to wait
 // for one new cell for each 32 objects that the last one found.
-// All i code runs on one scheduler, and this walk never calls it.
-// While it runs, the count of a shared object is positive as well.
+//
+// The cells of one stack refer to shared objects, but no shared object refers to them. So a walk over them ends there, and
+// needs no other processor. A walk over the cells that several tasks can reach stops all processors. While it runs, the
+// count of a shared object is positive as well.
 enum { SHARED = 1 << 5, VISITED = 1 << 6, LIVE = 1 << 7 };
 
 typedef struct {
@@ -228,7 +297,7 @@ static void mark(Objects *work, Object *object, uint8_t flag) {
     append(work, object);
 }
 
-static void trace(Objects *objects, uint8_t flag) {
+static void trace(Objects *objects, uint8_t flag, bool shared) {
     for (size_t i = 0; i < objects->length; i++) {
         int64_t count;
         I *parts = parts_of(objects->items[i], &count);
@@ -236,23 +305,26 @@ static void trace(Objects *objects, uint8_t flag) {
             I part = parts[j];
             if (!part || i_is_small(part)) continue;
             Object *o = i_object(part);
-            if (o->kind < I_ARRAY || o->kind > I_CELL || o->count == -1) continue;
+            int32_t references = I_LOAD(o->count);
+            if (o->kind < I_ARRAY || o->kind > I_CELL || references == -1 || (references < 0 && !shared)) continue;
             mark(objects, o, flag);
             if (flag == VISITED) o->count--;
         }
     }
 }
 
-static void collect_cells(void) {
+static void collect_cells(Cells *cells) {
     Objects all = {0}, roots = {0};
-    for (Cell *cell = cells; cell; cell = cell->next) mark(&all, &cell->object, VISITED);
+    bool shared = cells == &common, stops = shared && i_several;
+    if (stops) i_stop();
+    for (Cell *cell = cells->first; cell; cell = cell->next) mark(&all, &cell->object, VISITED);
 
     // Temporarily subtract internal edges. Any remaining reference is a root,
     // including every reference owned by a suspended task or a host object.
-    trace(&all, VISITED);
+    trace(&all, VISITED, shared);
     for (size_t i = 0; i < all.length; i++)
         if (all.items[i]->count > 0) mark(&roots, all.items[i], LIVE);
-    trace(&roots, LIVE);
+    trace(&roots, LIVE, shared);
     free(roots.items);
 
     // Restore every count before dropping anything. Pin the dead cells so that
@@ -266,7 +338,7 @@ static void collect_cells(void) {
             I part = parts[j];
             if (!part || i_is_small(part)) continue;
             Object *child = i_object(part);
-            if (child->kind >= I_ARRAY && child->kind <= I_CELL && child->count != -1) child->count++;
+            if (child->kind >= I_ARRAY && child->kind <= I_CELL && child->flags & VISITED) child->count++;
         }
     }
     for (size_t i = 0; i < all.length; i++) {
@@ -278,7 +350,8 @@ static void collect_cells(void) {
         if (o->flags & SHARED) o->count = -1 - o->count;
         o->flags &= ~(SHARED | VISITED | LIVE);
     }
-    threshold = SIZE_MAX;
+    I_STORE(cells->threshold, SIZE_MAX);
+    if (stops) i_go_on();
     for (size_t i = 0; i < garbage; i++) {
         Cell *cell = (Cell *) all.items[i];
         I previous = cell->value;
@@ -288,18 +361,28 @@ static void collect_cells(void) {
     }
     size_t found = all.length;
     free(all.items);
-    threshold = 256 + cell_count * 2 + found / 32;
+    I_STORE(cells->threshold, 256 + I_LOAD(cells->count) * 2 + found / 32);
+}
+
+static void share_cell(Cell *cell) {
+    if (!i_several) return;
+    unlink_cell(cells_here(), cell);
+    cell->object.flags |= I_COMMON;
+    pthread_mutex_lock(&together);
+    link_cell(&common, cell);
+    pthread_mutex_unlock(&together);
 }
 
 void i_share(I v) {
-    if (i_is_small(v) || i_object(v)->count <= 0) return;
+    if (i_is_small(v) || I_LOAD(i_object(v)->count) <= 0) return;
     Objects work = {0};
     i_object(v)->count = -1 - i_object(v)->count;
     for (Object *o = i_object(v); o; o = work.length ? work.items[--work.length] : NULL) {
+        if (o->kind == I_CELL) share_cell((Cell *) o);
         int64_t count;
         I *parts = parts_of(o, &count);
         for (int64_t i = 0; i < count; i++) {
-            if (!parts[i] || i_is_small(parts[i]) || i_object(parts[i])->count <= 0) continue;
+            if (!parts[i] || i_is_small(parts[i]) || I_LOAD(i_object(parts[i])->count) <= 0) continue;
             i_object(parts[i])->count = -1 - i_object(parts[i])->count;
             append(&work, i_object(parts[i]));
         }
@@ -308,18 +391,24 @@ void i_share(I v) {
 }
 
 I i_cell(I value) {
-    if (cell_count >= threshold) collect_cells();
+    Cells *cells = cells_here();
+    if (cells->count >= cells->threshold) collect_cells(cells);
+    if (i_several && I_UNLIKELY(I_LOAD(common.count) >= I_LOAD(common.threshold))) collect_cells(&common);
     Cell *cell = i_new(I_CELL, sizeof(Cell));
-    cell->back = &cells;
-    cell->next = cells;
-    if (cells) cells->back = &cell->next;
-    cells = cell;
-    cell_count++;
+    link_cell(cells, cell);
     cell->value = value;
     cell->owner = NULL;
     cell->world = 0;
     cell->waiting = (Waiters) {0};
     return (I) cell;
+}
+
+// When a stack ends, nothing but cycles should still have its cells. If something else does, several tasks can reach it.
+void i_end_cells(void) {
+    Cells *cells = &i_here()->cells;
+    if (!cells->first) return;
+    collect_cells(cells);
+    while (cells->first) i_share((I) cells->first);
 }
 
 I i_host(void *pointer, void (*close)(void *)) {
@@ -526,6 +615,16 @@ static const Shape *shape_of_positions(int64_t count) {
 
 // ---- Services ----
 
+static Services *copy_of(Services *s) {
+    if (!s || I_LOAD(s->object.count) == -1) return s;
+    int count = (int) ((Array *) s)->length;
+    Services *copy = (Services *) i_array(count, count);
+    for (int i = 0; i < count; i++) copy->items[i] = i_keep(i_shared(s->items[i]));
+    return copy;
+}
+
+Services *i_copy_services(Services *s) { return i_parallel ? copy_of(s) : i_keep_services(s); }
+
 Services *i_writable(Services *s, int count) {
     if (s && i_is_unique((I) s)) return s;
     Services *copy = (Services *) i_array(count, count);
@@ -561,20 +660,21 @@ I i_pack(I f, int count, const I *arguments, Services *services) {
 
 static I call_bound(I self, I a, I b, I c, I d, Services *services, Sites sites) {
     I function = i_keep(I_CAPTURED(self, 0));
-    Services *own = i_keep_services(((Host *) I_CAPTURED(self, 1))->pointer);
+    I table = I_CAPTURED(self, 1);
+    Services *given = table == i_unit ? NULL : (Services *) table;
+    Services *own = i_several ? copy_of(given) : i_keep_services(given);
     i_drop(self);
     i_drop_services(services);
     I_TAIL((Function *) function)->code->any(function, a, 0, 0, 0, own, sites);
 }
 
-static void close_services(void *services) { i_drop_services(services); }
-
-// A function that calls 'function' with the services of the caller of 'bound'.
+// A function that calls 'function' with the services of the caller of 'bound'. Other tasks can call it, so with several
+// processors it has a table that no call uses itself.
 I i_p_bound(I function, Services *services) {
     static const Code code = {NULL, call_bound, -1, 2, "bound"};
     I bound = i_function(&code);
     I_CAPTURED(bound, 0) = function;
-    I_CAPTURED(bound, 1) = i_host(i_keep_services(services), close_services);
+    I_CAPTURED(bound, 1) = services ? (I) (i_several ? copy_of(services) : i_keep_services(services)) : i_unit;
     return bound;
 }
 
@@ -1177,9 +1277,41 @@ void i_report(I panic) {
     }
 }
 
-Processor i_processors[1];
+Processor i_processors[I_PROCESSORS];
 
-int64_t i_live(void) { return i_processors[0].live; }
+uint64_t i_allocated(void) {
+    uint64_t allocated = 0;
+    for (int i = 0; i < I_PROCESSORS; i++) allocated += I_LOAD(i_processors[i].allocated);
+    return allocated;
+}
+
+int64_t i_live(void) {
+    int64_t live = 0;
+    for (int i = 0; i < I_PROCESSORS; i++) live += I_LOAD(i_processors[i].live);
+    return live;
+}
+
+bool i_parallel, i_alone;
+static I *globals;
+static int global_count;
+
+void i_begin_parallel(void) {
+    if (!i_several || i_parallel) return;
+    i_parallel = true;
+    for (int i = 0; i < global_count; i++)
+        if (globals[i]) i_share(globals[i]);
+}
+
+static int processors(void) {
+    const char *wanted = getenv("I_PROCESSORS");
+    long n = wanted ? strtol(wanted, NULL, 10) : 0;
+#ifdef __linux__
+    cpu_set_t set;
+    if (n < 1 && !sched_getaffinity(0, sizeof set, &set)) n = CPU_COUNT(&set);
+#endif
+    if (n < 1) n = sysconf(_SC_NPROCESSORS_ONLN);
+    return n < 1 ? 1 : n > I_PROCESSORS ? I_PROCESSORS : (int) n;
+}
 
 typedef struct {
     I (*start)(void);
@@ -1203,7 +1335,7 @@ static void run(void *argument) {
         if (i_leaving.value) i_drop(i_leaving.value);
     }
     i_clear(r->globals, r->count);
-    collect_cells();
+    collect_cells(&common);
     const char *leaks = getenv("I_LEAKS");
     if (leaks && strcmp(leaks, "1") == 0) {
         fprintf(stderr, "leaks: %lld\n", (long long) i_live());
@@ -1212,10 +1344,15 @@ static void run(void *argument) {
     r->status = status;
 }
 
-int i_run(int argc, char **argv, I (*start)(void), I *globals, int count) {
+int i_run(int argc, char **argv, I (*start)(void), I *values, int count) {
     i_argc = argc;
     i_argv = argv;
-    Run r = {start, globals, count, 0};
+    globals = values;
+    global_count = count;
+    int n = i_alone ? 1 : processors();
+    i_several = n > 1;
+    i_limit_processors(n);
+    Run r = {start, values, count, 0};
     i_enter(i_processors, run, &r);
     return r.status;
 }

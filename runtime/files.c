@@ -46,6 +46,7 @@ static void discard_file(Stream *stream) {
 }
 
 static void dispose(void *p) {
+    I_LOCKED;
     Stream *stream = p;
     if (stream->file) fclose(stream->file);
     discard_file(stream);
@@ -100,7 +101,7 @@ static I finish(I handle, I failure, Services *s, I value) {
     int code = errno;
     Stream *stream = ((Host *) handle)->pointer;
     if (!value && !i_leaving.why) {
-        I path = i_keep(stream->path);
+        I path = i_keep(i_shared(stream->path));
         i_drop(handle);
         return fail(failure, path, code ? code : EIO, s);
     }
@@ -110,6 +111,7 @@ static I finish(I handle, I failure, Services *s, I value) {
 }
 
 I i_p_file_close(I handle, I failure, Services *s) {
+    I_LOCKED;
     Stream *stream = ((Host *) handle)->pointer;
     int closed = stream->file ? fclose(stream->file) : 0;
     stream->file = NULL;
@@ -123,6 +125,7 @@ I i_p_file_close(I handle, I failure, Services *s) {
 }
 
 I i_p_file_commit(I handle, I failure, Services *s) {
+    I_LOCKED;
     Stream *stream = ((Host *) handle)->pointer;
     int code = fclose(stream->file);
     stream->file = NULL;
@@ -136,6 +139,7 @@ I i_p_file_commit(I handle, I failure, Services *s) {
 }
 
 I i_p_file_read(I handle, I failure, Services *s) {
+    I_LOCKED;
     Stream *stream = ((Host *) handle)->pointer;
     FILE *file = stream->file;
     if (!file) errno = EBADF;
@@ -143,6 +147,7 @@ I i_p_file_read(I handle, I failure, Services *s) {
 }
 
 I i_p_file_write(I handle, I data, I failure, Services *s) {
+    I_LOCKED;
     Stream *stream = ((Host *) handle)->pointer;
     Bytes *b = (Bytes *) data;
     bool ok = stream->file && fwrite(b->bytes, 1, (size_t) b->length, stream->file) == (size_t) b->length;
@@ -152,6 +157,7 @@ I i_p_file_write(I handle, I data, I failure, Services *s) {
 }
 
 I i_p_file_each(I handle, I lines, I action, I failure, Services *s) {
+    I_LOCKED;
     FILE *file = ((Stream *) ((Host *) handle)->pointer)->file;
     bool line = i_equal(lines, i_true), first = true;
     i_drop(lines);
@@ -177,7 +183,7 @@ I i_p_file_each(I handle, I lines, I action, I failure, Services *s) {
             }
         }
         first = false;
-        I unit = i_apply1(i_keep(action), item, i_keep_services(s));
+        I unit = I_FREELY(i_apply1(i_keep(action), item, i_keep_services(s)));
         if (!unit) {
             result = 0;
             break;
@@ -510,10 +516,12 @@ static void refresh(Watch *w) {
 }
 
 static void changed(void) {
+    I_LOCKED;
     for (Watch *w = watches; w; w = w->next) refresh(w);
 }
 
 static void unwatch(void *pointer) {
+    I_LOCKED;
     Watch *watch = pointer;
     Watch **link = &watches;
     while (*link != watch) link = &(*link)->next;
@@ -525,6 +533,7 @@ static void unwatch(void *pointer) {
 }
 
 I i_p_watch(I path, I failure, Services *s) {
+    I_LOCKED;
     char *name = i_c_string(i_keep(path));
     struct stat st;
     if (!name || stat(name, &st)) {
@@ -542,6 +551,7 @@ I i_p_watch(I path, I failure, Services *s) {
 }
 
 I i_p_changes(I handle, Services *s) {
+    I_LOCKED;
     Watch *watch = ((Host *) handle)->pointer;
     while (!((Array *) watch->events)->length) {
         if (!i_delay(20, NULL)) {

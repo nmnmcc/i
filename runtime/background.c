@@ -27,19 +27,20 @@ static void dispose(void *pointer) {
 static void begin(void *argument) {
     Background *work = argument;
     if (i_continue())
-        work->result = i_apply0(work->body, i_keep_services(work->services));
+        work->result = i_shared(I_FREELY(i_apply0(work->body, i_keep_services(work->services))));
     else
         i_drop(work->body);
     work->reason = i_leave();
+    i_shared(work->reason.value);
     i_current->shield = 2;
     if (work->result && !work->observed) {
-        I message = i_apply1(i_keep(work->failure), i_keep(work->result), i_keep_services(work->services));
+        I message = I_FREELY(i_apply1(i_keep(work->failure), i_keep(work->result), i_keep_services(work->services)));
         if (!message)
             i_merge(&work->reason, i_leave());
         else if (!((String *) message)->length)
             i_drop(message);
         else if (i_testing)
-            work->problem = message;
+            work->problem = i_shared(message);
         else {
             char *description = i_c_string(message);
             fprintf(stderr, "A task failed, and nothing was waiting for it: %s\n", description ? description : "");
@@ -57,6 +58,7 @@ static void begin(void *argument) {
             i_drop(result);
         else
             i_merge(&work->reason, i_leave());
+        i_shared(work->reason.value);
     }
     i_notify(&work->waiting, true);
 }
@@ -77,10 +79,11 @@ static I end(Background *work, enum Action action, Services *s) {
     if (action == FINISH && !work->observed && work->problem) return i_panic_text(i_keep(work->problem));
     if (action != AWAIT) return i_unit;
     if (work->result) return i_keep(work->result);
-    return i_apply0(i_keep(work->cancelled), i_keep_services(s));
+    return I_FREELY(i_apply0(i_keep(work->cancelled), i_keep_services(s)));
 }
 
 static I operation(I self, I args, I b, I c, I d, Services *s, Sites sites) {
+    I_LOCKED;
     Background *work = ((Host *) I_CAPTURED(self, 0))->pointer;
     enum Action which = (enum Action) i_to_int(I_CAPTURED(self, 1));
     I result = end(work, which, s);
@@ -99,22 +102,25 @@ static I callback(I ref, enum Action action) {
 }
 
 I i_p_launch(I body, I cancelled, I failure, I adopt, Services *s) {
+    i_begin_parallel();
+    I_LOCKED;
     Background *work = calloc(1, sizeof *work);
     if (!work) abort();
     I ref = i_host(work, dispose);
     work->task.running = true;
     work->world = i_world();
-    work->body = body;
-    work->cancelled = cancelled;
-    work->failure = failure;
-    work->ended = i_apply2(adopt, callback(ref, SIGNAL), callback(ref, FINISH), i_keep_services(s));
+    work->body = i_shared(body);
+    work->cancelled = i_shared(cancelled);
+    work->failure = i_shared(failure);
+    i_shared(ref);
+    work->ended = i_shared(i_apply2(adopt, callback(ref, SIGNAL), callback(ref, FINISH), i_keep_services(s)));
     if (!work->ended) {
         i_drop(body);
         i_drop(ref);
         return 0;
     }
     bool stopped = work->task.cancelled;
-    work->services = i_keep_services(s);
+    work->services = i_copy_services(s);
     i_start_task(&work->task, begin, work);
     work->task.hold = ref;
     if (stopped) i_cancel(&work->task);

@@ -57,6 +57,7 @@ static void cancel(Database *db) {
 }
 
 static void release(void *raw) {
+    I_LOCKED;
     Database *db = raw;
     disconnect(db);
     for (int i = 0; i < db->count; i++) free(db->plans[i].statement);
@@ -258,6 +259,7 @@ static bool open_link(Database *db, Query *q, const char *url) {
 }
 
 I i_pg_open(I address, I prepare, I failure, Services *s) {
+    I_LOCKED;
     Database *db = calloc(1, sizeof *db);
     if (!db) abort();
     db->prepare = prepare == i_true;
@@ -279,12 +281,14 @@ I i_pg_open(I address, I prepare, I failure, Services *s) {
 }
 
 I i_pg_close(I handle, Services *s) {
+    I_LOCKED;
     disconnect(((Host *) handle)->pointer);
     i_drop(handle);
     return i_unit;
 }
 
 I i_pg_works(I handle, I idle, Services *s) {
+    I_LOCKED;
     Database *db = ((Host *) handle)->pointer;
     bool ok = db->link && PQstatus(db->link) == CONNECTION_OK;
     if (ok && i_to_int(idle) >= 30000) {
@@ -488,6 +492,7 @@ static void execute(Database *db, Query *q, const char *sql, Parameters p) {
 }
 
 static I run(I handle, I source, I values, I nothing, I action, I failure, Services *s) {
+    I_LOCKED;
     Database *db = ((Host *) handle)->pointer;
     Query q = query(nothing, action, failure, s);
     char *text = i_c_string(source);

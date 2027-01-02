@@ -49,6 +49,7 @@ static void send_signal(Process *p, int signal) {
 }
 
 static void dispose(void *pointer) {
+    I_LOCKED;
     Process *p = pointer;
     if (!p->exited) {
         send_signal(p, SIGKILL);
@@ -104,6 +105,11 @@ static int launch(Process *p, char *path, char **args, char **vars, char *dir) {
         signal(SIGINT, SIG_DFL);
         signal(SIGTERM, SIG_DFL);
         signal(SIGPIPE, SIG_DFL);
+        sigset_t ours; // the processor that has started the program does not take them
+        sigemptyset(&ours);
+        sigaddset(&ours, SIGINT);
+        sigaddset(&ours, SIGTERM);
+        sigprocmask(SIG_UNBLOCK, &ours, NULL);
         if (p->grouped) {
             if (setsid() < 0) goto failed;
             for (int j = 0; j < 3; j++)
@@ -293,6 +299,7 @@ static bool feed(Process *p, Bytes *input) {
 }
 
 I i_p_finish_process(I handle, I data, Services *s) {
+    I_LOCKED;
     Process *p = ((Host *) handle)->pointer;
     p->collect = true;
     feed(p, (Bytes *) data);
@@ -307,6 +314,7 @@ I i_p_finish_process(I handle, I data, Services *s) {
     if (i_leaving.why)
         stop(p, false);
     else {
+        p->ended = true;
         result = i_set(i_shape(0, NULL, 3, 0, NULL));
         I_FIELD(result, 0) = i_int(p->status);
         I_FIELD(result, 1) = text(&p->out);
@@ -317,6 +325,7 @@ I i_p_finish_process(I handle, I data, Services *s) {
 }
 
 I i_p_close_input(I handle, Services *s) {
+    I_LOCKED;
     Process *p = ((Host *) handle)->pointer;
     shut(&p->input);
     i_drop(handle);
@@ -324,6 +333,7 @@ I i_p_close_input(I handle, Services *s) {
 }
 
 I i_p_write_input(I handle, I data, Services *s) {
+    I_LOCKED;
     Process *p = ((Host *) handle)->pointer;
     bool ok = feed(p, (Bytes *) data);
     i_drop(data);
@@ -332,6 +342,7 @@ I i_p_write_input(I handle, I data, Services *s) {
 }
 
 static I read_output(I handle, bool line) {
+    I_LOCKED;
     Process *p = ((Host *) handle)->pointer;
     Buffer *b = &p->out;
     I value = 0;
@@ -367,6 +378,7 @@ I i_p_read_output(I handle, Services *s) { return read_output(handle, false); }
 I i_p_read_output_line(I handle, Services *s) { return read_output(handle, true); }
 
 I i_p_error_output(I handle, Services *s) {
+    I_LOCKED;
     Process *p = ((Host *) handle)->pointer;
     pump(p);
     I result = text(&p->err);
@@ -375,6 +387,7 @@ I i_p_error_output(I handle, Services *s) {
 }
 
 I i_p_wait_process(I handle, Services *s) {
+    I_LOCKED;
     Process *p = ((Host *) handle)->pointer;
     for (;;) {
         pump(p);
@@ -387,12 +400,14 @@ I i_p_wait_process(I handle, Services *s) {
 }
 
 I i_p_kill_process(I handle, Services *s) {
+    I_LOCKED;
     stop(((Host *) handle)->pointer, true);
     i_drop(handle);
     return i_unit;
 }
 
 I i_p_end_process(I handle, Services *s) {
+    I_LOCKED;
     stop(((Host *) handle)->pointer, false);
     i_drop(handle);
     return i_unit;

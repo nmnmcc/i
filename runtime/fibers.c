@@ -12,6 +12,9 @@
 #if __has_feature(address_sanitizer)
 #include <sanitizer/common_interface_defs.h>
 #endif
+#if __has_feature(thread_sanitizer)
+#include <sanitizer/tsan_interface.h>
+#endif
 
 struct Fiber {
     void *top; // where the registers are while another stack runs
@@ -20,12 +23,15 @@ struct Fiber {
     void (*start)(void *);
     void *argument;
     I locals;
-    uint64_t started; // in nanoseconds
+    int64_t started; // in nanoseconds
     bool done;
 #if __has_feature(address_sanitizer)
     void *saved;
     const void *bottom;
     size_t extent;
+#endif
+#if __has_feature(thread_sanitizer)
+    void *known; // what the sanitizer calls it
 #endif
 };
 
@@ -86,6 +92,9 @@ static void switch_to(Fiber *to) {
 #if __has_feature(address_sanitizer)
     __sanitizer_start_switch_fiber(from->done ? NULL : &from->saved, to->bottom, to->extent);
 #endif
+#if __has_feature(thread_sanitizer)
+    __tsan_switch_to_fiber(to->known, 0);
+#endif
     i_exchange(&from->top, to->top);
     if (from->stack) switched(i_here()->processor->left);
 }
@@ -96,6 +105,7 @@ static void begin(void) {
     switched(i_here()->processor->left);
     Fiber *f = RUNNING;
     f->start(f->argument);
+    i_end_cells();
     f->done = true;
     i_suspend();
     abort();
@@ -109,13 +119,13 @@ static void begin(void) {
 // of tasks that have ended, but not the memory of a deep recursion.
 enum { SHALLOW = 256 << 10 };
 
-static uint64_t nanoseconds(void) {
+int64_t i_nanoseconds(void) {
 #ifdef __APPLE__
-    return clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+    return (int64_t) clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
 #else
     struct timespec now;
     clock_gettime(CLOCK_MONOTONIC, &now);
-    return (uint64_t) now.tv_sec * 1000000000 + (uint64_t) now.tv_nsec;
+    return now.tv_sec * INT64_C(1000000000) + now.tv_nsec;
 #endif
 }
 
@@ -176,7 +186,7 @@ static bool shallow(Fiber *f) {
 #if __has_feature(address_sanitizer)
     return false;
 #endif
-    if (nanoseconds() - f->started < 2000) return true;
+    if (i_nanoseconds() - f->started < 2000) return true;
 #ifdef __APPLE__
     char used = 0;
 #else
@@ -205,12 +215,15 @@ static Fiber *make(Processor *p, void (*start)(void *), void *argument, I contex
     f->argument = argument;
     f->locals = context;
     f->start = start;
-    f->started = nanoseconds();
+    f->started = i_nanoseconds();
 #if __has_feature(address_sanitizer)
     f->bottom = f->stack + page_size();
     f->extent = (size_t) ((char *) here_of(f) - f->stack) - page_size();
 #endif
-    *here_of(f) = (Here) {0};
+#if __has_feature(thread_sanitizer)
+    f->known = __tsan_create_fiber(0);
+#endif
+    *here_of(f) = (Here) {.cells = {.threshold = 256}};
     // The first switch to the stack returns to 'begin'.
     void **registers = (void **) here_of(f) - SAVED;
     memset(registers, 0, SAVED * sizeof *registers);
@@ -222,7 +235,7 @@ static Fiber *make(Processor *p, void (*start)(void *), void *argument, I contex
     return f;
 }
 
-Fiber *i_fiber(void (*start)(void *), void *argument, I context) {
+Fiber *i_fiber(void (*start)(void *), void *argument, I context) { // the context can come from another task
     Fiber *f = make(i_here()->processor, start, argument, context);
     if (!f) i_drop(context);
     return f;
@@ -245,6 +258,10 @@ void i_enter(Processor *p, void (*start)(void *), void *argument) {
 #if __has_feature(address_sanitizer)
     __sanitizer_start_switch_fiber(&thread.saved, f->bottom, f->extent);
 #endif
+#if __has_feature(thread_sanitizer)
+    thread.known = __tsan_get_current_fiber();
+    __tsan_switch_to_fiber(f->known, 0);
+#endif
     i_exchange(&thread.top, f->top);
 #if __has_feature(address_sanitizer)
     __sanitizer_finish_switch_fiber(thread.saved, NULL, NULL);
@@ -254,6 +271,9 @@ void i_enter(Processor *p, void (*start)(void *), void *argument) {
 }
 
 void i_free_fiber(Fiber *f) {
+#if __has_feature(thread_sanitizer)
+    __tsan_destroy_fiber(f->known);
+#endif
     release(f);
     i_drop(f->locals);
     free(f);

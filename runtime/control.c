@@ -7,46 +7,103 @@
 // A state can outlive its creator. An escape callback instead belongs to a particular call.
 enum Action { READ, PUT, UPDATE, EMIT, ESCAPE, ADVANCE };
 
+// Another task can read the value of a cell at any time. So a processor marks the cell as long as it changes the value or
+// takes a reference to it, which is only for a moment.
+static bool open_cell(Cell *cell) {
+    if (I_LOAD(cell->object.count) > 0) return false;
+    while (__atomic_fetch_or(&cell->object.flags, I_CHANGING, __ATOMIC_ACQUIRE) & I_CHANGING) {
+    }
+    return true;
+}
+
+static void close_cell(Cell *cell, bool opened) {
+    if (opened) __atomic_fetch_and(&cell->object.flags, (uint8_t) ~I_CHANGING, __ATOMIC_RELEASE);
+}
+
+I i_read(Cell *cell) {
+    bool opened = open_cell(cell);
+    I value = i_keep(cell->value);
+    close_cell(cell, opened);
+    return value;
+}
+
+void i_write(Cell *cell, I value) {
+    if (I_LOAD(cell->object.count) < 0) i_share(value);
+    bool opened = open_cell(cell);
+    I before = cell->value;
+    cell->value = value;
+    close_cell(cell, opened);
+    i_drop(before);
+}
+
+static void extend(Cell *cell, I value) {
+    if (I_LOAD(cell->object.count) < 0) i_share(value);
+    bool opened = open_cell(cell);
+    cell->value = i_p_array_push(cell->value, value, NULL);
+    if (opened) i_share(cell->value); // if it is another array than before
+    close_cell(cell, opened);
+}
+
+// With several processors, only one task can reach a cell that is not shared.
+static bool private(Cell *cell) { return i_several && I_LOAD(cell->object.count) > 0; }
+
+// Waits until no other task updates the cell.
+static bool own(Cell *cell) {
+    if (private(cell)) {
+        cell->owner = i_current;
+        return true;
+    }
+    i_lock();
+    bool ok = true;
+    while (ok && cell->owner) ok = i_wait(&cell->waiting, cell->world);
+    if (ok) I_STORE(cell->owner, i_current);
+    i_unlock();
+    return ok;
+}
+
+static void disown(Cell *cell) {
+    if (private(cell)) {
+        cell->owner = NULL;
+        return;
+    }
+    i_lock();
+    I_STORE(cell->owner, NULL);
+    i_notify(&cell->waiting, true);
+    i_unlock();
+}
+
 static I action(I self, I args, I b, I c, I d, Services *services, Sites sites) {
     Cell *cell = (Cell *) I_CAPTURED(self, 0);
     enum Action which = (enum Action) i_to_int(I_CAPTURED(self, 1));
     I result;
     if (!i_is(args, I_SET) || ((Set *) args)->shape->count != (which == READ ? 0 : 1))
         result = i_panic("Invalid callback arguments.");
-    else if (cell->object.flags && which == ESCAPE)
+    else if (I_LOAD(cell->object.flags) & I_ENDED && which == ESCAPE)
         result = i_panic("failures.catch: a failure was raised after the 'catch' that handles it returned.");
-    else if (cell->object.flags)
+    else if (I_LOAD(cell->object.flags) & I_ENDED)
         result = i_panic("A callback was called after its scope ended.");
     else {
         bool changing = which == PUT || which == UPDATE;
-        bool outer = changing && cell->owner != i_current;
-        if (outer) {
-            while (cell->owner)
-                if (!i_wait(&cell->waiting, cell->world)) {
-                    result = 0;
-                    goto done;
-                }
-            cell->owner = i_current;
+        bool outer = changing && I_LOAD(cell->owner) != i_current;
+        if (outer && !own(cell)) {
+            result = 0;
+            goto done;
         }
         I value = which == READ ? 0 : i_keep(I_FIELD(args, 0));
         switch (which) {
         case READ:
-            result = i_keep(cell->value);
+            result = i_read(cell);
             break;
         case PUT:
-            i_drop(cell->value);
-            cell->value = value;
+            i_write(cell, value);
             result = i_unit;
             break;
         case UPDATE:
-            result = i_apply1(value, i_keep(cell->value), i_keep_services(services));
-            if (result) {
-                i_drop(cell->value);
-                cell->value = i_keep(result);
-            }
+            result = i_apply1(value, i_read(cell), i_keep_services(services));
+            if (result) i_write(cell, i_keep(result));
             break;
         case EMIT:
-            cell->value = i_p_array_push(cell->value, value, services);
+            extend(cell, value);
             result = i_unit;
             break;
         case ESCAPE:
@@ -60,10 +117,7 @@ static I action(I self, I args, I b, I c, I d, Services *services, Sites sites) 
         default:
             result = i_panic("Invalid callback.");
         }
-        if (outer) {
-            cell->owner = NULL;
-            i_notify(&cell->waiting, true);
-        }
+        if (outer) disown(cell);
     }
 done:
     i_drop(args);
@@ -82,9 +136,8 @@ static I callback(I cell, enum Action which) {
 
 static void finish(I value) {
     Cell *cell = (Cell *) value;
-    cell->object.flags = 1;
-    i_drop(cell->value);
-    cell->value = i_unit;
+    __atomic_fetch_or(&cell->object.flags, I_ENDED, __ATOMIC_RELAXED);
+    i_write(cell, i_unit);
     i_drop(value);
 }
 
@@ -118,7 +171,7 @@ I i_p_handle(I body, I success, I failure, Services *s) {
 I i_p_collect(I body, Services *s) {
     I cell = i_cell(i_array(0, 0));
     I returned = i_apply1(body, callback(cell, EMIT), i_keep_services(s));
-    I result = returned ? i_keep(((Cell *) cell)->value) : 0;
+    I result = returned ? i_read((Cell *) cell) : 0;
     if (returned) i_drop(returned);
     finish(cell);
     return result;

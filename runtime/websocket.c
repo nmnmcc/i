@@ -173,6 +173,7 @@ bool ws_input(Stream *s) {
 enum Method { SEND, RECEIVE, IS_OPEN, CLOSE, CLOSED };
 
 static I operate(I self, I args, I b, I c, I d, Services *services, Sites sites) {
+    I_LOCKED;
     Stream *s = ((Host *) I_CAPTURED(self, 0))->pointer;
     if (s) ++s->uses;
     bool open = s && !s->closed && !s->closing && !s->ended;
@@ -205,7 +206,7 @@ static I operate(I self, I args, I b, I c, I d, Services *services, Sites sites)
         }
         break;
     case CLOSED:
-        result = i_optional(s && s->goodbye ? i_keep(s->goodbye) : 0);
+        result = i_optional(s && s->goodbye ? i_keep(i_shared(s->goodbye)) : 0);
         break;
     }
     if (s) http_release(s);
@@ -216,6 +217,7 @@ static I operate(I self, I args, I b, I c, I d, Services *services, Sites sites)
 }
 
 I i_p_http_wrap(I raw, I limit, Services *services) {
+    I_LOCKED;
     Stream *s = http_handle(raw) ? ((Host *) raw)->pointer : NULL;
     I result;
     if (!s || !s->websocket)

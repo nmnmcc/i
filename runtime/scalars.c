@@ -26,9 +26,11 @@ I i_push(I items, I value) {
     Array *a = (Array *) items;
     int64_t n = a->length;
     int64_t capacity = n + n / 2 + 4;
-    if (i_is_unique(items)) {
-        a = i_grow(a, size_of(capacity, sizeof(I), sizeof(Array)));
-        a->capacity = capacity;
+    if (i_can_change(items, value)) {
+        if (n == a->capacity) {
+            a = i_grow(a, size_of(capacity, sizeof(I), sizeof(Array)));
+            a->capacity = capacity;
+        }
     } else {
         a = (Array *) i_array(n, capacity);
         for (int64_t i = 0; i < n; ++i) a->items[i] = i_keep(I_ITEM(items, i));

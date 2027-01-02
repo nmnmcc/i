@@ -292,6 +292,7 @@ static void disconnect(Database *db) {
 }
 
 static void release(void *raw) {
+    I_LOCKED;
     Database *db = raw;
     disconnect(db);
     free(db->address.storage);
@@ -507,6 +508,7 @@ static void script(Database *db, Query *q, const char *text) {
 }
 
 I i_my_open(I location, I prepare, I failure, Services *s) {
+    I_LOCKED;
     Database *db = calloc(1, sizeof *db);
     if (!db) abort();
     db->prepare = prepare == i_true;
@@ -531,12 +533,14 @@ I i_my_open(I location, I prepare, I failure, Services *s) {
 }
 
 I i_my_close(I handle, Services *s) {
+    I_LOCKED;
     disconnect(((Host *) handle)->pointer);
     i_drop(handle);
     return i_unit;
 }
 
 I i_my_works(I handle, I idle, Services *s) {
+    I_LOCKED;
     Database *db = ((Host *) handle)->pointer;
     bool ok = db->link && !db->lost;
     if (ok && i_to_int(idle) >= 30000) {
@@ -746,6 +750,7 @@ static void execute(Database *db, Query *q, const char *text, I values) {
 }
 
 static I run(I handle, I source, I values, I nothing, I action, I failure, Services *s) {
+    I_LOCKED;
     Database *db = ((Host *) handle)->pointer;
     Query q = query(nothing, action, failure, s);
     char *text = i_c_string(source);

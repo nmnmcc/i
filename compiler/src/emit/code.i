@@ -353,9 +353,11 @@ write = (steps : Array[Step], given : Array[Int], slots : Int, closure : Bool, a
 			put(target)
 		 }
 		 & (#Assign(target = target, value = value)) {
-			add(text(target) <> "=")
+			// Tasks can run already while the program makes its constants.
+			shared = target |> (_ : #Global) { #True() } & (_) { #False() }
+			add(text(target) <> @if(shared, "=i_shared(", "="))
 			piece(value)
-			add(";\n")
+			add(@if(shared, ");\n", ";\n"))
 			put(target)
 		 }
 		 & (#Look(target = target)) { add("I " <> text(target) <> "=" <> text(target.of) <> ";\n") }

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-i-runtime-exception
 // See RUNTIME-EXCEPTION for the additional permission for your programs.
-#include "native.h"
+#include "tasks.h"
 #include <math.h>
 #include <stdio.h>
 
@@ -31,6 +31,7 @@ I i_p_arguments(Services *s) {
 }
 
 I i_p_environment(I name, Services *s) {
+    I_LOCKED; // a calculation with a time zone changes the environment
     Bytes *b = (Bytes *) i_p_utf8_encode(name, NULL);
     char *key = malloc((size_t) b->length + 1);
     if (!key) {
@@ -47,7 +48,11 @@ I i_p_environment(I name, Services *s) {
     return result;
 }
 
-I i_p_exit(I status, Services *s) { exit((int) i_to_int(status)); }
+// The other processors can run i code meanwhile, but nothing of the runtime.
+I i_p_exit(I status, Services *s) {
+    i_lock();
+    exit((int) i_to_int(status));
+}
 
 // Read as bytes so that a multibyte character can cross a buffer boundary.
 I i_read_stream(FILE *stream) {

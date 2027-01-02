@@ -190,8 +190,10 @@ print(protobuf.document(message.definitions)) // the '.proto' file for other pro
 
 ## Concurrent work
 
-Tasks are functions that run at the same time. One that waits holds no thread, so a program can have as many as its
-memory holds. Values cannot change, so tasks share them freely, and they share the services of their caller.
+Tasks are functions that run at the same time, on all processors of the computer. One that waits holds no thread, so a
+program can have as many as its memory holds. Values cannot change, so tasks share them freely, and they share the
+services of their caller. What tasks do that do not wait for each other can happen in any order. `I_PROCESSORS=1` limits a
+program to one processor.
 
 ```
 pages = tasks.map(addresses, fetch, concurrency = 8)          // at most 8 at a time, results in order

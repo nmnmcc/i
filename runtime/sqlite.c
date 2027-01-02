@@ -93,11 +93,13 @@ static void disconnect(Connection *c) {
 }
 
 static void dispose(void *pointer) {
+    I_LOCKED;
     disconnect(pointer);
     free(pointer);
 }
 
 I i_p_sqlite_close(I handle, Services *s) {
+    I_LOCKED;
     disconnect(((Host *) handle)->pointer);
     i_drop(handle);
     return i_unit;
@@ -147,6 +149,7 @@ static int compare(void *unused, int n, const void *first, int m, const void *se
 }
 
 static int progress(void *unused) {
+    i_give_way();
     if (!i_asked) return 0;
     i_current->budget = 1;
     return !i_answer();
@@ -200,6 +203,7 @@ static int script(sqlite3 *db, const char *text) {
 }
 
 static I connect_db(const char *file, I failure, Services *s) {
+    I_LOCKED;
     sqlite3 *db = NULL;
     int mode = SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_NOMUTEX;
     int code = sqlite3_open_v2(file, &db, mode, NULL);
@@ -235,6 +239,7 @@ I i_p_sqlite_open(I path, I failure, Services *s) {
 }
 
 I i_p_sqlite_script(I handle, I statements, I failure, Services *s) {
+    I_LOCKED;
     Connection *c = ((Host *) handle)->pointer;
     char *text = i_c_string(statements);
     I result;
@@ -339,7 +344,7 @@ static I rows(Connection *c, sqlite3_stmt *stmt, Array *values, I nothing, I act
         batch = i_push(batch, row);
         code = step(stmt);
         if (action && (code == SQLITE_DONE || ((Array *) batch)->length == BATCH)) {
-            I result = i_apply2(i_keep(action), i_keep(labels), batch, i_keep_services(s));
+            I result = I_FREELY(i_apply2(i_keep(action), i_keep(labels), batch, i_keep_services(s)));
             if (!result) {
                 i_drop(labels);
                 i_drop(failure);
@@ -394,6 +399,7 @@ static I statement(Connection *c, const char *text, I values, I nothing, I actio
 }
 
 I i_p_sqlite_stream(I handle, I sql, I values, I nothing, I action, I failure, Services *s) {
+    I_LOCKED;
     char *text = i_c_string(sql);
     Connection *c = ((Host *) handle)->pointer;
     I result = statement(c, text, values, nothing, action, failure, s);

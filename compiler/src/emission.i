@@ -135,7 +135,8 @@ unit = (f : #Frame, steps : Array[Step]) <- (g : #Generator, _ : #Modules) -> #O
 	out.add("\n")
 	_ = write(steps, arrays.of(), f.slots.get(), #False(), out.add)
 	testing = @if(options.is_some(modules.find("std/$runner")), "true", "false")
-	out.add("\n}\nint main(int argc,char **argv){i_testing=" <> testing <> ";return i_run(argc,argv,start,globals," <> show(count) <> ");}\n")
+	alone = @if(g.evaluation, "i_alone=true;", "")
+	out.add("\n}\nint main(int argc,char **argv){i_testing=" <> testing <> ";" <> alone <> "return i_run(argc,argv,start,globals," <> show(count) <> ");}\n")
 	#Output(source = out.text(), externals = lists.to_array(lists.reverse(g.externals.get())))
 }
 

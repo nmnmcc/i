@@ -20,7 +20,7 @@ static I pause_body(I self, I args, I b, I c, I d, Services *s, Sites sites) {
     else if (((Set *) args)->shape->count != 1)
         result = i_panic("Invalid arguments to pause.");
     else {
-        co->output = i_keep(I_FIELD(args, 0));
+        co->output = i_keep(i_shared(I_FIELD(args, 0)));
         do i_suspend();
         while (!co->input && !co->abandoned);
         result = i_move(&co->input);
@@ -37,7 +37,8 @@ static void start(void *arg) {
     static const Code code = {NULL, pause_body, -1, 1, "pause"};
     I pause = i_function(&code);
     I_CAPTURED(pause, 0) = i_keep(co->pause);
-    co->output = i_apply1(co->body, pause, i_keep_services(co->services));
+    co->output = i_shared(i_apply1(co->body, pause, i_copy_services(co->services)));
+    i_shared(i_leaving.value);
 }
 
 static void destroy(Coroutine *co) {
@@ -75,7 +76,7 @@ static I resume(I self, I args, I b, I c, I d, Services *s, Sites sites) {
         result = i_panic("Invalid arguments to resume.");
     else {
         owner->pointer = NULL;
-        co->input = i_keep(I_FIELD(args, 0));
+        co->input = i_keep(i_shared(I_FIELD(args, 0)));
         result = advance(co);
     }
     i_drop_services(s);
@@ -103,9 +104,15 @@ static I advance(Coroutine *co) {
     return i_apply2(i_keep(co->wait), output, next, i_keep_services(co->services));
 }
 
+// Another task can continue a coroutine, whose stack can have references to all that it was given. So it shares with its
+// caller whatever goes in or out.
 I i_p_coroutine(I body, I done, I wait, Services *services) {
+    i_begin_parallel();
+    i_shared(body);
+    i_shared(done);
+    i_shared(wait);
     Coroutine *co = calloc(1, sizeof *co);
-    if (!co || !(co->stack = i_fiber(start, co, i_context()))) {
+    if (!co || !(co->stack = i_fiber(start, co, i_shared(i_context())))) {
         free(co);
         i_drop(body);
         i_drop(done);
@@ -113,9 +120,9 @@ I i_p_coroutine(I body, I done, I wait, Services *services) {
         return i_panic("Cannot create a coroutine stack.");
     }
     co->body = body;
-    co->pause = i_host(co, NULL);
+    co->pause = i_shared(i_host(co, NULL));
     co->done = done;
     co->wait = wait;
-    co->services = i_keep_services(services);
+    co->services = i_copy_services(services);
     return advance(co);
 }

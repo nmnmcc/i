@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-i-runtime-exception
 // See RUNTIME-EXCEPTION for the additional permission for your programs.
-#include "native.h"
+#include "tasks.h"
 #include <ctype.h>
 #include <limits.h>
 #include <stdlib.h>
@@ -33,8 +33,9 @@ I i_p_zone(I name, Services *s) {
     return i_bool(valid);
 }
 
-// The scheduler runs one task at a time. Never call i or yield with the process time zone changed.
+// The time zone belongs to the process, so this keeps the lock until 'leave'. Never call i or wait before that.
 static char *enter(const char *zone) {
+    i_lock();
     const char *value = getenv("TZ");
     char *old = value ? strdup(value) : NULL;
     char file[PATH_MAX + 1];
@@ -56,6 +57,7 @@ static void leave(char *old) {
     } else
         unsetenv("TZ");
     tzset();
+    i_unlock();
 }
 
 static bool in_range(int64_t ms) { return ms >= INT64_C(-62135596800000) && ms <= INT64_C(253402300799999); }

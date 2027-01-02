@@ -38,6 +38,7 @@ static bool ready(int fd, short events) {
 }
 
 static I write_text(Stream *stream, int fd, I text) {
+    I_LOCKED;
     if (!i_is(text, I_STRING)) {
         i_drop(text);
         return i_panic("Expected a string.");
@@ -127,6 +128,7 @@ static I read_text(bool line) {
 }
 
 static I ask(bool line) {
+    I_LOCKED;
     if (!acquire(&input)) return 0;
     I result = read_text(line);
     release(&input);

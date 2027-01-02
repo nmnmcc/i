@@ -152,24 +152,25 @@ launch = (command : #Command, console : Bool) <- (_ : #Foreign, _ : #Fail[#NotSt
 	 & (handle) { handle }
 }
 
+// Starts a program that is asked to end when the scope ends, also if its task is cancelled right after the start.
+held = (command : #Command, console : Bool) <- (_ : #Foreign, _ : #Scope, _ : #Fail[#NotStarted]) -> Any {
+	scopes.acquire(() { launch(command, console) }, (handle) { end(handle) })
+}
+
 // live returns the programs of the computer.
 live = () <- (foreign : #Foreign) -> #Commands {
 	#Commands(
 		run = (command, input) {
-			handle = launch(command, #False()) <- (foreign)
-			(status, output, errors) = finish(handle, encoding.to_utf8(input)) <- (foreign)
-			#Finished(status = status, output = output, errors = errors)
+			scopes.run(() {
+				(status, output, errors) = finish(held(command, #False()), encoding.to_utf8(input))
+				#Finished(status = status, output = output, errors = errors)
+			}) <- (foreign)
 		},
 		status = (command) {
-			handle = launch(command, #True()) <- (foreign)
-			wait_for(handle) <- (foreign)
+			scopes.run(() { wait_for(held(command, #True())) }) <- (foreign)
 		},
 		start = (command) <- (_ : #Scope) {
-			handle = scopes.acquire(
-				() { launch(command, #False()) <- (foreign) },
-				(held) { end(held) <- (foreign) },
-			)
-			running(handle) <- (foreign)
+			running(held(command, #False())) <- (foreign)
 		},
 	)
 }

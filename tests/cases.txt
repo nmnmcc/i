@@ -1788,6 +1788,23 @@ main = () {
 	})
 	()
 }
+== 5.6 ok Tasks that change a state at the same time lose no change
+main = () {
+	(_, count) = states.run(0, () <- (count : #State[Int]) {
+		tasks.map(arrays.range(0, 50), (_) {
+			arrays.each(arrays.range(0, 200), (_) {
+				_ = count.update((n) { n + 1 })
+				()
+			})
+		}, concurrency = 50)
+	})
+	count == 10000 |> (#True()) { () } & (#False()) { panic(show(count)) }
+}
+== 5.6 err=4.5 A change of a state is a function of its value, and not a new value
+main = () {
+	_ = states.run(0, () <- (count : #State[Int]) { count.update(count.get() + 1) })
+	()
+}
 == 5.6 ok A cancelled task stops in a loop over an array
 main = () {
 	found = tasks.timeout(time.milliseconds(10), () {

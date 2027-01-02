@@ -3,6 +3,7 @@
 // Values that several tasks can reach have counts of another kind. They behave like all others.
 (
 	std/concurrency/states,
+	std/concurrency/tasks,
 )
 
 (
@@ -12,8 +13,14 @@
 
 // share makes a value ready for other tasks.
 share : [A](A) -> A = @extern("shared_value", pure = #True())
-// lend counts references to a shared value on several threads at the same time.
-lend : [A](A) -> A = @extern("shared_by_threads", pure = #True())
+// count takes references to a value and gives them up, many times.
+count : [A](A) -> A = @extern("shared_count", pure = #True())
+
+// lend counts references to a value on several processors at the same time.
+lend = [A](value : A) -> A {
+	_ = tasks.replicate(4, () { count(value) })
+	value
+}
 
 push : [A](Array[A], A) -> Array[A] = @extern("i_p_array_push", pure = #True())
 

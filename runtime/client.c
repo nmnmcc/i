@@ -28,6 +28,7 @@ static void dispose(Idle *entry) {
 }
 
 static void close_client(void *arg) {
+    I_LOCKED;
     Client *client = arg;
     while (client->idle) {
         Idle *entry = client->idle;
@@ -207,6 +208,7 @@ static bool method_is(I method, const char *name) {
 
 static I request(I handle, I method, I address, I headers, I body, I failed, I action, bool upgrade,
                  Services *services) {
+    I_LOCKED;
     Client *client = ((Host *) handle)->pointer;
     char *text = i_c_string(address);
     Url url = {0};
@@ -266,7 +268,8 @@ static I request(I handle, I method, I address, I headers, I body, I failed, I a
         url = next;
     }
 done:
-    if (problem && !i_leaving.why) result = i_apply1(i_keep(failed), i_text(problem), i_keep_services(services));
+    if (problem && !i_leaving.why)
+        result = I_FREELY(i_apply1(i_keep(failed), i_text(problem), i_keep_services(services)));
     clear_url(&url);
     free(text);
     i_drop(handle);

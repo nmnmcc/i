@@ -115,7 +115,7 @@ I i_p_array_set(I items, I index, I value, Services *s) {
         return i_no_item(index, "arrays.set");
     }
     i_drop(index);
-    if (!i_is_unique(items)) {
+    if (!i_can_change(items, value)) {
         Array *other = (Array *) i_array(a->length, a->length);
         for (int64_t i = 0; i < a->length; ++i) other->items[i] = i_keep(a->items[i]);
         i_drop(items);

@@ -61,7 +61,11 @@ An object has one of two kinds of counts. As long as only one task can reach it,
 instructions change it. `i_share` gives a value, and all that it refers to, a negative count, which several threads can
 change at the same time with atomic instructions. If the last reference to a shared object is about to change it, the
 object belongs to one task again. An atomic count for every object is simpler, but on an M5 Pro it makes new records 20%
-and map inserts 11% slower. At the moment, all tasks run on one processor, and nothing in the runtime calls `i_share` yet.
+and map inserts 11% slower. With several processors, whatever gives a value to another task calls `i_shared`. A
+`Services` table is never shared: `i_copy_services` makes one for the other task.
+
+A cell that one task can reach is in a list of its stack, and the collector of cycles looks at it without stopping
+anything. A shared cell is in a list of the program, and its collector stops all processors at their next check.
 
 What a running function needs most is reached from the address of its stack. Each stack is in a region whose address is a
 multiple of its size. The end of the region has a `Here`, with the reason why functions are being left and the
@@ -93,7 +97,23 @@ See [Section 6](../SPEC.md#6--interoperation-with-c) and the
 
 ## The scheduler
 
-Ready tasks execute cooperatively on one thread. Each running task has a [stack](fibers.c). The runtime
+A processor is a thread that takes a ready task, runs it until it waits, and takes the next. The program starts with one,
+and starts more when tasks that take some time are ready and no processor is free. No more of them work at a time than
+the computer has, or than `I_PROCESSORS` says. With `I_PROCESSORS=1`, tasks take turns after a number of calls and not
+after a time, so what a program does without input and timers is the same each time.
+
+One [lock](scheduler.c) guards all that processors share. `i_lock` and `I_LOCKED` take it, and a task that waits gives it
+up until it goes on. So for code that has the lock, nothing changes between two waits. A C function of the runtime that
+keeps a state takes it at its start, and calls i code in `I_FREELY`. i code runs without the lock.
+
+If all processors are busy and more tasks are ready, a thread asks the processors every millisecond to let the next task
+run. It also measures how long the tasks run and how long processors wait for the lock, and so finds out whether another
+processor would help. Very short tasks end sooner on few processors.
+
+A C function that waits for something outside of i can do so in `I_BLOCKING`. Another processor then takes the place of its
+own. The function must not use values of i meanwhile.
+
+Each running task has a [stack](fibers.c). The runtime
 reserves virtual memory and guards its lower boundary. It switches stacks at a wait or after a computation
 uses its current budget. A switch stores the registers that a call preserves, and does not enter the kernel.
 Each processor architecture needs a few lines of assembly for it. The runtime keeps the stacks of tasks that
@@ -102,7 +122,8 @@ all but 64 to the system. A queue keeps a ready waiter's place until that waiter
 its place and wakes the successor.
 
 The scheduler polls nonblocking sockets and timers. The PostgreSQL and MySQL clients use this same polling
-interface while waiting for data. Synchronous foreign code can delay other tasks until it returns.
+interface while waiting for data. One idle processor polls for all. Synchronous foreign code keeps its processor until it
+returns.
 
 Each clock keeps a min-heap of deadlines. The earliest deadline comes first and the oldest wait wins a
 tie. A task stores its position so cancellation and I/O can remove its timer without searching the heap.

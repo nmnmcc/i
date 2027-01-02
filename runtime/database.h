@@ -33,7 +33,7 @@ static inline bool deliver(Query *q) {
     if (!q->action || !((Array *) q->rows)->length) return true;
     I rows = q->rows;
     q->rows = i_array(0, 0);
-    I returned = i_apply2(i_keep(q->action), i_keep(q->columns), rows, i_keep_services(q->services));
+    I returned = I_FREELY(i_apply2(i_keep(q->action), i_keep(q->columns), rows, i_keep_services(q->services)));
     if (!returned) return false;
     i_drop(returned);
     return true;

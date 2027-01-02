@@ -56,7 +56,7 @@ Stream *http_stream(Connection *c, int32_t id) {
     s->id = id;
     s->uses = 1;
     s->connection = c;
-    s->ref = i_host(s, handle);
+    s->ref = i_shared(i_host(s, handle));
     s->next = c->streams;
     c->streams = s;
     s->headers = i_array(0, 4);
@@ -171,7 +171,7 @@ bool http_write(Stream *s, const void *bytes, size_t size, bool last, I trailers
 }
 
 static bool emit(I action, I chunk) {
-    I returned = i_apply1(i_keep(action), chunk, NULL);
+    I returned = I_FREELY(i_apply1(i_keep(action), chunk, NULL));
     if (returned) i_drop(returned);
     return returned != 0;
 }
@@ -245,6 +245,7 @@ static I consume(Stream *s, I action) {
 enum Operation { READ, TRAILERS_OF, WRITE };
 
 static I operation(I self, I args, I b, I c, I d, Services *services, Sites sites) {
+    I_LOCKED;
     Stream *s = ((Host *) I_CAPTURED(self, 0))->pointer;
     if (s) ++s->uses;
     int op = (int) i_to_int(I_CAPTURED(self, 1));
@@ -262,7 +263,7 @@ static I operation(I self, I args, I b, I c, I d, Services *services, Sites site
     } else if (!s || s->ended)
         result = i_panic("http.arriving: the body is gone, because its connection has been closed.");
     else if (op == TRAILERS_OF)
-        result = i_keep(s->trailers);
+        result = i_keep(i_shared(s->trailers));
     else
         result = consume(s, I_FIELD(args, 0));
     if (s) http_release(s);
@@ -281,7 +282,7 @@ static I callback(Stream *s, int op) {
 }
 
 static bool produce(Stream *s, I producer) {
-    I trailers = i_apply1(i_keep(producer), callback(s, WRITE), NULL);
+    I trailers = I_FREELY(i_apply1(i_keep(producer), callback(s, WRITE), NULL));
     if (!trailers) return false;
     bool sent = http_write(s, NULL, 0, true, trailers);
     i_drop(trailers);
@@ -320,7 +321,7 @@ static bool reply(Stream *s, I response) {
         if (s->connection->session || !ws_upgrade(s, fields)) return plain(s, 426, "Upgrade Required");
         s->websocket = true;
         if (!begin_reply(s, fields, 0)) return false;
-        I result = i_apply1(i_keep(I_ITEM(talk, 0)), i_keep(s->ref), NULL);
+        I result = I_FREELY(i_apply1(i_keep(I_ITEM(talk, 0)), i_keep(s->ref), NULL));
         if (result) i_drop(result);
         ws_finish(s);
         return result != 0;
@@ -346,8 +347,9 @@ static void response(void *arg) {
     if (i_continue() && !s->broken) {
         server->handling++;
         I reader = s->complete && !s->first ? 0 : callback(s, READ);
-        I answer = i_apply4(i_keep(server->answer), i_keep(s->method), i_keep(s->url), i_keep(s->headers),
-                            i_optional(reader), i_keep_services(server->services));
+        I answer =
+            I_FREELY(i_apply4(i_keep(server->answer), i_keep(i_shared(s->method)), i_keep(i_shared(s->url)),
+                              i_keep(i_shared(s->headers)), i_optional(reader), i_copy_services(server->services)));
         server->handling--;
         i_notify(&server->room, false);
         if (answer) {
@@ -621,9 +623,11 @@ static void stop_server(HttpServer *server, int64_t grace) {
 
 I i_p_http_serve(I host, I port, I certificate, I key, I concurrency, I connections, I quiet, I grace, I answer, I body,
                  I failed, Services *services) {
+    I_LOCKED;
+    i_begin_parallel();
     HttpServer server = {.owner = i_current,
-                         .answer = answer,
-                         .services = services,
+                         .answer = i_shared(answer),
+                         .services = i_copy_services(services),
                          .max_connections = i_to_int(connections),
                          .concurrency = i_to_int(concurrency),
                          .quiet = i_to_int(quiet)};
@@ -663,7 +667,7 @@ I i_p_http_serve(I host, I port, I certificate, I key, I concurrency, I connecti
             Wire address = {0};
             print_to(&address, strchr(name, ':') ? "%s://[%s]:%d" : "%s://%s:%d", tls ? "https" : "http", name, actual);
             i_start_task(&server.listener, listen_for_requests, &server);
-            result = i_apply1(i_keep(body), i_text((char *) data(&address)), i_keep_services(services));
+            result = I_FREELY(i_apply1(i_keep(body), i_text((char *) data(&address)), i_keep_services(services)));
             clear_wire(&address);
             Leaving reason = i_leave();
             int shield = i_current->shield;
@@ -674,6 +678,7 @@ I i_p_http_serve(I host, I port, I certificate, I key, I concurrency, I connecti
         }
         if (server.tls) i_tls_close(server.tls);
     }
+    i_drop_services(server.services);
     i_drop(port);
     i_drop(concurrency);
     i_drop(connections);
@@ -700,11 +705,10 @@ static void send_request(void *arg) {
     Stream *s = arg;
     if (i_continue() && !send_body(s, s->producer)) {
         s->failure = i_leave();
+        i_shared(s->failure.value);
         if (s->failure.why && s->failure.why != I_CANCELLED && !s->ended) {
-            Task *owner = s->caller;
-            owner->broken++;
             s->interrupted = true;
-            if (!owner->shield) i_wake(owner);
+            i_break(s->caller);
         }
         if (!s->received) s->broken = true;
     }
@@ -721,7 +725,7 @@ static void finish_request(Connection *c, Stream *s) {
         if (!s->task.finished) i_cancel(&s->task);
         while (!s->task.finished) wait_for(s);
     }
-    if (s->interrupted) i_current->broken--;
+    if (s->interrupted) I_STORE(i_current->broken, i_current->broken - 1);
     c->owner = i_current;
     c->done = true;
     notify_io(c);
@@ -755,7 +759,8 @@ I http_exchange(Connection *c, Stream *s, I action, I payload, bool upgrade, I f
     c->deadline = i_ticks() + 100000;
     i_start_task(&c->task, connection, c);
     if (!upgrade && (i_is(payload, I_FUNCTION) || ((Bytes *) payload)->length)) {
-        s->producer = payload;
+        i_begin_parallel();
+        s->producer = i_shared(payload);
         s->started = true;
         i_start_task(&s->task, send_request, s);
     }
@@ -769,14 +774,14 @@ I http_exchange(Connection *c, Stream *s, I action, I payload, bool upgrade, I f
                                              : "The connection ended before a response arrived."),
                               i_keep_services(services));
         } else if (upgrade) {
-            result = i_apply1(i_keep(action), i_keep(s->ref), i_keep_services(services));
+            result = I_FREELY(i_apply1(i_keep(action), i_keep(s->ref), i_keep_services(services)));
             ws_finish(s);
         } else if (next && http_redirect(s, url, next)) {
             result = i_unit;
         } else {
             coding_of(s);
-            result = i_apply4(i_keep(action), i_int(s->status), i_keep(s->headers), callback(s, READ),
-                              callback(s, TRAILERS_OF), i_keep_services(services));
+            result = I_FREELY(i_apply4(i_keep(action), i_int(s->status), i_keep(i_shared(s->headers)),
+                                       callback(s, READ), callback(s, TRAILERS_OF), i_keep_services(services)));
         }
     }
     Leaving reason = i_leave();

@@ -938,7 +938,12 @@ acquire : [A, N, M](() <- (..N) -> A, (A) <- (..M, #Fail[Never]) -> ()) <- (..N,
 - A task runs with the services of the call that starts it.
 - A task that waits, for time, input, output, a queue, or another task, MUST NOT hold a thread, so only memory bounds
   the number of tasks that wait.
-- A task that computes MUST NOT keep other tasks from running.
+- A task that computes MUST NOT keep other tasks from running. Tasks can compute at the same time on several processors.
+- What tasks do that do not wait for each other can happen in any order, also between two waits of one of them. What a
+  task has done before it starts another one, ends, offers a value to a queue, or changes a state MUST have happened for
+  the task that is started, waits for that end, takes the value, or reads the change.
+- `update` and `modify` of `std/concurrency/states` are one step: no other task can change the state between the moment
+  at which their function receives the value and the change.
 - A task MUST NOT run longer than the call that started it. `start(body)` instead starts a task that MUST NOT run longer
   than the scope of the caller (Section 5.5): the scope cancels it and waits for it, in the same order in which it calls
   what was deferred. The result of `start` tells how the task has ended, and can cancel it. A failure of the task for
@@ -956,8 +961,9 @@ acquire : [A, N, M](() <- (..N) -> A, (A) <- (..M, #Fail[Never]) -> ()) <- (..N,
 - `virtual(start, body)` of `std/system/clock` calls `body` with a clock whose time passes only when no task that `body`
   starts can go on. It MUST then be the time at which the next one that sleeps wakes, and one task MUST wake at a time.
   If none sleeps, the program MUST stop with a panic after the cleanups. A task that waits for anything but the clock
-  and the other tasks of `body` can go on at any time.
-- An i function called from C can suspend just as if i had called it. A blocking C call holds the thread that makes it.
+  and the other tasks of `body` can go on at any time. The tasks of `body` MUST NOT run at the same time as each other.
+- An i function called from C can suspend just as if i had called it. A C call that blocks holds the processor that makes
+  it (Section 6.4).
 
 ### 5.7.  Tests
 
@@ -1091,6 +1097,18 @@ I example_apply(I fn, I value, Services *services) {
 A failure, panic or cancellation leaves the call with a zero result and records the reason in `i_leaving`.
 A C function MUST then release what it owns and return zero as well, unless it handles the reason. Zero is never
 an i value. Returning zero without a reason causes a panic.
+
+Several tasks can call a C function at the same time, each on a thread of its own, and a task can go on in another thread
+after an i function that C has called returns. A C function MUST therefore protect what its calls share. One that waits
+for something other than i SHOULD make that call in `I_BLOCKING`, so that other tasks can use the processor:
+
+```c
+I example_sync(I file, Services *services) {
+    int fd = (int) i_to_int(file);
+    i_drop(file);
+    return i_bool(!I_BLOCKING(fsync(fd)));
+}
+```
 
 ## 7.  Macros
 
