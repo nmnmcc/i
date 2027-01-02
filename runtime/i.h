@@ -30,8 +30,11 @@ typedef uintptr_t I;
 
 enum { I_INTEGER, I_FLOAT, I_STRING, I_BYTES, I_ARRAY, I_SET, I_FUNCTION, I_CELL, I_HOST };
 
-// A negative count is that of an object that is never freed, such as a constant of the program. 'room' says how much memory
-// the object has (`i_room`), and is 0 for a constant that the compiler writes.
+// 'count' is the number of references if it is positive. Then only one task can reach the object, and its processor changes
+// the count with ordinary instructions. An object that tasks share has the count -1 - n for n references, which is changed
+// with atomic ones. All that a shared object refers to is shared as well. -1 itself is the count of an object that is never
+// freed, such as a constant of the program. 'room' says how much memory the object has (`i_room`), and is 0 for a constant
+// that the compiler writes.
 typedef struct {
     int32_t count;
     uint8_t kind;
@@ -136,6 +139,8 @@ typedef struct {
 } Host;
 
 #define I_TAIL __attribute__((musttail)) return
+#define I_LOAD(x) __atomic_load_n(&(x), __ATOMIC_RELAXED)
+#define I_STORE(x, value) __atomic_store_n(&(x), value, __ATOMIC_RELAXED)
 #define I_LIKELY(x) __builtin_expect(!!(x), 1)
 #define I_UNLIKELY(x) __builtin_expect(!!(x), 0)
 
@@ -147,25 +152,51 @@ static inline bool i_is(I v, int kind) { return !i_is_small(v) && i_object(v)->k
 
 // ---- Counting ----
 
-void i_free(I v); // frees an object that has lost its last reference, and what only it refers to, without recursion
-
 static inline I i_keep(I v) {
-    if (!i_is_small(v) && i_object(v)->count > 0) i_object(v)->count++;
+    if (i_is_small(v)) return v;
+    Object *o = i_object(v);
+    int32_t n = I_LOAD(o->count);
+    if (n > 0)
+        I_STORE(o->count, n + 1);
+    else if (I_UNLIKELY(n < -1))
+        __atomic_fetch_sub(&o->count, 1, __ATOMIC_RELAXED);
     return v;
 }
 
+// Drops the only reference to an object of one task, or any to a shared object. If it was the last one, this frees the
+// object and what only it refers to, without recursion.
+void i_drop_last(Object *o);
+
 static inline void i_drop(I v) {
-    if (!i_is_small(v) && i_object(v)->count > 0 && --i_object(v)->count == 0) i_free(v);
+    if (i_is_small(v)) return;
+    Object *o = i_object(v);
+    int32_t n = I_LOAD(o->count);
+    if (n > 1)
+        I_STORE(o->count, n - 1);
+    else if (n != -1)
+        i_drop_last(o);
 }
 
 __attribute__((cold)) void i_drop_cold(I v); // the same where a function fails, which is rare
 
-static inline bool i_is_unique(I v) { return !i_is_small(v) && i_object(v)->count == 1; }
+bool i_is_last(Object *o); // whether a shared object has one reference. Then it belongs to this task alone again.
 
-// ---- Memory ----
+static inline bool i_is_unique(I v) {
+    if (i_is_small(v)) return false;
+    int32_t n = I_LOAD(i_object(v)->count);
+    return n == 1 || (I_UNLIKELY(n == -2) && i_is_last(i_object(v)));
+}
 
-extern int64_t i_live; // how many objects there are, without those that are never freed
-extern uint64_t i_allocated;
+// Makes the value, and all that it refers to, ready for other tasks. The owner calls this before they can see it.
+void i_share(I v);
+
+// ---- The processor ----
+
+typedef struct {
+    int why;
+    uint64_t target;
+    I value;
+} Leaving;
 
 // Memory comes in steps of 16 bytes up to 512, and in eight steps for each power of two above. The freed objects of each
 // small step are in a list.
@@ -175,16 +206,64 @@ typedef struct Freed {
     struct Freed *next;
 } Freed;
 
-extern Freed *i_freed[I_STEPS + 1];
+// A Processor is a thread that runs tasks, one at a time. What it has needs no lock.
+typedef struct {
+    int asked; // see 'i_asked'
+    Freed *freed[I_STEPS + 1];
+    int64_t live; // how many more objects it has made than freed, without those that are never freed
+    uint64_t allocated;
+    char *chunk, *chunk_end;
+    Object *dead;
+    bool frees;
+    struct Fiber *running, *left;
+    char *spares; // the regions of tasks that have ended
+    size_t spare_count;
+    struct Task *task;
+} Processor;
+
+// Each stack is in a region of this size, whose address is a multiple of it, and has a Here at its end. So the address of
+// the stack leads to what belongs to the running function. That stays true when a task continues on another thread, where an
+// address of a thread-local variable that C has kept would be wrong.
+#if defined(__has_feature)
+#if __has_feature(address_sanitizer)
+#define I_REGION ((uintptr_t) 1 << 30)
+#endif
+#endif
+#ifndef I_REGION
+#define I_REGION ((uintptr_t) 1 << 27)
+#endif
+
+typedef struct {
+    Processor *processor;
+    Leaving leaving;
+    void *next; // while the region waits for another task
+} __attribute__((aligned(64))) Here;
+
+extern Processor i_processors[];
+
+static inline Here *i_here(void) {
+    uintptr_t stack;
+#if defined(__aarch64__)
+    __asm__("mov %0, sp" : "=r"(stack));
+#else
+    __asm__("movq %%rsp, %0" : "=r"(stack));
+#endif
+    return (Here *) ((stack | (I_REGION - 1)) + 1) - 1;
+}
+
+// ---- Memory ----
+
+int64_t i_live(void);        // how many objects there are, without those that are never freed
 Object *i_more(size_t size); // memory that is in no list, with 'room' set
 
 // An object with one reference, of 'size' bytes with its header, whose content the caller writes at once.
 static inline void *i_new(int kind, size_t size) {
     size_t step = (size + 15) / 16;
+    Processor *p = i_here()->processor;
     Object *o;
-    if (I_LIKELY(step <= I_STEPS && i_freed[step])) {
-        o = (Object *) i_freed[step];
-        i_freed[step] = i_freed[step]->next;
+    if (I_LIKELY(step <= I_STEPS && p->freed[step])) {
+        o = (Object *) p->freed[step];
+        p->freed[step] = p->freed[step]->next;
         o->room = (uint16_t) step;
     } else {
         o = i_more(size);
@@ -192,8 +271,8 @@ static inline void *i_new(int kind, size_t size) {
     o->count = 1;
     o->kind = (uint8_t) kind;
     o->flags = 0;
-    i_live++;
-    i_allocated += size;
+    p->live++;
+    p->allocated += size;
     return o;
 }
 
@@ -270,10 +349,18 @@ static inline I i_bool(bool b) { return b ? i_true : i_false; }
 // The compiler gives each service used by this program a slot. The table is
 // shared by callers and suspended tasks. An empty slot holds the unit value,
 // which cannot be a service because services are constructed values [4.14].
-static inline Services *i_keep_services(Services *s) { return s ? (Services *) i_keep((I) s) : NULL; }
+//
+// Only one processor at a time has a table, so its count never needs atomic instructions.
+static inline Services *i_keep_services(Services *s) {
+    if (s && s->object.count > 0) s->object.count++;
+    return s;
+}
 
 static inline void i_drop_services(Services *s) {
-    if (s) i_drop((I) s);
+    if (s && s->object.count > 1)
+        s->object.count--;
+    else if (s && s->object.count == 1)
+        i_drop_last(&s->object);
 }
 
 Services *i_writable(Services *s, int count); // takes s, reuses it if uniquely owned
@@ -330,13 +417,7 @@ static inline I i_apply4(I f, I a, I b, I c, I d, Services *s) {
 // that is cancelled runs its cleanups, and a coroutine that nobody will resume is left without them.
 enum { I_STAYS, I_FAILS, I_PANICS, I_CANCELLED, I_ABANDONED };
 
-typedef struct {
-    int why;
-    uint64_t target;
-    I value;
-} Leaving;
-
-extern Leaving i_leaving;
+#define i_leaving (i_here()->leaving)
 
 // Says that the program panics, and returns 0. The message is written as by 'printf'.
 __attribute__((format(printf, 1, 2))) I i_panic(const char *format, ...);
@@ -348,7 +429,7 @@ void i_report(I panic);    // writes a panic to standard error, and borrows it
 
 // Set when the task that runs should let another one run, or has been cancelled. Every function that can come to call
 // itself asks at its start: 'if (I_UNLIKELY(i_asked) && !i_answer()) { drop what it owns; return 0; }'.
-extern _Atomic int i_asked;
+#define i_asked I_LOAD(i_here()->processor->asked)
 bool i_answer(void); // returns false if the function is to be left
 
 // ---- Patterns [4.16] ----
@@ -532,7 +613,7 @@ I i_push(I items, I value); // for an array that others have as well, or that ha
 
 static inline I i_p_array_push(I items, I value, Services *s) {
     Array *array = (Array *) items;
-    if (I_UNLIKELY(array->object.count != 1 || array->length == array->capacity)) return i_push(items, value);
+    if (I_UNLIKELY(I_LOAD(array->object.count) != 1 || array->length == array->capacity)) return i_push(items, value);
     array->items[array->length++] = value;
     return items;
 }

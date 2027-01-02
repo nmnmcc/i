@@ -2,4 +2,4 @@
 // See RUNTIME-EXCEPTION for the additional permission for your programs.
 #include "i.h"
 
-I otel_values(Services *services) { return i_int(i_live); }
+I otel_values(Services *services) { return i_int(i_live()); }

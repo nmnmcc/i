@@ -11,7 +11,6 @@
 
 // The queue owns no task. A call that starts a task keeps it until it has ended.
 // In particular, a task that waits on a clock needs no separate timer allocation.
-Task *i_current;
 static Task *ready, **last = &ready, *waiting;
 static Task *root;
 
@@ -124,7 +123,6 @@ void i_leave_clock(World *previous) {
 static nfds_t watching;
 // The system can deliver the signal to a thread doing a lookup in C.
 _Static_assert(ATOMIC_INT_LOCK_FREE == 2, "Signal notification requires lock-free integers.");
-_Atomic int i_asked;
 static atomic_int interrupted, first_signal;
 static int signal_input = -1;
 static atomic_int signal_output = -1;
@@ -175,7 +173,7 @@ static void interrupt(int signal) {
     // that never completes. _Exit is safe in a signal handler.
     if (atomic_exchange(&first_signal, signal)) _Exit(128 + signal);
     interrupted = signal;
-    i_asked = 1;
+    I_STORE(i_processors[0].asked, 1);
     int fd = signal_output;
     if (fd >= 0) {
         int saved = errno;
@@ -196,7 +194,7 @@ static void enqueue(Task *task) {
     *last = task;
     last = &task->next;
     task->running = true;
-    i_asked = 1;
+    i_ask();
 }
 
 void i_start_task(Task *task, void (*run)(void *), void *argument) {
@@ -223,7 +221,7 @@ void i_wake(Task *task) {
         task->next = ready;
         ready = task;
         task->running = true;
-        i_asked = 1;
+        i_ask();
     } else
         enqueue(task);
 }
@@ -231,7 +229,7 @@ void i_wake(Task *task) {
 void i_cancel(Task *task) {
     task->cancelled = true;
     if (!task->shield) i_wake(task);
-    i_asked = 1;
+    i_ask();
 }
 
 bool i_continue(void) {
@@ -369,8 +367,8 @@ static int64_t expire(void) {
 static void serve(Task *task) {
     i_current = task;
     task->budget = 1024;
-    i_asked = ready || timers.size || watching || task->cancelled || task->broken;
-    if (interrupted) i_asked = 1;
+    I_STORE(i_here()->processor->asked, ready || timers.size || watching || task->cancelled || task->broken);
+    if (interrupted) i_ask();
     if (!task->stack) {
         task->stack = i_fiber(task->run, task->argument, i_move(&task->context));
         if (!task->stack) {

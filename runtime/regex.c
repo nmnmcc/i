@@ -187,8 +187,8 @@ I i_p_unicode_category(I code, Services *s) {
     i_drop(code);
     if (n < 0 || n > 0x10ffff) return i_panic("%lld is not a code point.", (long long) n);
     if (n >= 0xd800 && n <= 0xdfff) return i_int(16);
-    static pcre2_code *categories;
-    static pcre2_match_data *matches;
+    static _Thread_local pcre2_code *categories;
+    static _Thread_local pcre2_match_data *matches;
     if (!categories) {
         static const char pattern[] = "(\\p{Lu})|(\\p{Ll})|(\\p{Lt})|(\\p{Lm})|(\\p{Lo})|(\\p{Mn})|(\\p{Mc})|(\\p{Me})|"
                                       "(\\p{Nd})|(\\p{Nl})|(\\p{No})|(\\p{Zs})|(\\p{Zl})|(\\p{Zp})|(\\p{Cc})|(\\p{Cf})|"

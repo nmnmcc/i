@@ -102,7 +102,7 @@ static I finish(I self, I args, I b, I c, I d, Services *s, Sites sites) {
             step->broken = true;
             step->owner->broken++;
             if (!step->owner->shield) i_wake(step->owner);
-            i_asked = 1;
+            i_ask();
         } else
             step->done = true;
     }

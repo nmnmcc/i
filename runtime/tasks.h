@@ -25,7 +25,11 @@ struct Task {
     unsigned budget;
 };
 
-extern Task *i_current;
+#define i_current (i_here()->processor->task)
+
+// The running function asks the scheduler soon whether to go on.
+static inline void i_ask(void) { I_STORE(i_here()->processor->asked, 1); }
+
 uint64_t i_world(void);
 int64_t i_ticks(void);
 int i_pipe(int ends[2]);

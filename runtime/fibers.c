@@ -19,7 +19,6 @@ struct Fiber {
     char *stack;
     void (*start)(void *);
     void *argument;
-    Leaving leaving;
     I locals;
     uint64_t started; // in nanoseconds
     bool done;
@@ -67,35 +66,37 @@ __asm__(".text\n.globl " NAME "\n.p2align 4\n" NAME ":\n"
 #error "Add the registers that a call preserves on this processor."
 #endif
 
-static Fiber main_stack;
-static Fiber *running = &main_stack;
+// The Here at the end of the region of a stack.
+static Here *here_of(Fiber *f) { return (Here *) (f->stack + I_REGION) - 1; }
+
+#define RUNNING (i_here()->processor->running)
 
 #if __has_feature(address_sanitizer)
-static Fiber *leaving;
-
-static void switched(void) { __sanitizer_finish_switch_fiber(running->saved, &leaving->bottom, &leaving->extent); }
+static void switched(Fiber *from) { __sanitizer_finish_switch_fiber(RUNNING->saved, &from->bottom, &from->extent); }
 #else
-static void switched(void) {}
+static void switched(Fiber *from) {}
 #endif
+
 static void switch_to(Fiber *to) {
-    Fiber *from = running;
-    from->leaving = i_leaving;
-    running = to;
-    i_leaving = to->leaving;
+    Processor *p = i_here()->processor;
+    Fiber *from = p->running;
+    p->running = to;
+    p->left = from;
+    if (to->stack) here_of(to)->processor = p;
 #if __has_feature(address_sanitizer)
-    leaving = from;
     __sanitizer_start_switch_fiber(from->done ? NULL : &from->saved, to->bottom, to->extent);
 #endif
     i_exchange(&from->top, to->top);
-    switched();
+    if (from->stack) switched(i_here()->processor->left);
 }
 
-void i_suspend(void) { switch_to(running->caller); }
+void i_suspend(void) { switch_to(RUNNING->caller); }
 
 static void begin(void) {
-    switched();
-    running->start(running->argument);
-    running->done = true;
+    switched(i_here()->processor->left);
+    Fiber *f = RUNNING;
+    f->start(f->argument);
+    f->done = true;
     i_suspend();
     abort();
 }
@@ -103,19 +104,10 @@ static void begin(void) {
 // A debug build uses 464 bytes per call of the depth test on arm64. mmap reserves the
 // range. Only pages touched by the task cost memory. AddressSanitizer adds red zones to
 // every frame, and marks the memory of a stack, so that each needs a new one.
-#if __has_feature(address_sanitizer)
-enum { EXTENT = 512 << 20 };
-#else
-enum { EXTENT = 96 << 20 };
-#endif
 
 // The system takes much longer to map and release a stack than most tasks to run. Keep those
-// of tasks that have ended, but not the memory of a deep recursion. The last word of a spare
-// stack is the address of the next one.
+// of tasks that have ended, but not the memory of a deep recursion.
 enum { SHALLOW = 256 << 10 };
-
-static char *spares;
-static size_t spare_count;
 
 static uint64_t nanoseconds(void) {
 #ifdef __APPLE__
@@ -129,8 +121,9 @@ static uint64_t nanoseconds(void) {
 
 static size_t page_size(void) {
     static size_t page;
-    if (!page) page = (size_t) sysconf(_SC_PAGESIZE);
-    return page;
+    size_t size = I_LOAD(page);
+    if (!size) I_STORE(page, size = (size_t) sysconf(_SC_PAGESIZE));
+    return size;
 }
 
 // Linux does not give huge pages to memory that is marked as a stack.
@@ -138,28 +131,43 @@ static size_t page_size(void) {
 #define MAP_STACK 0
 #endif
 
-static char **link_of(char *stack) { return (char **) (stack + page_size() + EXTENT) - 1; }
-
-static char *take_spare(void) {
-    char *stack = spares;
-    spares = *link_of(stack);
-    spare_count--;
+static char *take_spare(Processor *p) {
+    char *stack = p->spares;
+    p->spares = ((Here *) (stack + I_REGION) - 1)->next;
+    p->spare_count--;
     return stack;
 }
 
-static char *reserve(void) {
-    if (spares) return take_spare();
-    size_t page = page_size();
-    char *stack = mmap(NULL, page + EXTENT, PROT_READ | PROT_WRITE, MAP_ANON | MAP_PRIVATE | MAP_STACK, -1, 0);
-    if (stack == MAP_FAILED) return NULL;
-    if (!mprotect(stack, page, PROT_NONE)) return stack;
-    munmap(stack, page + EXTENT);
+// The system places a region after the one before, if that place is free. Otherwise reserve twice the size, and give back
+// what is before and after the multiple of it.
+static char *reserve(Processor *p) {
+    if (p->spares) return take_spare(p);
+    static char *recent;
+    char *last = I_LOAD(recent);
+    int flags = MAP_ANON | MAP_PRIVATE | MAP_STACK;
+    char *stack = last ? mmap(last - I_REGION, I_REGION, PROT_READ | PROT_WRITE, flags, -1, 0) : MAP_FAILED;
+    if (stack != MAP_FAILED && (uintptr_t) stack % I_REGION) {
+        munmap(stack, I_REGION);
+        stack = MAP_FAILED;
+    }
+    if (stack == MAP_FAILED) {
+        char *both = mmap(NULL, 2 * I_REGION, PROT_READ | PROT_WRITE, flags, -1, 0);
+        if (both == MAP_FAILED) return NULL;
+        stack = (char *) (((uintptr_t) both + I_REGION - 1) & ~(I_REGION - 1));
+        if (stack > both) munmap(both, (size_t) (stack - both));
+        size_t after = (size_t) (both + I_REGION - stack);
+        if (after) munmap(stack + I_REGION, after);
+    }
+    I_STORE(recent, stack);
+    if (!mprotect(stack, page_size(), PROT_NONE)) return stack;
+    munmap(stack, I_REGION);
     return NULL;
 }
 
 // A program that waits has time to return what a burst of tasks has used.
 void i_trim_stacks(void) {
-    while (spare_count > 64) munmap(take_spare(), page_size() + EXTENT);
+    Processor *p = i_here()->processor;
+    while (p->spare_count > 64) munmap(take_spare(p), I_REGION);
 }
 
 // A spare stack has no memory below SHALLOW. A task needs several microseconds to get there,
@@ -174,24 +182,23 @@ static bool shallow(Fiber *f) {
 #else
     unsigned char used = 0;
 #endif
-    size_t page = page_size();
-    return !mincore(f->stack + page + EXTENT - SHALLOW, page, &used) && !(used & 1);
+    return !mincore(f->stack + I_REGION - SHALLOW, page_size(), &used) && !(used & 1);
 }
 
 static void release(Fiber *f) {
     if (!shallow(f)) {
-        munmap(f->stack, page_size() + EXTENT);
+        munmap(f->stack, I_REGION);
         return;
     }
-    *link_of(f->stack) = spares;
-    spares = f->stack;
-    spare_count++;
+    Processor *p = i_here()->processor;
+    here_of(f)->next = p->spares;
+    p->spares = f->stack;
+    p->spare_count++;
 }
 
-Fiber *i_fiber(void (*start)(void *), void *argument, I context) {
+static Fiber *make(Processor *p, void (*start)(void *), void *argument, I context) {
     Fiber *f = calloc(1, sizeof *f);
-    if (!f || !(f->stack = reserve())) {
-        i_drop(context);
+    if (!f || !(f->stack = reserve(p))) {
         free(f);
         return NULL;
     }
@@ -201,10 +208,11 @@ Fiber *i_fiber(void (*start)(void *), void *argument, I context) {
     f->started = nanoseconds();
 #if __has_feature(address_sanitizer)
     f->bottom = f->stack + page_size();
-    f->extent = EXTENT;
+    f->extent = (size_t) ((char *) here_of(f) - f->stack) - page_size();
 #endif
+    *here_of(f) = (Here) {0};
     // The first switch to the stack returns to 'begin'.
-    void **registers = (void **) (f->stack + page_size() + EXTENT) - SAVED;
+    void **registers = (void **) here_of(f) - SAVED;
     memset(registers, 0, SAVED * sizeof *registers);
     registers[ENTRY] = (void *) begin;
 #ifdef __x86_64__
@@ -214,11 +222,35 @@ Fiber *i_fiber(void (*start)(void *), void *argument, I context) {
     return f;
 }
 
+Fiber *i_fiber(void (*start)(void *), void *argument, I context) {
+    Fiber *f = make(i_here()->processor, start, argument, context);
+    if (!f) i_drop(context);
+    return f;
+}
+
 bool i_resume(Fiber *f) {
-    f->caller = running;
+    f->caller = RUNNING;
     switch_to(f);
-    if (f->done && f->leaving.why) i_leaving = f->leaving;
+    if (f->done && here_of(f)->leaving.why) i_leaving = here_of(f)->leaving;
     return f->done;
+}
+
+// The thread itself has no region, so it must not use anything of i until this returns.
+void i_enter(Processor *p, void (*start)(void *), void *argument) {
+    Fiber thread = {0}, *f = make(p, start, argument, i_unit);
+    if (!f) abort();
+    f->caller = p->left = &thread;
+    p->running = f;
+    here_of(f)->processor = p;
+#if __has_feature(address_sanitizer)
+    __sanitizer_start_switch_fiber(&thread.saved, f->bottom, f->extent);
+#endif
+    i_exchange(&thread.top, f->top);
+#if __has_feature(address_sanitizer)
+    __sanitizer_finish_switch_fiber(thread.saved, NULL, NULL);
+#endif
+    munmap(f->stack, I_REGION);
+    free(f);
 }
 
 void i_free_fiber(Fiber *f) {
@@ -228,20 +260,20 @@ void i_free_fiber(Fiber *f) {
 }
 
 bool i_on_stack(Fiber *fiber) {
-    for (Fiber *f = running; f; f = f->caller)
+    for (Fiber *f = RUNNING; f; f = f->caller)
         if (fiber == f) return true;
     return false;
 }
 
 // Bindings form an immutable list. A child inherits the list at the time
 // it starts. Returning from a call restores the list even on a failure.
-I i_context(void) { return running->locals ? i_keep(running->locals) : i_unit; }
+I i_context(void) { return i_keep(RUNNING->locals); }
 
 I i_p_scoped(I initial, Services *s) { return i_cell(initial); }
 
 I i_p_value_of(I key, Services *s) {
     I value = ((Cell *) key)->value;
-    for (I entry = running->locals; entry && entry != i_unit; entry = I_FIELD(entry, 2)) {
+    for (I entry = RUNNING->locals; entry != i_unit; entry = I_FIELD(entry, 2)) {
         if (I_FIELD(entry, 0) == key) {
             value = I_FIELD(entry, 1);
             break;
@@ -256,10 +288,10 @@ I i_p_run_with_value(I key, I value, I body, Services *s) {
     I entry = i_set(i_shape(0, NULL, 3, 0, NULL));
     I_FIELD(entry, 0) = key;
     I_FIELD(entry, 1) = value;
-    I_FIELD(entry, 2) = running->locals;
-    running->locals = entry;
+    I_FIELD(entry, 2) = RUNNING->locals;
+    RUNNING->locals = entry;
     I result = i_apply0(body, i_keep_services(s));
-    running->locals = i_keep(I_FIELD(entry, 2));
+    RUNNING->locals = i_keep(I_FIELD(entry, 2));
     i_drop(entry);
     return result;
 }

@@ -3,8 +3,9 @@
 
 // Memory, shapes, services, calls, patterns, and what works on values of every kind: '==', 'compare', 'hash', and 'show'.
 // Nothing here calls itself for a part of a value, so that a value can be as deep as memory allows.
-#include "i.h"
+#include "native.h"
 
+#include <pthread.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -23,11 +24,6 @@
 #endif
 
 enum { CHUNK = 1 << 20 };
-
-int64_t i_live;
-uint64_t i_allocated;
-Freed *i_freed[I_STEPS + 1];
-static char *chunk, *chunk_end;
 
 static void *check(void *memory) {
     if (I_LIKELY(memory != 0)) return memory;
@@ -60,12 +56,13 @@ Object *i_more(size_t size) {
     if (I_GIVES_BACK || step > I_STEPS) {
         o = check(malloc(size));
     } else {
-        if ((size_t) (chunk_end - chunk) < size) {
-            chunk = check(malloc(CHUNK));
-            chunk_end = chunk + CHUNK;
+        Processor *p = i_here()->processor;
+        if ((size_t) (p->chunk_end - p->chunk) < size) {
+            p->chunk = check(malloc(CHUNK));
+            p->chunk_end = p->chunk + CHUNK;
         }
-        o = (Object *) chunk;
-        chunk += size;
+        o = (Object *) p->chunk;
+        p->chunk += size;
     }
     o->room = step;
     return o;
@@ -81,12 +78,13 @@ static void give(Object *o) {
         if (cell->next) cell->next->back = cell->back;
         cell_count--;
     }
-    i_live--;
+    Processor *p = i_here()->processor;
+    p->live--;
     if (I_GIVES_BACK || o->room > I_STEPS) {
         free(o);
         return;
     }
-    Freed **list = &i_freed[o->room];
+    Freed **list = &p->freed[o->room];
     ((Freed *) o)->next = *list;
     *list = (Freed *) o;
 }
@@ -129,11 +127,26 @@ static I *parts_of(Object *o, int64_t *count) {
     }
 }
 
+bool i_is_last(Object *o) {
+    if (__atomic_load_n(&o->count, __ATOMIC_ACQUIRE) != -2) return false;
+    I_STORE(o->count, 1);
+    return true;
+}
+
+// Gives up a reference, and says whether it was the last one. What other tasks have done with a shared object happens
+// before it is freed.
+static inline bool lose(Object *o) {
+    int32_t n = I_LOAD(o->count);
+    if (n > 0) {
+        I_STORE(o->count, n - 1);
+        return n == 1;
+    }
+    return n != -1 && __atomic_fetch_add(&o->count, 1, __ATOMIC_ACQ_REL) == -2;
+}
+
 // The objects that are dead, but whose parts have not been dropped, are a list, which is linked in the place of the first
 // part of each. That part is dropped when its object comes into the list.
-static Object *dead;
-
-static void bury(Object *o) {
+static void bury(Processor *p, Object *o) {
     for (;;) {
         int64_t count;
         I *parts = parts_of(o, &count);
@@ -149,31 +162,30 @@ static void bury(Object *o) {
             return;
         }
         I first = parts[0];
-        parts[0] = (I) dead;
-        dead = o;
-        if (i_is_small(first) || i_object(first)->count <= 0 || --i_object(first)->count > 0) return;
+        parts[0] = (I) p->dead;
+        p->dead = o;
+        if (i_is_small(first) || !lose(i_object(first))) return;
         o = i_object(first);
     }
 }
 
-void i_free(I v) {
+void i_drop_last(Object *last) {
+    if (!lose(last)) return;
     // What a host object closes can free other objects. They wait in the same list.
-    static bool busy;
-    bury(i_object(v));
-    if (busy) return;
-    busy = true;
-    while (dead) {
-        Object *o = dead;
+    Processor *p = i_here()->processor;
+    bury(p, last);
+    if (p->frees) return;
+    p->frees = true;
+    while (p->dead) {
+        Object *o = p->dead;
         int64_t count;
         I *parts = parts_of(o, &count);
-        dead = (Object *) parts[0];
-        for (int64_t i = 1; i < count; i++) {
-            I part = parts[i];
-            if (!i_is_small(part) && i_object(part)->count > 0 && --i_object(part)->count == 0) bury(i_object(part));
-        }
+        p->dead = (Object *) parts[0];
+        for (int64_t i = 1; i < count; i++)
+            if (!i_is_small(parts[i]) && lose(i_object(parts[i]))) bury(p, i_object(parts[i]));
         give(o);
     }
-    busy = false;
+    p->frees = false;
 }
 
 void i_drop_cold(I value) { i_drop(value); }
@@ -190,21 +202,30 @@ I i_big(int64_t value) {
 // A few cells can lead to all the data of a program. So a walk also has to wait
 // for one new cell for each 32 objects that the last one found.
 // All i code runs on one scheduler, and this walk never calls it.
-enum { VISITED = 1 << 6, LIVE = 1 << 7 };
+// While it runs, the count of a shared object is positive as well.
+enum { SHARED = 1 << 5, VISITED = 1 << 6, LIVE = 1 << 7 };
 
 typedef struct {
     Object **items;
     size_t length, capacity;
 } Objects;
 
-static void mark(Objects *work, Object *object, uint8_t flag) {
-    if (object->flags & flag) return;
-    object->flags |= flag;
+static void append(Objects *work, Object *object) {
     if (work->length == work->capacity) {
         work->capacity = work->capacity ? work->capacity * 2 : 64;
         work->items = check(realloc(work->items, work->capacity * sizeof(Object *)));
     }
     work->items[work->length++] = object;
+}
+
+static void mark(Objects *work, Object *object, uint8_t flag) {
+    if (object->flags & flag) return;
+    object->flags |= flag;
+    if (object->count < -1) {
+        object->count = -1 - object->count;
+        object->flags |= SHARED;
+    }
+    append(work, object);
 }
 
 static void trace(Objects *objects, uint8_t flag) {
@@ -215,9 +236,9 @@ static void trace(Objects *objects, uint8_t flag) {
             I part = parts[j];
             if (!part || i_is_small(part)) continue;
             Object *o = i_object(part);
-            if (o->kind < I_ARRAY || o->kind > I_CELL || o->count < 0) continue;
-            if (flag == VISITED) o->count--;
+            if (o->kind < I_ARRAY || o->kind > I_CELL || o->count == -1) continue;
             mark(objects, o, flag);
+            if (flag == VISITED) o->count--;
         }
     }
 }
@@ -245,13 +266,17 @@ static void collect_cells(void) {
             I part = parts[j];
             if (!part || i_is_small(part)) continue;
             Object *child = i_object(part);
-            if (child->kind >= I_ARRAY && child->kind <= I_CELL && child->count >= 0) child->count++;
+            if (child->kind >= I_ARRAY && child->kind <= I_CELL && child->count != -1) child->count++;
         }
+    }
+    for (size_t i = 0; i < all.length; i++) {
+        Object *o = all.items[i];
         if (o->kind == I_CELL && !(o->flags & LIVE)) {
             o->count++;
             all.items[garbage++] = o;
         }
-        o->flags &= ~(VISITED | LIVE);
+        if (o->flags & SHARED) o->count = -1 - o->count;
+        o->flags &= ~(SHARED | VISITED | LIVE);
     }
     threshold = SIZE_MAX;
     for (size_t i = 0; i < garbage; i++) {
@@ -264,6 +289,22 @@ static void collect_cells(void) {
     size_t found = all.length;
     free(all.items);
     threshold = 256 + cell_count * 2 + found / 32;
+}
+
+void i_share(I v) {
+    if (i_is_small(v) || i_object(v)->count <= 0) return;
+    Objects work = {0};
+    i_object(v)->count = -1 - i_object(v)->count;
+    for (Object *o = i_object(v); o; o = work.length ? work.items[--work.length] : NULL) {
+        int64_t count;
+        I *parts = parts_of(o, &count);
+        for (int64_t i = 0; i < count; i++) {
+            if (!parts[i] || i_is_small(parts[i]) || i_object(parts[i])->count <= 0) continue;
+            i_object(parts[i])->count = -1 - i_object(parts[i])->count;
+            append(&work, i_object(parts[i]));
+        }
+    }
+    free(work.items);
 }
 
 I i_cell(I value) {
@@ -297,6 +338,12 @@ const Set i_unit_set = {{.count = -1, .kind = I_SET}, &i_unit_shape};
 const Set i_true_set = {{.count = -1, .kind = I_SET}, &i_true_shape};
 const Set i_false_set = {{.count = -1, .kind = I_SET}, &i_false_shape};
 
+static void keep_forever(I v) {
+    if (i_object(v)->count == -1) return;
+    I_STORE(i_object(v)->count, -1);
+    i_here()->processor->live--;
+}
+
 static uint64_t text_hash(const String *text) {
     uint64_t hash = 0xCBF29CE484222325u;
     for (int64_t i = 0; i < text->length; i++) hash = (hash ^ text->units[i]) * 0x100000001B3u;
@@ -318,7 +365,19 @@ typedef struct Label {
     struct Label *next;
 } Label;
 
+// Tasks look for labels and shapes at any time. Only what adds one needs the lock. It makes the entry first, and then the
+// place that leads to it.
+static pthread_mutex_t naming = PTHREAD_MUTEX_INITIALIZER;
+#define FIRST(place) __atomic_load_n(&(place), __ATOMIC_ACQUIRE)
+#define PREPEND(place, entry) __atomic_store_n(&(place), entry, __ATOMIC_RELEASE)
+
 static Label *labels[PLACES];
+
+static I find_label(Label *l, I text) {
+    for (; l; l = l->next)
+        if (l->text == text || text_order((String *) l->text, (String *) text) == 0) return l->text;
+    return 0;
+}
 
 // The String that stands for all labels with this text, which it takes.
 static I label_of(I text) {
@@ -337,20 +396,27 @@ static I label_of(I text) {
             low = mid + 1;
     }
     Label **place = &labels[text_hash((String *) text) % PLACES];
-    for (Label *l = *place; l; l = l->next) {
-        if (l->text == text || text_order((String *) l->text, (String *) text) == 0) {
-            i_drop(text);
-            return l->text;
+    I known = find_label(FIRST(*place), text);
+    if (!known) {
+        pthread_mutex_lock(&naming);
+        known = find_label(*place, text);
+        if (!known) {
+            // Other tasks can count the references to a shared string at this moment.
+            if (I_LOAD(i_object(text)->count) < -1) {
+                I copy = i_append(i_string(0), ((String *) text)->units, ((String *) text)->length);
+                i_drop(text);
+                text = copy;
+            }
+            keep_forever(text);
+            Label *label = check(malloc(sizeof(Label)));
+            *label = (Label) {text, *place};
+            PREPEND(*place, label);
         }
+        pthread_mutex_unlock(&naming);
+        if (!known) return text;
     }
-    if (i_object(text)->count > 0) {
-        i_object(text)->count = -1;
-        i_live--;
-    }
-    Label *label = check(malloc(sizeof(Label)));
-    *label = (Label) {text, *place};
-    *place = label;
-    return text;
+    i_drop(text);
+    return known;
 }
 
 static Shape *shapes[PLACES];
@@ -367,6 +433,42 @@ static int compare_shape(const Shape *a, int32_t constructor, int32_t positions,
         if (n) return n;
     }
     return 0;
+}
+
+static Shape *find_shape(Shape *s, int32_t constructor, int32_t positions, int32_t count, const I *label) {
+    for (; s; s = s->next)
+        if (s->constructor == constructor && s->positions == positions && s->count == positions + count &&
+            (count == 0 || memcmp(s->labels, label, sizeof(I) * (size_t) count) == 0))
+            return s;
+    return NULL;
+}
+
+// Makes a shape that no table has. 'known' is one of the program with the same constructor, or NULL.
+static Shape *make_shape(const Shape *known, int32_t constructor, const char *name, int32_t positions, int32_t count,
+                         const I *label) {
+    // A C function can supply the name of a constructor.
+    for (int i = 0; constructor && !known && i < PLACES; i++)
+        for (Shape *s = shapes[i]; s && !known; s = s->next)
+            if (s->constructor == constructor) known = s;
+    if (known && *I_LOAD(known->name)) name = I_LOAD(known->name);
+    size_t size = sizeof(I) * (size_t) count;
+    Shape *shape = check(calloc(1, sizeof(Shape) + size));
+    I *copy = (I *) (shape + 1);
+    if (count) memcpy(copy, label, size);
+    *shape = (Shape) {
+        .constructor = constructor,
+        .positions = positions,
+        .count = positions + count,
+        .labels = copy,
+        .name = constructor && name ? name : "",
+        .source = known ? known->source : 0,
+    };
+    if (shape->count == 0) {
+        Set *empty = check(calloc(1, sizeof(Set)));
+        *empty = (Set) {{.count = -1, .kind = I_SET}, shape};
+        shape->empty = (I) empty;
+    }
+    return shape;
 }
 
 // The shape with these keys. 'label' has what 'label_of' gives.
@@ -389,37 +491,18 @@ static const Shape *shape_of(int32_t constructor, const char *name, int32_t posi
     uint64_t hash = (uint64_t) constructor * 31 + (uint64_t) positions;
     for (int32_t i = 0; i < count; i++) hash = (hash ^ label[i]) * 0x9E3779B97F4A7C15u;
     Shape **place = &shapes[(hash ^ hash >> 32) % PLACES];
-    size_t size = sizeof(I) * (size_t) count;
-    for (Shape *s = *place; s; s = s->next)
-        if (s->constructor == constructor && s->positions == positions && s->count == positions + count &&
-            (count == 0 || memcmp(s->labels, label, size) == 0)) {
-            if (constructor && name && !*s->name) s->name = name;
-            return s;
+    Shape *shape = find_shape(FIRST(*place), constructor, positions, count, label);
+    if (!shape) {
+        pthread_mutex_lock(&naming);
+        shape = find_shape(*place, constructor, positions, count, label);
+        if (!shape) {
+            shape = make_shape(known, constructor, name, positions, count, label);
+            shape->next = *place;
+            PREPEND(*place, shape);
         }
-
-    // A C function can supply the name of a constructor.
-    for (int i = 0; constructor && !known && i < PLACES; i++)
-        for (Shape *s = shapes[i]; s && !known; s = s->next)
-            if (s->constructor == constructor) known = s;
-    if (known && *known->name) name = known->name;
-    Shape *shape = check(calloc(1, sizeof(Shape) + size));
-    I *copy = (I *) (shape + 1);
-    if (count) memcpy(copy, label, size);
-    *shape = (Shape) {
-        .constructor = constructor,
-        .positions = positions,
-        .count = positions + count,
-        .labels = copy,
-        .name = constructor && name ? name : "",
-        .source = known ? known->source : 0,
-        .next = *place,
-    };
-    if (shape->count == 0) {
-        Set *empty = check(calloc(1, sizeof(Set)));
-        *empty = (Set) {{.count = -1, .kind = I_SET}, shape};
-        shape->empty = (I) empty;
+        pthread_mutex_unlock(&naming);
     }
-    *place = shape;
+    if (constructor && name && !*I_LOAD(shape->name)) I_STORE(shape->name, name);
     return shape;
 }
 
@@ -436,8 +519,9 @@ const Shape *i_shape(int32_t constructor, const char *name, int32_t positions, i
 static const Shape *shape_of_positions(int64_t count) {
     static const Shape *known[16];
     if (count >= 16) return shape_of(0, NULL, (int32_t) count, 0, NULL);
-    if (!known[count]) known[count] = shape_of(0, NULL, (int32_t) count, 0, NULL);
-    return known[count];
+    const Shape *shape = FIRST(known[count]);
+    if (!shape) PREPEND(known[count], shape = shape_of(0, NULL, (int32_t) count, 0, NULL));
+    return shape;
 }
 
 // ---- Services ----
@@ -450,18 +534,21 @@ Services *i_writable(Services *s, int count) {
     return copy;
 }
 
+// The '#Fail' of a failure of type 'Never' [4.6]. Its 'raise' is never called, because there is no value to raise.
+static I no_failure;
+
+static void make_no_failure(void) {
+    I raise = i_text("raise");
+    no_failure = i_set(i_shape(6, "#Fail", 0, 1, &raise));
+    I_FIELD(no_failure, 0) = i_unit;
+    keep_forever(no_failure);
+}
+
 I i_missing(bool failure) {
     if (!failure) return i_panic("A required service is missing.");
-    // The '#Fail' of a failure of type 'Never' [4.6]. Its 'raise' is never called, because there is no value to raise.
-    static I none;
-    if (!none) {
-        I raise = i_text("raise");
-        none = i_set(i_shape(6, "#Fail", 0, 1, &raise));
-        I_FIELD(none, 0) = i_unit;
-        i_object(none)->count = -1;
-        i_live--;
-    }
-    return none;
+    static pthread_once_t once = PTHREAD_ONCE_INIT;
+    pthread_once(&once, make_no_failure);
+    return no_failure;
 }
 
 // ---- Calls ----
@@ -493,15 +580,13 @@ I i_p_bound(I function, Services *services) {
 
 // ---- Leaving ----
 
-Leaving i_leaving;
-
 I i_panic_text(I message) {
     // A panic can be observed by several tasks. Give it one identity even
     // when unwinding adds different call sites for each observer.
     static uint64_t serial;
     I panic = i_array(1, 4);
     I_ITEM(panic, 0) = message;
-    i_leaving = (Leaving) {I_PANICS, ++serial, panic};
+    i_leaving = (Leaving) {I_PANICS, __atomic_add_fetch(&serial, 1, __ATOMIC_RELAXED), panic};
     return 0;
 }
 
@@ -598,19 +683,16 @@ bool i_take(Plan *plan, I set, I *values) {
         if (plan->further & 2) values[n] = i_unit;
         return true;
     }
-    // What was used last comes first.
-    Arrangement **place = (Arrangement **) &plan->known, *a = *place;
-    while (a && a->given != given) {
-        place = &a->next;
-        a = *place;
-    }
-    if (a)
-        *place = a->next;
-    else
+    // Two tasks can add the same arrangement at once. Then one of them is never found.
+    Arrangement *first = FIRST(plan->known), *a = first;
+    while (a && a->given != given) a = a->next;
+    if (!a) {
         a = arrange(plan, given);
-    a->next = plan->known;
-    plan->known = a;
-
+        a->next = first;
+        while (!__atomic_compare_exchange_n(&plan->known, (void **) &a->next, a, true, __ATOMIC_RELEASE,
+                                            __ATOMIC_RELAXED)) {
+        }
+    }
     if (!a->taken) return false;
     int32_t count = plan->shape->count;
     for (int32_t i = 0; i < count; i++) values[i] = a->places[i] < 0 ? 0 : i_keep(I_FIELD(set, a->places[i]));
@@ -1084,8 +1166,6 @@ char **i_argv;
 // 'scheduler.c' runs the program as a task, together with those that it starts.
 I i_main_task(I (*start)(void));
 
-I i_p_utf8_encode(I text, Services *s);
-
 void i_report(I panic) {
     Array *lines = (Array *) panic;
     for (int64_t i = 0; i < lines->length; ++i) {
@@ -1097,11 +1177,20 @@ void i_report(I panic) {
     }
 }
 
-int i_run(int argc, char **argv, I (*start)(void), I *globals, int count) {
-    i_argc = argc;
-    i_argv = argv;
+Processor i_processors[1];
+
+int64_t i_live(void) { return i_processors[0].live; }
+
+typedef struct {
+    I (*start)(void);
+    I *globals;
+    int count, status;
+} Run;
+
+static void run(void *argument) {
+    Run *r = argument;
     int status = 0;
-    I result = i_main_task(start);
+    I result = i_main_task(r->start);
     if (result) {
         if (i_is_small(result) || i_is(result, I_INTEGER)) status = (int) i_to_int(result);
         i_drop(result);
@@ -1113,13 +1202,20 @@ int i_run(int argc, char **argv, I (*start)(void), I *globals, int count) {
             fputs("Unhandled error: The program was left without a result.\n", stderr);
         if (i_leaving.value) i_drop(i_leaving.value);
     }
-    for (int i = count - 1; i >= 0; i--)
-        if (globals[i]) i_drop(globals[i]);
+    i_clear(r->globals, r->count);
     collect_cells();
     const char *leaks = getenv("I_LEAKS");
     if (leaks && strcmp(leaks, "1") == 0) {
-        fprintf(stderr, "leaks: %lld\n", (long long) i_live);
-        if (i_live) status = 99;
+        fprintf(stderr, "leaks: %lld\n", (long long) i_live());
+        if (i_live()) status = 99;
     }
-    return status;
+    r->status = status;
+}
+
+int i_run(int argc, char **argv, I (*start)(void), I *globals, int count) {
+    i_argc = argc;
+    i_argv = argv;
+    Run r = {start, globals, count, 0};
+    i_enter(i_processors, run, &r);
+    return r.status;
 }

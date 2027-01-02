@@ -4,6 +4,7 @@
 #include <errno.h>
 #include <locale.h>
 #include <math.h>
+#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -12,13 +13,17 @@
 #include <xlocale.h>
 #endif
 
+static locale_t locale;
+
+static void find_locale(void) {
+    locale = newlocale(LC_CTYPE_MASK, "C.UTF-8", NULL);
+    if (!locale) locale = newlocale(LC_CTYPE_MASK, "en_US.UTF-8", NULL);
+    if (!locale) locale = newlocale(LC_CTYPE_MASK, "C", NULL);
+}
+
 static locale_t unicode(void) {
-    static locale_t locale;
-    if (!locale) {
-        locale = newlocale(LC_CTYPE_MASK, "C.UTF-8", NULL);
-        if (!locale) locale = newlocale(LC_CTYPE_MASK, "en_US.UTF-8", NULL);
-        if (!locale) locale = newlocale(LC_CTYPE_MASK, "C", NULL);
-    }
+    static pthread_once_t once = PTHREAD_ONCE_INIT;
+    pthread_once(&once, find_locale);
     return locale;
 }
 

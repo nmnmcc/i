@@ -24,6 +24,7 @@ I i_read_stream(FILE *stream);
 
 typedef struct Fiber Fiber;
 I i_context(void);
+void i_enter(Processor *processor, void (*start)(void *), void *argument); // runs it on a stack of i
 Fiber *i_fiber(void (*start)(void *), void *argument, I context);
 void i_suspend(void);
 bool i_resume(Fiber *fiber);

@@ -154,5 +154,5 @@ I i_p_rotation(I count, Services *s) {
     static uint64_t turn;
     uint64_t length = (uint64_t) i_to_int(count);
     i_drop(count);
-    return i_int((int64_t) (turn++ % length));
+    return i_int((int64_t) (__atomic_fetch_add(&turn, 1, __ATOMIC_RELAXED) % length));
 }

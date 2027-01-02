@@ -57,6 +57,20 @@ The runtime reuses storage when a value has a single owner. Releasing a tree use
 A separate pass handles cycles through mutable cells. `I_LEAKS=1` reports the count of live i objects on exit
 and changes the exit status to 99 if any remain. It does not count independent allocations by C libraries.
 
+An object has one of two kinds of counts. As long as only one task can reach it, its count is positive, and ordinary
+instructions change it. `i_share` gives a value, and all that it refers to, a negative count, which several threads can
+change at the same time with atomic instructions. If the last reference to a shared object is about to change it, the
+object belongs to one task again. An atomic count for every object is simpler, but on an M5 Pro it makes new records 20%
+and map inserts 11% slower. At the moment, all tasks run on one processor, and nothing in the runtime calls `i_share` yet.
+
+What a running function needs most is reached from the address of its stack. Each stack is in a region whose address is a
+multiple of its size. The end of the region has a `Here`, with the reason why functions are being left and the
+`Processor` that runs the task: its free lists, its spare stacks and the task itself. A thread-local variable would do
+on one thread. But C can keep the address of one while a task waits, and the task can go on in another thread. Code that
+uses values of i must therefore run on such a stack, and not in a thread that C has started.
+
+The tables of labels and shapes, and what a pattern has found out about shapes, only grow. Reading them needs no lock.
+
 ## Calling a function
 
 The compiler places known arguments in declaration order. A direct entry can take up to four values in
