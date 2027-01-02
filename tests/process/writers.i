@@ -44,7 +44,9 @@ main = () {
 				// The database is read while another one writes.
 				print(show(tasks.timeout(time.milliseconds(200), () { sql.first(schemas.int, "select count(*) from log") })))
 				// Each writer starts the next one when it is about to come itself, and that one waits a while first. So
-				// they come in order also on a busy computer, where a task can start late.
+				// they come in order also on a busy computer, where a task can start late. Seven find a connection and
+				// wait for their turn to write. The others wait for a connection, and those that get one at the same
+				// time come to write in any order.
 				write = (n : Int) -> () {
 					next = tasks.start(() {
 						@if(n < 19, {
@@ -58,7 +60,9 @@ main = () {
 				write(0)
 				holder.join()
 			})
-			print(show(sql.all(schemas.int, "select n from log order by rowid")))
+			written = sql.all(schemas.int, "select n from log order by rowid")
+			print(show(arrays.take(written, 7)))
+			print(show(arrays.sort(written) == arrays.range(0, 20)))
 		})
 	})
 	print(show(outcome))

@@ -143,8 +143,7 @@ with TemporaryDirectory() as folder:
     check("interrupt", "cleaned up\n", status=130)
     check("fifo", "arrays.of(1, 2, 3, 4, 0)\n")
     check("database", "#Some(100)\n#None()\n#Some(100)\n#Ok(())\nrefused\n")
-    order = ", ".join(map(str, range(20)))
-    check("writers", f"#Some(#Some(0))\narrays.of({order})\n#Ok(())\n")
+    check("writers", "#Some(#Some(0))\narrays.of(0, 1, 2, 3, 4, 5, 6)\n#True()\n#Ok(())\n")
     for count in "1", "2", "4", "16":
         check("processors", "(440842, 2000)\n64000\n3996000\n4498500\n#True()\n#True()\n", I_PROCESSORS=count)
     check("many", "4999950000\n")
