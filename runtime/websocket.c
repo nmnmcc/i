@@ -172,13 +172,11 @@ bool ws_input(Stream *s) {
 
 enum Method { SEND, RECEIVE, IS_OPEN, CLOSE, CLOSED };
 
-static I operate(I self, I args, I b, I c, I d, Services *services, Sites sites) {
-    I_LOCKED;
-    Stream *s = ((Host *) I_CAPTURED(self, 0))->pointer;
-    if (s) ++s->uses;
-    bool open = s && !s->closed && !s->closing && !s->ended;
+static I operate(Stream *s, enum Method method, I args) {
+    I_HOLDS(s->lock);
+    bool open = !s->closed && !s->closing && !s->ended;
     I result = i_unit;
-    switch (i_to_int(I_CAPTURED(self, 1))) {
+    switch (method) {
     case SEND:
         if (open) {
             I part = I_FIELD(args, 0);
@@ -189,10 +187,9 @@ static I operate(I self, I args, I b, I c, I d, Services *services, Sites sites)
         }
         break;
     case RECEIVE:
-        if (s)
-            while (!s->first && !s->closing && !s->closed && !s->ended)
-                if (!wait_for(s)) break;
-        result = i_leaving.why ? 0 : i_optional(s ? http_next(s) : 0);
+        while (!s->first && !s->closing && !s->closed && !s->ended)
+            if (!wait_for(s)) break;
+        result = i_leaving.why ? 0 : i_optional(http_next(s));
         break;
     case IS_OPEN:
         result = i_bool(open);
@@ -206,10 +203,14 @@ static I operate(I self, I args, I b, I c, I d, Services *services, Sites sites)
         }
         break;
     case CLOSED:
-        result = i_optional(s && s->goodbye ? i_keep(i_shared(s->goodbye)) : 0);
+        result = i_optional(s->goodbye ? i_keep(i_shared(s->goodbye)) : 0);
         break;
     }
-    if (s) http_release(s);
+    return result;
+}
+
+static I operation(I self, I args, I b, I c, I d, Services *services, Sites sites) {
+    I result = operate(((Host *) I_CAPTURED(self, 0))->pointer, (enum Method) i_to_int(I_CAPTURED(self, 1)), args);
     i_drop(args);
     i_drop(self);
     i_drop_services(services);
@@ -217,14 +218,13 @@ static I operate(I self, I args, I b, I c, I d, Services *services, Sites sites)
 }
 
 I i_p_http_wrap(I raw, I limit, Services *services) {
-    I_LOCKED;
     Stream *s = http_handle(raw) ? ((Host *) raw)->pointer : NULL;
     I result;
     if (!s || !s->websocket)
         result = i_panic("http.from_websocket: expected a WebSocket.");
     else {
         s->limit = i_to_int(limit);
-        static const Code code = {NULL, operate, -1, 2, "WebSocket"};
+        static const Code code = {NULL, operation, -1, 2, "WebSocket"};
         result = i_set(i_shape(0, NULL, 5, 0, NULL));
         for (int k = 0; k < 5; k++) {
             I fn = i_function(&code);

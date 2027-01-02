@@ -116,11 +116,14 @@ time cannot disturb each other, and a `State` or a queue is the only place where
 tasks do that do not wait for each other can happen in any order, as in Go and ZIO. The tasks of a virtual clock are the
 exception. They run one at a time, so that a test does the same each time.
 
-**One lock guards the scheduler, the queues, and the connections.** i code runs without it. What has the lock can read and
-change all of them as if there were one processor, and a task that waits gives the lock up, so the rules for code in C
-are the same as with one thread. Tasks that do little else than start, end, or pass values do not become faster
-with more processors, and the scheduler uses few processors for them. Decided against, until a program needs it: a queue
-of tasks for each processor, and a lock for each queue, as in Go.
+**Each processor has a queue of tasks, and what tasks share has a lock of its own.** A processor without tasks takes half of
+those of another one, as in Go. Each queue, each group of tasks, and each connection to a server has a lock, and a task
+that waits gives it up until it goes on, so the rules for code in C are the same as with one thread. Everything else in C
+has one common lock, because it is rarely in use by several tasks at a time. The first version had only that one, and it
+was simpler, but a server got slower with more processors: it answered 40,000 requests a second with one processor and
+30,000 with eight, and now it answers about 100,000 with eight. Decided against: a processor that looks for
+work without a pause, as in Go. It hands single tasks over sooner, but takes time from the other programs of the
+computer.
 
 **An object is counted atomically only once several tasks can reach it.** An atomic count for every object is simpler, but
 makes new records 20% and map inserts 11% slower. A value becomes shared, with all that it refers to, when it is given to

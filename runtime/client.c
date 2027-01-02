@@ -90,6 +90,7 @@ static Idle *borrow(Client *client, Url *url, bool upgrade, const char **problem
     entry->h2 = url->h2;
     entry->expires = now + 120000;
     Connection *c = &entry->connection;
+    c->lock = &i_common;
     i_tcp_init(&c->tcp, fd);
     if (url->tls && !i_tls_start(&c->tcp, client->tls, url->host, !upgrade))
         *problem = i_tls_error();

@@ -107,7 +107,6 @@ I i_p_launch(I body, I cancelled, I failure, I adopt, Services *s) {
     Background *work = calloc(1, sizeof *work);
     if (!work) abort();
     I ref = i_host(work, dispose);
-    work->task.running = true;
     work->world = i_world();
     work->body = i_shared(body);
     work->cancelled = i_shared(cancelled);
@@ -121,7 +120,7 @@ I i_p_launch(I body, I cancelled, I failure, I adopt, Services *s) {
     }
     bool stopped = work->task.cancelled;
     work->services = i_copy_services(s);
-    i_start_task(&work->task, begin, work);
+    i_start_task(&work->task, begin, work, NULL);
     work->task.hold = ref;
     if (stopped) i_cancel(&work->task);
     return i_pair(callback(ref, AWAIT), callback(ref, CANCEL));

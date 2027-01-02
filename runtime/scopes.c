@@ -79,7 +79,7 @@ I i_p_protect(I body, I cleanup, Services *s) {
 I i_p_pass_on(I defer, I cleanup, Services *s) { return i_apply1(defer, cleanup, i_keep_services(s)); }
 
 static void clean_freely(I fn, Services *s, Leaving *reason) {
-    int held = i_let_go();
+    Held held = i_let_go();
     clean(fn, s, reason);
     i_take_back(held);
 }
@@ -124,7 +124,7 @@ static void release(Step *step) {
         ((Host *) step->ref)->pointer = NULL;
         i_drop(step->ref);
     }
-    if (step->broken) I_STORE(step->owner->broken, step->owner->broken - 1);
+    if (step->broken) i_mend(step->owner);
     free(step);
 }
 

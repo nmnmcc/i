@@ -34,8 +34,16 @@ typedef struct Chunk {
     I value;
 } Chunk;
 
+// The lock of a connection to a server, its streams, and what i code has of them. The last of these frees it.
+typedef struct {
+    Lock lock;
+    int uses;
+} Guard;
+
 struct Stream {
     Stream *next;
+    Guard *guard;
+    Lock *lock;
     Connection *connection;
     int32_t id;
     Task task;
@@ -44,7 +52,6 @@ struct Stream {
     I ref, method, url, headers, trailers, producer;
     Leaving failure;
     int status, coding;
-    unsigned uses;
     bool started, received, complete, broken, ended, head, streaming, events;
     bool websocket, closing, closed, masked;
     I goodbye;
@@ -62,7 +69,10 @@ struct Stream {
     char *authority, *path, *scheme;
 };
 
+// The connections of a client have the lock that everything has which has no other.
 struct Connection {
+    Guard *guard;
+    Lock *lock;
     Tcp tcp;
     HttpServer *server;
     Connection *next, **previous;
@@ -80,9 +90,12 @@ struct Connection {
     int64_t deadline;
 };
 
+// A task that has the lock can take that of a connection, but not the other way round.
 struct HttpServer {
+    Lock lock;
     int fd;
-    int64_t max_connections, concurrency, connections, handling, quiet;
+    int64_t max_connections, concurrency, connections, quiet;
+    int64_t handling, queued; // how many requests are answered, and how many wait for that
     SSL_CTX *tls;
     Task listener, *owner;
     I answer;
@@ -138,7 +151,6 @@ void http_done(Stream *s);
 bool http_flush(Stream *s, bool all);
 bool http_write(Stream *s, const void *bytes, size_t size, bool last, I trailers);
 void http_dispose(Stream *s);
-void http_release(Stream *s);
 void http_clear(Connection *c);
 bool http_redirect(Stream *s, Url *url, Url *next);
 I http_exchange(Connection *c, Stream *s, I action, I payload, bool upgrade, I failed, Services *services, Url *url,

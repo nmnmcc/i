@@ -126,6 +126,7 @@ bin/runtime/regex.o: bin/libpcre2-16.a
 bin/runtime/regex.o: CPPFLAGS += -Ibin/pcre2/src
 
 bin/runtime/tcp.o bin/runtime/tls.o: runtime/tcp.h
+bin/runtime/events.o bin/runtime/scheduler.o: runtime/events.h
 bin/runtime/client.o bin/runtime/http.o bin/runtime/http1.o bin/runtime/http2.o bin/runtime/websocket.o: runtime/http.h runtime/tcp.h
 bin/runtime/%.o: runtime/%.c runtime/i.h runtime/native.h runtime/tasks.h
 	@mkdir -p $(@D)

@@ -104,13 +104,20 @@ A processor is a thread that takes a ready task, runs it until it waits, and tak
 and starts more when tasks that take some time are ready and no processor is free. No more of them work at a time than
 the computer has, or than `I_PROCESSORS` says.
 
-One [lock](scheduler.c) guards all that processors share. `i_lock` and `I_LOCKED` take it, and a task that waits gives it
-up until it goes on. So for code that has the lock, nothing changes between two waits. A C function of the runtime that
-keeps a state takes it at its start, and calls i code in `I_FREELY`. i code runs without the lock.
+Each processor has a [queue](scheduler.c) of the tasks that are ready. A task that starts or wakes goes to the queue of the
+processor that does it. A processor whose queue is empty takes half of those of another one, and sleeps if there are none.
+One that has more tasks than it runs wakes one that sleeps, and that one wakes the next. While tasks wait in a queue, a
+thread asks the processors every millisecond to let the next one run.
 
-If all processors are busy and more tasks are ready, a thread asks the processors every millisecond to let the next task
-run. It also measures how long the tasks run and how long processors wait for the lock, and so finds out whether another
-processor would help. Very short tasks end sooner on few processors.
+What tasks share has a [lock](locks.c). `I_HOLDS` takes one until the end of its block, and a task that waits gives it up
+until it goes on. So for code that has the lock, nothing changes between two waits. Queues, groups of tasks, and the
+connections to a server have their own. All other C functions of the runtime that keep a state share one, which `i_lock`
+and `I_LOCKED` take. They take it at their start, and call i code in `I_FREELY`, which runs without a lock. A task can take
+a second lock for a few steps, but it cannot wait with two.
+
+A lock is an integer that says whether it is free. A processor that finds it taken tries again for a few microseconds, and
+then sleeps. It is calm while it sleeps, as it is when it waits for work or for a C function: it does not touch a value of
+i. To look for cells that only refer to each other, a processor waits until all others are calm.
 
 A C function that waits for something outside of i can do so in `I_BLOCKING`. Another processor then takes the place of its
 own. The function must not use values of i meanwhile.
@@ -126,8 +133,9 @@ its place and wakes the successor.
 The scheduler waits for nonblocking sockets and timers. The PostgreSQL and MySQL clients use this same
 interface while waiting for data. One idle processor waits for all. [The list of descriptors](events.c) is kept by
 the system, with `epoll` on Linux and `kqueue` on macOS, so an open connection on which nothing happens costs no time.
-A task asks for the next event of a descriptor whenever it waits for one, because the system forgets a descriptor that
-is closed, and C libraries close theirs without a word. What the system cannot watch, such as a file, is looked at
+The connections of the runtime itself are in the list until it closes them. For other descriptors, a task asks for the next
+event whenever it waits for one, because the system forgets a descriptor that is closed, and C libraries close theirs
+without a word. What the system cannot watch, such as a file, is looked at
 every 10 ms. While tasks are ready, a processor looks for events after 64 tasks, or after a millisecond.
 Synchronous foreign code keeps its processor until it returns.
 
@@ -136,8 +144,10 @@ headers, and looks whether the client is still there only when an answer takes l
 
 Each clock keeps a min-heap of deadlines. The earliest deadline comes first and the oldest wait wins a
 tie. A task stores its position so cancellation and I/O can remove its timer without searching the heap.
-A virtual clock advances when all tasks in its world are waiting. If nothing can wake any task, the
-scheduler reports a deadlock and runs the cleanups.
+A virtual clock advances when all tasks in its world are waiting. These run one at a time. Each keeps its turn until it
+waits, so that a test does the same on a slow computer. After 100 ms of the time of its processor, it loses its turn
+anyway, because it can be waiting for another one without saying so. If nothing can wake any task, the scheduler reports
+a deadlock and runs the cleanups.
 
 The first blocking wait opens a pipe for interrupts. The scheduler watches its read end alongside the
 program's descriptors. The signal handler sets a flag and writes a byte without blocking. This also wakes

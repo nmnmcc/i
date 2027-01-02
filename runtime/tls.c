@@ -152,6 +152,7 @@ void i_tcp_close(Tcp *tcp) {
         SSL_free(tcp->tls);
         tcp->tls = NULL;
     }
+    i_end_watch(tcp->fd);
     close(tcp->fd);
     tcp->fd = -1;
 }

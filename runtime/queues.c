@@ -5,6 +5,8 @@
 #include <string.h>
 
 typedef struct {
+    Lock lock;
+
     enum { WAIT, SLIDE, DROP } surplus;
 
     size_t limit, size, capacity, start;
@@ -16,7 +18,7 @@ typedef struct {
 
 static I pop(Queue *q) {
     I result = q->items[q->start];
-    q->start = (q->start + 1) % q->capacity;
+    if (++q->start == q->capacity) q->start = 0;
     q->size--;
     return result;
 }
@@ -40,7 +42,8 @@ static void push(Queue *q, I item) {
         q->start = 0;
         q->capacity = capacity;
     }
-    q->items[(q->start + q->size++) % q->capacity] = item;
+    size_t end = q->start + q->size++;
+    q->items[end < q->capacity ? end : end - q->capacity] = item;
 }
 
 // Choose an option only at the point where it can commit its first queue operation.
@@ -51,7 +54,8 @@ static bool choose(void) {
     I fn = i_move(&i_current->choice);
     I result = i_apply0(i_keep(fn), NULL);
     if (result) i_drop(result);
-    return result != 0;
+    // Another option can have been first at another queue.
+    return result && i_continue();
 }
 
 // A waiter that nobody has served still owns its place until it runs. Pass the turn to the next one on both completion and
@@ -120,27 +124,32 @@ left:
 static Queue *queue_of(I self) { return ((Host *) I_CAPTURED(self, 0))->pointer; }
 
 static I offering(I self, I item, I b, I c, I d, Services *s, Sites sites) {
-    I_LOCKED;
-    I result = offer(queue_of(self), item);
+    Queue *q = queue_of(self);
+    i_hold(&q->lock);
+    I result = offer(q, item);
+    i_let();
     i_drop(self);
     i_drop_services(s);
     return result;
 }
 
 static I taking(I self, I a, I b, I c, I d, Services *s, Sites sites) {
-    I_LOCKED;
-    I result = take(queue_of(self));
+    Queue *q = queue_of(self);
+    i_hold(&q->lock);
+    I result = take(q);
+    i_let();
     i_drop(self);
     i_drop_services(s);
     return result;
 }
 
 static I closing(I self, I a, I b, I c, I d, Services *s, Sites sites) {
-    I_LOCKED;
     Queue *q = queue_of(self);
+    i_hold(&q->lock);
     q->closed = true;
     ready(q);
     i_notify(&q->writers, true);
+    i_let();
     i_drop(self);
     i_drop_services(s);
     return i_unit;

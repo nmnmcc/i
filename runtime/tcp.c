@@ -172,5 +172,6 @@ int i_connect(const char *host, int port, int ms) {
 void i_tcp_init(Tcp *tcp, int fd) {
     int one = 1;
     setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof one);
+    i_keep_watch(fd);
     *tcp = (Tcp) {.fd = fd, .read_event = POLLIN, .write_event = POLLOUT};
 }

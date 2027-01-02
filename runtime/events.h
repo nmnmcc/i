@@ -12,11 +12,15 @@ typedef struct {
     int fd;
     uint32_t serial;
     short events; // those of 'poll'
+    short ended;  // those that hold from now on, because the connection has ended
 } Event;
 
 // Reports the next time that one of the events holds, with this serial number, and then no more. It replaces what was
 // watched on the descriptor before. False if the system cannot watch it, such as a file.
 bool i_events_watch(int fd, short events, uint32_t serial);
+
+// Reports each time that one can read or write again, with this serial number, until the descriptor is closed.
+bool i_events_keep(int fd, uint32_t serial);
 
 // Waits for so many milliseconds, or without an end if it is less than 0, and returns the number of events. Other threads
 // can watch further descriptors meanwhile.

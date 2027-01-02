@@ -35,6 +35,7 @@
 	a_cleanup_is_not_cancelled,
 	a_task_does_not_see_what_another_one_set,
 	a_task_sees_what_was_set_when_it_was_made,
+	a_task_of_a_virtual_clock_has_its_turn_until_it_waits,
 )
 
 // A service of the caller is inherited when a task starts. Changing it inside a call is local to the call.
@@ -281,4 +282,17 @@ a_task_sees_what_was_set_when_it_was_made = () {
 		testing.check(found.1, "The task did not see the mark.")
 		testing.check(not(is_marked()), "The mark stayed after 'marked' had returned.")
 	})
+}
+
+// Real time passes while the first task computes, which must not change the order.
+a_task_of_a_virtual_clock_has_its_turn_until_it_waits = () {
+	slow : (Int) -> Int = (n) { @if(n < 2, n, slow(n - 1) + slow(n - 2)) }
+	(_, names) = states.run(arrays.of[String](), () <- (ended : Ended) {
+		note = (name : String) { ended.update((names) { arrays.append(names, arrays.of(name)) }) }
+		tasks.both(() {
+			_ = slow(28)
+			note("first")
+		}, () { note("second") })
+	})
+	testing.equal(names, arrays.of("first", "second"))
 }

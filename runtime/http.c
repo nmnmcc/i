@@ -42,11 +42,17 @@ void print_to(Wire *w, const char *format, ...) {
     w->end += (size_t) size;
 }
 
-// A connection owns its streams. Callbacks can outlive a stream. Clearing the
-// handle makes those callbacks safe even when the connection no longer exists.
+// A connection owns its streams, and callbacks can outlive it. They keep the handle, and it keeps the stream, which then
+// has no connection any more.
 static void response(void *arg);
 
-static void handle(void *p) {}
+// i code can have the handle of a stream longer than its connection has the stream.
+static void leave_guard(Guard *guard) {
+    if (!guard || __atomic_sub_fetch(&guard->uses, 1, __ATOMIC_ACQ_REL)) return;
+    free(guard);
+}
+
+static void handle(void *stream);
 
 bool http_handle(I value) { return i_is(value, I_HOST) && ((Host *) value)->close == handle; }
 
@@ -54,8 +60,10 @@ Stream *http_stream(Connection *c, int32_t id) {
     Stream *s = calloc(1, sizeof *s);
     if (!s) abort();
     s->id = id;
-    s->uses = 1;
     s->connection = c;
+    s->lock = c->lock;
+    s->guard = c->guard;
+    if (s->guard) __atomic_fetch_add(&s->guard->uses, 1, __ATOMIC_RELAXED);
     s->ref = i_shared(i_host(s, handle));
     s->next = c->streams;
     c->streams = s;
@@ -72,7 +80,7 @@ void http_begin(Stream *s) {
     if (is_server(s->connection)) {
         s->started = true;
         s->started_at = i_ticks();
-        i_start_task(&s->task, response, s);
+        i_start_task(&s->task, response, s, NULL);
     }
     signal_stream(s);
 }
@@ -118,19 +126,15 @@ I http_next(Stream *s) {
 }
 
 void http_dispose(Stream *s) {
-    ((Host *) s->ref)->pointer = NULL;
     s->connection = NULL;
     s->broken = true;
     s->closed = true;
     signal_stream(s);
-    http_release(s);
+    i_drop(s->ref);
 }
 
-// A task can still be using a reader or writer when its owner finishes.
-// Wake it on close, keeping only the stream alive until the call returns.
-void http_release(Stream *s) {
-    if (--s->uses) return;
-    i_drop(s->ref);
+static void handle(void *stream) {
+    Stream *s = stream;
     if (s->method) i_drop(s->method);
     if (s->url) i_drop(s->url);
     if (s->goodbye) i_drop(s->goodbye);
@@ -148,6 +152,7 @@ void http_release(Stream *s) {
     free(s->scheme);
     clear_wire(&s->fragments);
     clear_wire(&s->pending);
+    leave_guard(s->guard);
     free(s);
 }
 
@@ -245,14 +250,12 @@ static I consume(Stream *s, I action) {
 
 enum Operation { READ, TRAILERS_OF, WRITE };
 
-static I operation(I self, I args, I b, I c, I d, Services *services, Sites sites) {
-    I_LOCKED;
-    Stream *s = ((Host *) I_CAPTURED(self, 0))->pointer;
-    if (s) ++s->uses;
-    int op = (int) i_to_int(I_CAPTURED(self, 1));
+static I operate(Stream *s, enum Operation op, I args) {
+    I_HOLDS(s->lock);
     I result = i_unit;
+    bool gone = !s->connection || s->ended;
     if (op == WRITE) {
-        if (!s || s->ended)
+        if (gone)
             result = i_panic("server.serve: the response has ended.");
         else {
             Bytes *bytes = (Bytes *) I_FIELD(args, 0);
@@ -261,13 +264,18 @@ static I operation(I self, I args, I b, I c, I d, Services *services, Sites site
                 result = 0;
             }
         }
-    } else if (!s || s->ended)
+    } else if (gone)
         result = i_panic("http.arriving: the body is gone, because its connection has been closed.");
     else if (op == TRAILERS_OF)
         result = i_keep(i_shared(s->trailers));
     else
         result = consume(s, I_FIELD(args, 0));
-    if (s) http_release(s);
+    return result;
+}
+
+static I operation(I self, I args, I b, I c, I d, Services *services, Sites sites) {
+    Stream *s = ((Host *) I_CAPTURED(self, 0))->pointer;
+    I result = operate(s, (enum Operation) i_to_int(I_CAPTURED(self, 1)), args);
     i_drop_services(services);
     i_drop(args);
     i_drop(self);
@@ -339,21 +347,51 @@ static bool reply(Stream *s, I response) {
     return ok;
 }
 
+static bool enter(HttpServer *server) {
+    if (__atomic_add_fetch(&server->handling, 1, __ATOMIC_SEQ_CST) <= server->concurrency) return true;
+    __atomic_fetch_sub(&server->handling, 1, __ATOMIC_SEQ_CST);
+    return false;
+}
+
+static void leave(HttpServer *server) {
+    __atomic_fetch_sub(&server->handling, 1, __ATOMIC_SEQ_CST);
+    if (!__atomic_load_n(&server->queued, __ATOMIC_SEQ_CST)) return;
+    I_HOLDS(&server->lock);
+    i_notify(&server->room, false);
+}
+
+// Waits until the server answers fewer requests than it may.
+static void queue(HttpServer *server) {
+    I_HOLDS(&server->lock);
+    __atomic_fetch_add(&server->queued, 1, __ATOMIC_SEQ_CST);
+    bool entered;
+    while (!(entered = enter(server)) && i_wait(&server->room, 0)) {
+    }
+    __atomic_fetch_sub(&server->queued, 1, __ATOMIC_SEQ_CST);
+    if (!entered) i_notify(&server->room, false);
+}
+
 static void response(void *arg) {
     Stream *s = arg;
     Connection *c = s->connection;
     HttpServer *server = c->server;
-    while (server->handling >= server->concurrency && !s->broken)
-        if (!i_wait(&server->room, 0)) break;
-    bool sent = false;
-    if (i_continue() && !s->broken) {
-        server->handling++;
+    bool sent = false, entered = enter(server);
+    if (!entered) {
+        Held held = i_let_go();
+        queue(server);
+        entered = !i_leaving.why;
+        i_take_back(held);
+    }
+    if (entered && (!i_continue() || s->broken)) {
+        leave(server);
+        entered = false;
+    }
+    if (entered) {
         I reader = s->complete && !s->first ? 0 : callback(s, READ);
         I answer =
             I_FREELY(i_apply4(i_keep(server->answer), i_keep(i_shared(s->method)), i_keep(i_shared(s->url)),
                               i_keep(i_shared(s->headers)), i_optional(reader), i_copy_services(server->services)));
-        server->handling--;
-        i_notify(&server->room, false);
+        leave(server);
         if (answer) {
             sent = reply(s, answer);
             i_drop(answer);
@@ -423,7 +461,7 @@ static bool again(void) { return errno == EAGAIN || errno == EWOULDBLOCK || errn
 
 // Other processors can have the lock while the system copies the bytes, which takes longer than all else here.
 static ssize_t transfer(Connection *c, ssize_t (*call)(Tcp *, void *, size_t), void *bytes, size_t size) {
-    int held = i_let_go();
+    Held held = i_let_go();
     ssize_t n = call(&c->tcp, bytes, size);
     int error = errno;
     i_take_back(held);
@@ -577,13 +615,21 @@ void http_clear(Connection *c) {
 // until the last handler exits, including its cleanups.
 static void release_connection(void *arg) {
     Connection *c = arg;
-    HttpServer *server = c->server;
-    *c->previous = c->next;
-    if (c->next) c->next->previous = c->previous;
-    --server->connections;
-    http_clear(c);
+    {
+        I_HOLDS(c->lock);
+        http_clear(c);
+    }
+    Guard *guard = c->guard;
+    {
+        HttpServer *server = c->server;
+        I_HOLDS(&server->lock);
+        *c->previous = c->next;
+        if (c->next) c->next->previous = c->previous;
+        --server->connections;
+        if (server->stopping) i_wake(server->owner);
+    }
     free(c);
-    if (server->stopping) i_wake(server->owner);
+    leave_guard(guard);
 }
 
 static void listen_for_requests(void *arg) {
@@ -603,7 +649,11 @@ static void listen_for_requests(void *arg) {
             continue;
         }
         Connection *c = calloc(1, sizeof *c);
-        if (!c) abort();
+        Guard *guard = malloc(sizeof *guard);
+        if (!c || !guard) abort();
+        *guard = (Guard) {.uses = 1};
+        c->guard = guard;
+        c->lock = &guard->lock;
         i_tcp_init(&c->tcp, fd);
         c->server = server;
         c->next = server->links;
@@ -612,8 +662,11 @@ static void listen_for_requests(void *arg) {
         c->previous = &server->links;
         c->deadline = i_ticks() + 100000;
         server->connections++;
-        i_start_task(&c->task, connection, c);
-        c->task.hold = i_host(c, release_connection);
+        {
+            I_HOLDS(c->lock);
+            i_start_task(&c->task, connection, c, NULL);
+            c->task.hold = i_host(c, release_connection);
+        }
         if (i_asked && !i_answer()) break;
     }
     if (server->stopping) i_wake(server->owner);
@@ -626,6 +679,7 @@ static void stop_server(HttpServer *server, int64_t grace) {
     close(server->fd);
     int64_t start = i_ticks();
     for (Connection *c = server->links; c; c = c->next) {
+        I_HOLDS(c->lock);
         c->stopping = true;
         if (!c->streams)
             i_cancel(&c->task);
@@ -638,6 +692,7 @@ static void stop_server(HttpServer *server, int64_t grace) {
             i_poll(NULL, 0, left > INT_MAX ? INT_MAX : (int) left);
         else {
             for (Connection *c = server->links; c; c = c->next) {
+                I_HOLDS(c->lock);
                 i_cancel(&c->task);
                 for (Stream *s = c->streams; s; s = s->next)
                     if (s->started) i_cancel(&s->task);
@@ -650,7 +705,6 @@ static void stop_server(HttpServer *server, int64_t grace) {
 
 I i_p_http_serve(I host, I port, I certificate, I key, I concurrency, I connections, I quiet, I grace, I answer, I body,
                  I failed, Services *services) {
-    I_LOCKED;
     i_begin_parallel();
     HttpServer server = {.owner = i_current,
                          .answer = i_shared(answer),
@@ -658,6 +712,7 @@ I i_p_http_serve(I host, I port, I certificate, I key, I concurrency, I connecti
                          .max_connections = i_to_int(connections),
                          .concurrency = i_to_int(concurrency),
                          .quiet = i_to_int(quiet)};
+    I_HOLDS(&server.lock);
     int64_t number = i_to_int(port), limit = i_to_int(grace);
     char *name = i_c_string(host), *chain = i_c_string(certificate), *secret = i_c_string(key);
     I result = 0;
@@ -693,7 +748,7 @@ I i_p_http_serve(I host, I port, I certificate, I key, I concurrency, I connecti
         } else {
             Wire address = {0};
             print_to(&address, strchr(name, ':') ? "%s://[%s]:%d" : "%s://%s:%d", tls ? "https" : "http", name, actual);
-            i_start_task(&server.listener, listen_for_requests, &server);
+            i_start_task(&server.listener, listen_for_requests, &server, NULL);
             result = I_FREELY(i_apply1(i_keep(body), i_text((char *) data(&address)), i_keep_services(services)));
             clear_wire(&address);
             Leaving reason = i_leave();
@@ -752,7 +807,7 @@ static void finish_request(Connection *c, Stream *s) {
         if (!s->task.finished) i_cancel(&s->task);
         while (!s->task.finished) wait_for(s);
     }
-    if (s->interrupted) I_STORE(i_current->broken, i_current->broken - 1);
+    if (s->interrupted) i_mend(i_current);
     c->owner = i_current;
     c->done = true;
     notify_io(c);
@@ -784,12 +839,12 @@ I http_exchange(Connection *c, Stream *s, I action, I payload, bool upgrade, I f
     s->caller = i_current;
     c->identified = true;
     c->deadline = i_ticks() + 100000;
-    i_start_task(&c->task, connection, c);
+    i_start_task(&c->task, connection, c, NULL);
     if (!upgrade && (i_is(payload, I_FUNCTION) || ((Bytes *) payload)->length)) {
         i_begin_parallel();
         s->producer = i_shared(payload);
         s->started = true;
-        i_start_task(&s->task, send_request, s);
+        i_start_task(&s->task, send_request, s, NULL);
     }
     while (!s->received && !s->broken && !c->disconnected)
         if (!wait_for(s)) break;

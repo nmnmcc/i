@@ -123,8 +123,9 @@ emitter needs the types inside the bodies. Names are resolved and sources are pa
 - A task running synchronous foreign code keeps its processor, unless the code uses `I_BLOCKING`. It must return or
   cooperate with the scheduler before cancellation can take effect. The editor runs macro expansions in a separate process
   with a time limit.
-- One lock guards the scheduler, the queues, files, connections and databases. A file system or a statement of SQLite
-  that takes long delays all tasks that need one of these, but not those that compute.
+- Queues, groups of tasks, and the connections to a server have locks of their own, but files, databases, and the
+  connections of a client share one. A file system or a statement of SQLite that takes long delays all tasks that need
+  one of these, but not those that compute.
 - A task with an active stack reserves virtual address space, and pages it touches count towards the process's memory
   use.
 
@@ -135,47 +136,34 @@ medians of at least five runs of release builds on an M5 Pro with 15 processors,
 Those of tasks on several processors come from a virtual machine with 16 processors of an EPYC Genoa, where programs
 that have nothing to do with each other slow each other down as well. They have not been measured on the M5 Pro yet.
 
-- Eight tasks that each compute `fib(33)` take 0.63 s with one processor of the virtual machine, 0.14 s with two, 0.07 s
-  with four, and 0.04 to 0.06 s with 16. On the M5 Pro they took 0.28 s with one processor. The runtime on .NET, which
-  used all processors, took 0.27 s there, and Go 1.27.4 takes 0.008 s.
-- A server that answers each request with a short text answers 41,800 requests a second of 64 connections with one
-  processor of the virtual machine, and that of Go 1.27.4 answers 40,300. A thousand more connections that do nothing
-  change neither. With more processors, the server of i does not get faster, and that of Go answers about 70,000: one
-  lock guards the scheduler and the connections together.
+- [`tests/speed.py`](tests/README.md) runs the same programs in i and in Go 1.27.4. On the virtual machine, the best of
+  seven runs in milliseconds, while other programs kept its processors busy:
+
+  | Program | i, one processor | Go, one processor | i, all | Go, all |
+  |---|---|---|---|---|
+  | `calls`: a function that calls itself twice | 401 | 609 | 375 | 582 |
+  | `maps`: 400,000 keys | 336 | 54 | 322 | 53 |
+  | `messages`: a value to another task and back | 344 | 333 | 405 | 333 |
+  | `numbers`: a new array of integers from another | 46 | 31 | 42 | 96 |
+  | `parallel`: eight tasks that compute | 301 | 428 | 65 | 99 |
+  | `pauses`: the longest pause | 13.5 | 17.2 | 19.0 | 11.3 |
+  | `sharing`: ten tasks at one queue | 124 | 37 | 237 | 69 |
+  | `sorting`: strings | 346 | 334 | 272 | 342 |
+  | `tasks`: to start and await them | 203 | 1,135 | 377 | 1,180 |
+  | `trees`: to read 262,143 nodes again and again | 488 | 254 | 380 | 248 |
+  | `web`: 100,000 requests to a server | 2,681 | 3,492 | 2,184 | 3,116 |
+
+  What is slower than in Go is what the next steps have to change. The map of Go is a hash table. That of i keeps its
+  keys in order, and an older version of it stays as it is. A node of a tree takes 40 bytes in i and 24 in Go.
+- A pause of i is not that of a collector that looks at all values. A processor that looks for cells that only refer to
+  each other stops the others, and a task that frees a large value does so at once. Both are still to be divided.
 - Eight tasks that read the same tree take 1.6 times as long as one, and eight separate programs 1.3 to 2 times. But if a
   function passes the tree on in its last call, which is a jump, every visit counts a reference, and then eight tasks
   take 2.3 times as long as one.
 - Counting for several processors and looking up the processor make the compiler 5% slower than before on the virtual
   machine. Calls, maps and records are not slower.
-- Compared with Go 1.27.4 on the virtual machine, with one processor each: the best of five runs, in milliseconds. The
-  remaining distance is what the next steps have to remove.
-
-  | | i | Go |
-  |---|---|---|
-  | `fib(40)` | 400 | 583 |
-  | Build a tree of 262,143 nodes, and read it 200 times | 299 | 241 |
-  | Add one to 10,000 integers 2,000 times, with `arrays.map` | 39 | 28 |
-  | Make 100,000 numbers into strings and sort these, 10 times | 233 | 219 |
-  | Add 400,000 keys to a map | 202 | 43 |
-  | Add 400,000 keys to a map and read them | 262 | 67 |
-
-  The map of Go is a hash table. That of i keeps its keys in order, and an older version of it stays as it is.
-
 - A function that is used as a value takes a reference to each argument, even if it only reads it. So does a C function,
   unless it is declared with `plain = #True()`.
-- The cost of tasks in nanoseconds: `start` starts 10,000 tasks that do nothing and waits for them, `hand over` passes a
-  value to another task and back, `share` has five tasks fill a queue that five others empty, and `tree` starts ten tasks
-  that each start ten, down to 100,000. The numbers are from the time when all tasks ran on one processor.
-
-  | | start | hand over | share | tree |
-  |---|---|---|---|---|
-  | i | 78 | 198 | 189 | 235 |
-  | i on .NET, measured earlier | 220 | 800 | 210 | 530 |
-  | Go 1.27.4 | 219 | 166 | 42 | 142 |
-
-  Such short tasks gain nothing from more processors. On the virtual machine, the four take 150, 360, 340 and 830 with
-  one processor, and 200, 400, 350 and 1,350 with 16.
-
 - A program of one line takes 0.16 s with `i run`, and 0.43 s if nothing of it is in the cache. Its executable has
   138 KB. That of `examples/library`, which includes a web server and SQLite, has 7.9 MB.
 - The first `i check` of a project takes 6 to 10% longer than without the records that make the next ones faster.

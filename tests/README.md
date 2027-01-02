@@ -72,7 +72,8 @@ not a part of the suite, because its results depend on the computer.
 
 `python3 tests/speed.py` runs the programs in [speed](speed) in i and in Go 1.22 or later, and prints the times side by
 side: with one processor, and with all of them. For `pauses`, it prints the longest pause of a program that changes a
-lot of data. Name programs to run only those. The result depends on the computer here, too.
+lot of data, and for `web`, the time that a server takes to answer 100,000 requests. Name programs to run only those.
+The result depends on the computer here, too.
 
 To include live database checks, set `I_POSTGRESQL`, `I_MYSQL` and `I_MARIADB` to connection URLs for
 disposable test databases. See the [PostgreSQL](../pkgs/postgresql) and [MySQL](../pkgs/mysql)

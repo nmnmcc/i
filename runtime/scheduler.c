@@ -4,8 +4,8 @@
 #include "tasks.h"
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <pthread.h>
-#include <sched.h>
 #include <signal.h>
 #include <stdatomic.h>
 #include <stdlib.h>
@@ -19,156 +19,104 @@ int *i_errno(void) { return __error(); }
 int *i_errno(void) { return __errno_location(); }
 #endif
 
-// The queue owns no task. A call that starts a task keeps it until it has ended.
-// In particular, a task that waits on a clock needs no separate timer allocation.
-static Task *ready, **last = &ready, *waiting;
+// Each processor has a queue of the tasks that are ready, and tasks start and wake on the queue of the processor that does
+// it. A processor without any takes half of those of another one. One without work waits for the system or sleeps, and is
+// woken when a processor has more tasks than it runs.
+//
+// The locks here are for a few steps each. They are taken in this order: a descriptor or the timers, the clocks of tests, a
+// queue, and last the list of processors without work.
+
 static Task *root;
 
-// ---- The lock ----
+// ---- Queues ----
 
-static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
-static int limit = 1;   // how many processors there can be
-static int started = 1; // how many there are
-static int busy = 1;    // how many of them do not wait for the lock or for work
-static bool stopping;   // whether one wants to be alone
-static pthread_t threads[I_PROCESSORS];
+// A queue owns no task. A call that starts a task keeps it until it has ended.
+typedef struct {
+    Lock lock;
+    Task *first, **last;
+    int length;
+    Task *tasks; // those that have waited here first and not ended
+    uint64_t waits;
+    unsigned ticks; // when the running task got its turn
+    unsigned looked, passed;
+    pthread_cond_t call;
+    bool called;
+    int next; // without work
+} __attribute__((aligned(128))) Queue;
 
-void i_limit_processors(int n) { limit = n; }
+// The one more is for the tasks of processors that stop working.
+static Queue queues[I_PROCESSORS + 1];
 
-// One stack can take the lock and another one of the same thread release it, which the sanitizer has to be told.
-#if defined(__has_feature)
-#if __has_feature(thread_sanitizer)
-#include <sanitizer/tsan_interface.h>
-#define TAKEN() __tsan_acquire(&busy)
-#define RELEASED() __tsan_release(&busy)
-#endif
-#endif
-#ifndef TAKEN
-#define TAKEN() ((void) 0)
-#define RELEASED() ((void) 0)
-#endif
+enum { LEFT = I_PROCESSORS };
 
-#if defined(__x86_64__)
-#define PAUSE() __asm__ volatile("pause")
-#elif defined(__aarch64__)
-#define PAUSE() __asm__ volatile("isb")
-#else
-#define PAUSE() __asm__ volatile("")
-#endif
-enum { SPINS = 1024 };
+static Queue *own_queue(void) { return &queues[i_here()->processor - i_processors]; }
 
-static bool taken;     // whether a thread has the lock
-static int queued;     // how many threads wait for the lock
-static unsigned turns; // how many of them have got it
-
-static void wait_for_lock(void) {
-    __atomic_fetch_add(&queued, 1, __ATOMIC_RELAXED);
-    pthread_mutex_lock(&lock);
-    I_STORE(taken, true);
-    __atomic_fetch_sub(&queued, 1, __ATOMIC_RELAXED);
-    TAKEN();
-    I_STORE(turns, turns + 1);
-}
-
-static bool try_lock(void) {
-    if (I_LOAD(taken) || pthread_mutex_trylock(&lock)) return false;
-    I_STORE(taken, true);
-    TAKEN();
-    return true;
-}
-
-static int64_t waited; // how many nanoseconds processors have waited for the lock since the last tick
-
-// Most of what needs the lock takes less time than the system needs to let a thread wait.
-static void seize(void) {
-    if (try_lock()) return;
-    int64_t start = i_nanoseconds();
-    bool got = false;
-    for (int i = 1; i <= SPINS && !got; i *= 2) {
-        for (int k = 0; k < i; k++) PAUSE();
-        got = try_lock();
+static void put(Queue *q, Task *task, bool first) {
+    i_seize(&q->lock);
+    if (!q->first) q->last = &q->first;
+    task->next = first ? q->first : NULL;
+    if (first) {
+        if (!q->first) q->last = &task->next;
+        q->first = task;
+    } else {
+        *q->last = task;
+        q->last = &task->next;
     }
-    if (!got) {
-        __atomic_fetch_sub(&busy, 1, __ATOMIC_RELEASE);
-        wait_for_lock();
-        __atomic_fetch_add(&busy, 1, __ATOMIC_RELAXED);
+    I_STORE(q->length, q->length + 1);
+    i_free(&q->lock);
+}
+
+// Moves up to 'count' tasks from the start of a queue to the end of another one.
+static void move(Queue *from, Queue *to, int count) {
+    i_seize(&from->lock);
+    Task *first = from->first, **end = &from->first;
+    int moved = 0;
+    for (; *end && moved < count; moved++) end = &(*end)->next;
+    from->first = *end;
+    *end = NULL;
+    I_STORE(from->length, from->length - moved);
+    i_free(&from->lock);
+    if (!moved) return;
+    i_seize(&to->lock);
+    if (!to->first) to->last = &to->first;
+    *to->last = first;
+    to->last = end;
+    I_STORE(to->length, to->length + moved);
+    i_free(&to->lock);
+}
+
+static Task *take(Queue *q) {
+    if (!I_LOAD(q->length)) return NULL;
+    i_seize(&q->lock);
+    Task *task = q->first;
+    if (task) {
+        q->first = task->next;
+        I_STORE(q->length, q->length - 1);
     }
-    waited += i_nanoseconds() - start;
+    i_free(&q->lock);
+    return task;
 }
 
-static void release(void) {
-    RELEASED();
-    I_STORE(taken, false);
-    pthread_mutex_unlock(&lock);
-}
-
-static void wait_on(pthread_cond_t *condition) {
-    RELEASED();
-    I_STORE(taken, false);
-    pthread_cond_wait(condition, &lock);
-    I_STORE(taken, true);
-    TAKEN();
-}
-
-void i_lock(void) {
-    Processor *p = i_here()->processor;
-    if (!p->held++ && limit > 1) seize();
-}
-
-void i_unlock(void) {
-    Processor *p = i_here()->processor;
-    if (!--p->held && limit > 1) release();
-}
-
-int i_let_go(void) {
-    Processor *p = i_here()->processor;
-    int held = p->held;
-    p->held = 0;
-    if (held && limit > 1) release();
-    return held;
-}
-
-void i_take_back(int held) {
-    if (held && limit > 1) seize();
-    i_here()->processor->held = held;
-}
-
-void i_give_way(void) {
-    if (!I_LOAD(queued)) return;
-    unsigned before = I_LOAD(turns);
-    int held = i_let_go();
-    while (I_LOAD(queued) && I_LOAD(turns) == before) sched_yield();
-    i_take_back(held);
-}
-
-// Every processor that runs i code comes to 'i_answer' soon, where it waits for the lock.
-static void ask_all(void) {
-    for (int i = 0; i < I_LOAD(started); i++)
-        if (!I_LOAD(i_processors[i].asked)) __atomic_store_n(&i_processors[i].asked, 1, __ATOMIC_SEQ_CST);
-}
-
-void i_stop(void) {
-    i_lock();
-    __atomic_store_n(&stopping, true, __ATOMIC_SEQ_CST);
-    while (__atomic_load_n(&busy, __ATOMIC_ACQUIRE) > 1) {
-        ask_all();
-        sched_yield();
+static Task *take_from_others(Queue *own) {
+    int count = I_LOAD(i_started), start = (int) (own - queues);
+    for (int i = 0; i <= count; i++) {
+        Queue *other = i ? &queues[(start + i) % count] : &queues[LEFT];
+        int length = other == own ? 0 : I_LOAD(other->length);
+        if (!length) continue;
+        move(other, own, length > 127 ? 64 : (length + 1) / 2);
+        Task *task = take(own);
+        if (task) return task;
     }
+    return NULL;
 }
 
-void i_go_on(void) {
-    I_STORE(stopping, false);
-    i_unlock();
+static bool any_ready(void) {
+    for (int i = 0; i < I_LOAD(i_started); i++)
+        if (__atomic_load_n(&queues[i].length, __ATOMIC_SEQ_CST)) return true;
+    return __atomic_load_n(&queues[LEFT].length, __ATOMIC_SEQ_CST);
 }
 
-// Leaves the stack of a task, which has the lock. The processor that continues it has the lock, too.
-static void leave(void) {
-    Processor *p = i_here()->processor;
-    int held = p->held;
-    p->held = 1;
-    i_suspend();
-    i_here()->processor->held = held;
-}
+// ---- Clocks ----
 
 // A clock keeps a min-heap of deadlines. A task stores its slot so a
 // cancellation or I/O event can remove it. Slot zero means no timer.
@@ -189,7 +137,7 @@ static bool earlier(Timer a, Timer b) { return a.wake < b.wake || (a.wake == b.w
 
 static void place(Timers *q, size_t index, Timer timer) {
     q->items[index] = timer;
-    timer.task->timer = index;
+    I_STORE(timer.task->timer, index);
 }
 
 // A new entry starts at the end. When a task wakes, the last entry
@@ -209,6 +157,12 @@ static void fill(Timers *q, size_t index, Timer timer) {
     place(q, index, timer);
 }
 
+static Timers timers;
+static Lock hours;                  // for the timers of the real clock
+static int64_t soonest = INT64_MAX; // the first of them
+static bool polling;                // whether a processor waits for the system
+static int64_t until;               // when it stops if nothing happens
+
 static void add_timer(Timers *q, Task *task, int64_t wake) {
     static uint64_t order;
     if (q->size == q->capacity) {
@@ -216,49 +170,65 @@ static void add_timer(Timers *q, Task *task, int64_t wake) {
         q->items = realloc(q->items, (q->capacity + 1) * sizeof *q->items);
         if (!q->items) abort();
     }
-    I_STORE(q->size, q->size + 1);
-    fill(q, q->size, (Timer) {task, wake, ++order});
+    q->size++;
+    fill(q, q->size, (Timer) {task, wake, __atomic_add_fetch(&order, 1, __ATOMIC_RELAXED)});
 }
 
 static void remove_timer(Timers *q, Task *task) {
-    size_t end = q->size;
-    I_STORE(q->size, end - 1);
-    if (task->timer != end) fill(q, task->timer, q->items[end]);
-    task->timer = 0;
+    size_t end = q->size--;
+    size_t index = task->timer;
+    if (index != end) fill(q, index, q->items[end]);
+    __atomic_store_n(&task->timer, 0, __ATOMIC_RELEASE); // the task can end now
 }
+
+static void note_soonest(void) { I_STORE(soonest, timers.size ? timers.items[1].wake : INT64_MAX); }
 
 // Each virtual clock counts the tasks that can still make progress. A nested
 // clock, a real timer, I/O, or a wait on an outside queue keeps the count up.
 // Unrelated tasks (in particular the test runner) have no say in this clock.
 //
 // Its tasks run one at a time, so that a test does the same each time. 'turn' is the one that runs or is ready to, and
-// 'next' are those that could run as well.
+// 'next' are those that could run as well. A task keeps its turn until it waits. Only one that takes very long gives it up
+// before, because it can be one that looks again and again for what another one has to do.
 struct World {
     uint64_t id;
     size_t tasks, active;
     Timers timers;
     Task *turn, *next, **last;
+    int64_t used, from; // how much of the time of its processor the turn has taken, until 'from'
 };
+
+static Lock worlds;
+
+// Only what the task itself does counts, or the order would depend on what else the computer does.
+static int64_t time_of_processor(void) {
+    struct timespec used;
+    clock_gettime(CLOCK_THREAD_CPUTIME_ID, &used);
+    return used.tv_sec * INT64_C(1000) + used.tv_nsec / 1000000;
+}
+
+static void begin_turn(World *world) {
+    world->used = 0;
+    world->from = time_of_processor();
+}
+
+static bool lasts_long(World *world) { return world->used + time_of_processor() - world->from >= 100; }
 
 uint64_t i_world(void) { return i_current->world ? i_current->world->id : 0; }
 
-static void put(Task *task, bool first) {
-    task->next = first ? ready : NULL;
-    if (first) {
-        if (!ready) last = &task->next;
-        I_STORE(ready, task);
-    } else {
-        I_STORE(*last, task);
-        last = &task->next;
-    }
-}
+// ---- Waiting and waking ----
 
-static void enqueue(Task *task, bool first) {
-    World *world = task->world;
-    task->running = true;
-    if (!world || !world->turn || world->turn == task) {
-        if (world) world->turn = task;
-        put(task, first);
+// A task that gets woken while it runs remembers it until it begins to wait the next time, because what wakes it can happen
+// between its last look and its wait.
+enum { RUNS, WAITS, WOKEN };
+
+static void prompt(Processor *p) { __atomic_store_n(&p->asked, 1, __ATOMIC_SEQ_CST); }
+
+static void enqueue_in_world(Task *task, World *world, bool first) {
+    if (!world->turn || world->turn == task) {
+        if (!world->turn) world->used = 0;
+        world->turn = task;
+        put(own_queue(), task, first);
     } else if (first) {
         task->next = world->next;
         if (!world->next) world->last = &task->next;
@@ -268,33 +238,123 @@ static void enqueue(Task *task, bool first) {
         I_STORE(*world->last, task);
         world->last = &task->next;
     }
-    i_ask();
     // The task that has the turn can run on another processor.
-    Processor *other = world ? world->turn->on : NULL;
-    if (other) __atomic_store_n(&other->asked, 1, __ATOMIC_SEQ_CST);
+    Processor *other = I_LOAD(world->turn->on);
+    if (other) prompt(other);
+}
+
+// 'inside' says that the caller has the lock of the worlds.
+static void enqueue(Task *task, bool first, bool inside) {
+    World *world = task->world;
+    if (world) {
+        if (!inside) i_seize(&worlds);
+        if (task->internal) world->active++;
+        task->internal = false;
+        enqueue_in_world(task, world, first);
+        if (!inside) i_free(&worlds);
+    } else
+        put(own_queue(), task, first);
+    i_ask();
+}
+
+static bool wake(Task *task, bool inside) {
+    for (;;) {
+        int state = __atomic_load_n(&task->state, __ATOMIC_SEQ_CST);
+        if (state == WOKEN) return false;
+        int next = state == WAITS ? RUNS : WOKEN;
+        if (!__atomic_compare_exchange_n(&task->state, &state, next, false, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST))
+            continue;
+        if (state != WAITS) return false;
+        // Finish a cancelled wait before the next arrival. In a race for a
+        // resource this lets the winner finish cancelling its timer first.
+        enqueue(task, I_LOAD(task->cancelled) && !I_LOAD(task->shield), inside);
+        return true;
+    }
+}
+
+bool i_wake(Task *task) { return wake(task, false); }
+
+static void interrupt_wait(Task *task) {
+    __atomic_thread_fence(__ATOMIC_SEQ_CST);
+    if (!I_LOAD(task->shield)) i_wake(task);
+    Processor *on = I_LOAD(task->on);
+    if (on) prompt(on);
+}
+
+void i_cancel(Task *task) {
+    __atomic_store_n(&task->cancelled, true, __ATOMIC_SEQ_CST);
+    interrupt_wait(task);
+}
+
+void i_break(Task *task) {
+    __atomic_fetch_add(&task->broken, 1, __ATOMIC_SEQ_CST);
+    interrupt_wait(task);
+}
+
+void i_mend(Task *task) { __atomic_fetch_sub(&task->broken, 1, __ATOMIC_SEQ_CST); }
+
+__attribute__((noinline, cold)) static bool stop_here(Task *task) {
+    if (task->deadlock) {
+        task->deadlock = false;
+        i_panic("Every task waits for another one, so none of them can go on.");
+        // A cleanup that also waits forever is part of the same deadlock.
+        i_leaving.target = 0;
+        return true;
+    }
+    if (task->shield) return false;
+    i_leaving = (Leaving) {.why = I_CANCELLED};
+    return true;
+}
+
+bool i_continue(void) {
+    Task *task = i_current;
+    return !(task->deadlock || I_LOAD(task->cancelled) || I_LOAD(task->broken)) || !stop_here(task);
 }
 
 // The running task stops for now, or leaves its world.
-static void pass_turn(Task *task) {
-    World *world = task->world;
+static void pass_turn(World *world, Task *task) {
     if (!world || world->turn != task) return;
     Task *next = world->turn = world->next;
+    world->used = 0;
     if (!next) return;
     I_STORE(world->next, next->next);
     if (!world->next) world->last = &world->next;
-    put(next, false);
+    put(own_queue(), next, false);
+}
+
+// Wakes the task that began to wait last, of those in a world, whose lock the caller has, or of all. It is called when
+// nothing else can wake them.
+static void end_deadlock(World *world) {
+    Task *found = NULL;
+    for (int i = 0; i < I_LOAD(i_started); i++) {
+        i_seize(&queues[i].lock);
+        for (Task *t = queues[i].tasks; t; t = t->older) {
+            if (I_LOAD(t->state) != WAITS || (world && (t->world != world || t->outside))) continue;
+            if (!found || t->since > found->since) found = t;
+        }
+        i_free(&queues[i].lock);
+    }
+    if (!found) {
+        if (world) return;
+        abort();
+    }
+    found->deadlock = true;
+    wake(found, world != NULL);
 }
 
 World *i_enter_clock(void) {
-    I_LOCKED;
     static uint64_t serial;
     World *previous = i_current->world;
     World *world = malloc(sizeof *world);
     if (!world) abort();
-    *world = (World) {.id = ++serial, .tasks = 1, .active = 1, .turn = i_current};
+    *world =
+        (World) {.id = __atomic_add_fetch(&serial, 1, __ATOMIC_RELAXED), .tasks = 1, .active = 1, .turn = i_current};
     world->last = &world->next;
-    pass_turn(i_current);
+    begin_turn(world);
+    i_seize(&worlds);
+    pass_turn(previous, i_current);
     i_current->world = world;
+    i_free(&worlds);
     return previous;
 }
 
@@ -304,36 +364,170 @@ static void pause_world(World *world) {
         // Wake just one. It may cancel the next sleeper, even at the same time.
         Timer first = world->timers.items[1];
         i_write(first.task->clock, i_int(first.wake));
-        i_wake(first.task);
+        wake(first.task, true);
+    } else
+        end_deadlock(world);
+}
+
+// ---- Leaving a stack ----
+
+// What the processor does with a task that has left its stack. Before that, no other one may continue it.
+typedef enum { PAUSE, YIELD } Exit;
+
+static Exit exits[I_PROCESSORS];
+
+// Leaves the stack of a task. It has its lock again when it goes on.
+static void leave(Exit how) {
+    Processor *p = i_here()->processor;
+    exits[p - i_processors] = how;
+    i_suspend();
+}
+
+static void note_waiting(Task *task) {
+    Queue *q = own_queue();
+    task->since = ++q->waits;
+    if (task->home) return;
+    task->home = (int) (q - queues) + 1;
+    i_seize(&q->lock);
+    task->older = q->tasks;
+    if (task->older) task->older->newer = task;
+    q->tasks = task;
+    i_free(&q->lock);
+}
+
+// The processor has left the stack, and keeps the lock of the task until it is where it can be found.
+static void put_aside(Task *task, Exit how) {
+    Processor *p = i_here()->processor;
+    Held held = task->held = i_take_down(p);
+    World *world = task->world;
+    bool again = how == YIELD;
+    if (world) i_seize(&worlds);
+    if (world && world->turn == task) {
+        if (!again || lasts_long(world))
+            pass_turn(world, task);
+        else
+            world->used += time_of_processor() - world->from;
+    }
+    if (!again) {
+        note_waiting(task);
+        int state = RUNS;
+        again = !__atomic_compare_exchange_n(&task->state, &state, WAITS, false, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST);
+        if (!again && world && task->internal) pause_world(world);
+    }
+    if (again) {
+        if (how == PAUSE) task->internal = false;
+        enqueue(task, false, world != NULL);
+    }
+    if (world) i_free(&worlds);
+    // From here on, another processor can run the task, as soon as it gets the lock.
+    if (held.lock) i_free(held.lock);
+}
+
+static void leave_world(World *world, Task *task) {
+    pass_turn(world, task);
+    if (--world->tasks) {
+        pause_world(world);
         return;
     }
-    for (Task *t = waiting; t; t = t->next) {
-        if (t->world != world || t->outside) continue;
-        t->deadlock = true;
-        i_wake(t);
-        break;
-    }
+    free(world->timers.items);
+    free(world);
 }
 
 void i_leave_clock(World *previous) {
-    I_LOCKED;
     World *world = i_current->world;
-    pass_turn(i_current);
+    if (!world && !previous) return;
+    i_seize(&worlds);
     i_current->world = previous;
-    if (previous && previous->turn) {
-        enqueue(i_current, false);
-        leave();
-    } else if (previous)
+    bool waits = previous && previous->turn;
+    if (previous && !waits) {
         previous->turn = i_current;
-    if (!world) return;
-    if (!--world->tasks) {
-        free(world->timers.items);
-        free(world);
-    } else
-        pause_world(world);
+        begin_turn(previous);
+    }
+    if (world) leave_world(world, i_current);
+    i_free(&worlds);
+    if (waits) leave(YIELD);
 }
 
-static nfds_t watching;
+static void begin_to_wait(Task *task) {
+    __atomic_store_n(&task->state, RUNS, __ATOMIC_SEQ_CST);
+    __atomic_thread_fence(__ATOMIC_SEQ_CST);
+}
+
+static void interrupt_poll(void);
+
+// 'begin_to_wait' comes before the last look at what the task waits for, if no lock guards that.
+static bool wait_until(bool internal, int64_t wake_at) {
+    Task *task = i_current;
+    if (!i_continue()) return false;
+    task->internal = internal && task->world;
+    if (task->clock) {
+        i_seize(&worlds);
+        if (task->world) add_timer(&task->world->timers, task, wake_at);
+        i_free(&worlds);
+    } else if (wake_at >= 0) {
+        i_seize(&hours);
+        add_timer(&timers, task, wake_at);
+        note_soonest();
+        bool sooner = I_LOAD(polling) && wake_at < until;
+        i_free(&hours);
+        if (sooner) interrupt_poll();
+    }
+    leave(PAUSE);
+    if (__atomic_load_n(&task->timer, __ATOMIC_ACQUIRE)) {
+        Lock *lock = task->clock ? &worlds : &hours;
+        i_seize(lock);
+        if (task->timer) remove_timer(task->clock ? &task->world->timers : &timers, task);
+        if (!task->clock) note_soonest();
+        i_free(lock);
+    }
+    return i_continue();
+}
+
+static bool park(bool internal, int64_t wake_at) {
+    begin_to_wait(i_current);
+    return wait_until(internal, wake_at);
+}
+
+bool i_park(void) { return park(true, -1); }
+
+static int64_t clock_time(Cell *clock) {
+    I value = i_read(clock);
+    int64_t time = i_to_int(value);
+    i_drop(value);
+    return time;
+}
+
+I i_delay(int64_t ms, Cell *clock) {
+    if (ms <= 0) return i_unit;
+    int64_t time = clock ? clock_time(clock) : i_ticks();
+    int64_t deadline;
+    if (__builtin_add_overflow(time, ms, &deadline)) return i_panic("The time to wake is out of range.");
+    Task *task = i_current;
+    task->clock = clock;
+    bool ok = park(clock != NULL, deadline);
+    task->clock = NULL;
+    return ok ? i_unit : 0;
+}
+
+// Wakes the tasks whose time has come. They remove their timers themselves, and the next ones come first until then.
+static void expire(void) {
+    if (I_LOAD(soonest) == INT64_MAX) return;
+    int64_t now = i_ticks();
+    if (I_LOAD(soonest) > now) return;
+    i_seize(&hours);
+    while (timers.size && timers.items[1].wake <= now) {
+        Task *task = timers.items[1].task;
+        i_wake(task);
+        remove_timer(&timers, task);
+    }
+    note_soonest();
+    i_free(&hours);
+}
+
+// ---- Waiting for the system ----
+
+static int watching; // how many calls do
+
 // The system can deliver the signal to a thread doing a lookup in C.
 _Static_assert(ATOMIC_INT_LOCK_FREE == 2, "Signal notification requires lock-free integers.");
 static atomic_int interrupted, first_signal;
@@ -380,7 +574,7 @@ static void interrupt(int signal) {
     // that never completes. _Exit is safe in a signal handler.
     if (atomic_exchange(&first_signal, signal)) _Exit(128 + signal);
     interrupted = signal;
-    ask_all();
+    i_ask_all();
     int fd = signal_output;
     if (fd >= 0) {
         int saved = errno;
@@ -390,277 +584,15 @@ static void interrupt(int signal) {
     }
 }
 
-int64_t i_ticks(void) {
-    struct timespec t;
-    if (clock_gettime(CLOCK_MONOTONIC, &t)) abort();
-    return t.tv_sec * 1000 + t.tv_nsec / 1000000;
-}
-
-void i_start_task(Task *task, void (*run)(void *), void *argument) {
-    if (task != root) i_begin_parallel();
-    I_LOCKED;
-    *task = (Task) {.run = run, .argument = argument, .context = i_shared(i_context())};
-    if (i_current && i_current->world) {
-        task->world = i_current->world;
-        task->world->tasks++;
-        task->world->active++;
-    }
-    enqueue(task, false);
-}
-
-void i_wake(Task *task) {
-    I_LOCKED;
-    if (task->running || task->finished) return;
-    if (task->timer) remove_timer(task->clock ? &task->world->timers : &timers, task);
-    I_STORE(watching, watching - task->count);
-    if (task->internal) task->world->active++;
-    task->internal = false;
-    *task->previous = task->next;
-    if (task->next) task->next->previous = task->previous;
-    // Finish a cancelled wait before the next arrival. In a race for a
-    // resource this lets the winner finish cancelling its timer first.
-    enqueue(task, task->cancelled && !task->shield);
-}
-
-void i_cancel(Task *task) {
-    I_LOCKED;
-    __atomic_store_n(&task->cancelled, true, __ATOMIC_SEQ_CST);
-    if (!task->shield) i_wake(task);
-    if (task->on) __atomic_store_n(&task->on->asked, 1, __ATOMIC_SEQ_CST);
-}
-
-void i_break(Task *task) {
-    I_LOCKED;
-    __atomic_store_n(&task->broken, task->broken + 1, __ATOMIC_SEQ_CST);
-    if (!task->shield) i_wake(task);
-    if (task->on) __atomic_store_n(&task->on->asked, 1, __ATOMIC_SEQ_CST);
-}
-
-bool i_continue(void) {
-    Task *task = i_current;
-    if (task->deadlock) {
-        task->deadlock = false;
-        i_panic("Every task waits for another one, so none of them can go on.");
-        // A cleanup that also waits forever is part of the same deadlock.
-        i_leaving.target = 0;
-        return false;
-    }
-    if ((I_LOAD(task->cancelled) || I_LOAD(task->broken)) && !task->shield) {
-        i_leaving = (Leaving) {.why = I_CANCELLED};
-        return false;
-    }
-    return true;
-}
-
-// ---- Processors ----
-
-static bool polling;          // whether a processor does so now
-static int64_t until;         // when it stops if nothing happens
-static int sleeping, serving; // how many processors have no work, and how many tasks run
-static int blocked;           // how many wait for a C function
-static bool waking;           // whether a processor is on its way to the work
-static bool ended;            // whether the program has
-static pthread_cond_t work = PTHREAD_COND_INITIALIZER;
-
-static void *processor(void *argument);
-static int signal_pipe(void);
-
 static void interrupt_poll(void) {
     ssize_t sent = write(signal_output, "", 1);
     (void) sent;
 }
 
-// Whether there is something to do that no processor does yet.
-static bool pending(void) { return I_LOAD(ready) || (!I_LOAD(polling) && (I_LOAD(watching) || I_LOAD(timers.size))); }
-
-// Only the first thread gets the signals of the program.
-static int start_thread(pthread_t *thread, void *(*run)(void *), void *argument) {
-    sigset_t ours, before;
-    sigemptyset(&ours);
-    sigaddset(&ours, SIGINT);
-    sigaddset(&ours, SIGTERM);
-    pthread_sigmask(SIG_BLOCK, &ours, &before);
-    int error = pthread_create(thread, NULL, run, argument);
-    pthread_sigmask(SIG_SETMASK, &before, NULL);
-    return error;
-}
-
-static int working(void) { return started - sleeping - blocked - (polling && until); }
-
-// Gets a processor for the work.
-static void find_help(void) {
-    if (limit == 1 || waking || working() >= limit) return;
-    if (sleeping) {
-        waking = true;
-        pthread_cond_signal(&work);
-    } else if (polling && until) {
-        waking = true;
-        interrupt_poll();
-    } else if (started < I_PROCESSORS && !ended) {
-        int n = started;
-        __atomic_fetch_add(&busy, 1, __ATOMIC_RELAXED);
-        if (start_thread(&threads[n], processor, &i_processors[n])) {
-            __atomic_fetch_sub(&busy, 1, __ATOMIC_RELAXED);
-            I_STORE(limit, n > 1 ? n : 2); // the lock stays in use
-        } else {
-            waking = true;
-            I_STORE(started, n + 1);
-        }
-    }
-}
-
-// If all processors have work, each lets its tasks take turns. It would take too long to look at the time in each call, so
-// a thread does nothing but ask all processors after a while, as long as one of them wants it. It has a lock of its own,
-// because a single processor does not use the other one.
-static unsigned ticks;
-static pthread_mutex_t tick_lock = PTHREAD_MUTEX_INITIALIZER;
-static int64_t served; // how many tasks have got a processor since the last tick
-static bool lengthy;   // whether the tasks are worth more processors
-static int resting;    // how many processors should stop, because all of them do little more than take tasks
-static bool wanted, ticking, still; // still: there are no more ticks
-static pthread_cond_t tick = PTHREAD_COND_INITIALIZER;
-static pthread_t ticker;
-
-// Decides whether more processors would help, or fewer. Each has to take the lock to get a task, so very short tasks end
-// sooner if few processors take them. The time that all have waited for the lock says how many of them do nothing.
-enum { SHORT = 2500, LONG = 10000 };
-
-static void judge(void) {
-    static int64_t before;
-    int64_t now = i_nanoseconds(), time = now - before;
-    int n = working();
-    resting = (int) (waited / time);
-    if (served * SHORT > n * time && resting < n / 2) resting = n / 2;
-    lengthy = !resting && served * LONG < n * time;
-    if (pending() && (lengthy || !n)) find_help();
-    if (waited * 10 > time) lengthy = false;
-    before = now;
-    waited = served = 0;
-}
-
-static void *count_ticks(void *unused) {
-    for (;;) {
-        pthread_mutex_lock(&tick_lock);
-        while (!wanted && !still) pthread_cond_wait(&tick, &tick_lock);
-        I_STORE(wanted, false);
-        pthread_mutex_unlock(&tick_lock);
-        if (I_LOAD(still)) return NULL;
-        nanosleep(&(struct timespec) {.tv_nsec = 1000000}, NULL);
-        if (I_LOAD(limit) > 1) {
-            wait_for_lock();
-            judge();
-            release();
-        }
-        I_STORE(ticks, ticks + 1);
-        ask_all();
-    }
-}
-
-static void want_tick(void) {
-    if (I_LOAD(wanted)) return;
-    pthread_mutex_lock(&tick_lock);
-    I_STORE(wanted, true);
-    if (ticking)
-        pthread_cond_signal(&tick);
-    else
-        ticking = !start_thread(&ticker, count_ticks, NULL);
-    pthread_mutex_unlock(&tick_lock);
-}
-
-int i_begin_blocking(void) {
-    int held = i_let_go();
-    if (limit == 1) return held;
-    i_lock();
-    blocked++;
-    if (pending()) find_help();
-    __atomic_fetch_sub(&busy, 1, __ATOMIC_RELEASE);
-    i_unlock();
-    return held;
-}
-
-void i_end_blocking(int held) {
-    int error = errno;
-    if (limit > 1) {
-        Processor *p = i_here()->processor;
-        wait_for_lock();
-        p->held = 1;
-        __atomic_fetch_add(&busy, 1, __ATOMIC_RELAXED);
-        blocked--;
-        i_unlock();
-    }
-    i_take_back(held);
-    errno = error;
-}
-
-bool i_answer(void) {
-    Processor *p = i_here()->processor;
-    __atomic_store_n(&p->asked, 0, __ATOMIC_SEQ_CST);
-    if (__atomic_load_n(&stopping, __ATOMIC_SEQ_CST)) {
-        i_lock();
-        i_unlock();
-    }
-    if (interrupted) {
-        I_LOCKED;
-        if (atomic_exchange(&interrupted, 0)) i_cancel(root);
-    }
-    Task *task = i_current;
-    if (!i_continue()) return false;
-    // A shield can end at any time.
-    if (I_LOAD(task->cancelled) || I_LOAD(task->broken)) i_ask();
-    if (!pending() && !(task->world && I_LOAD(task->world->next))) return true;
-    if (p->ticks == I_LOAD(ticks)) {
-        want_tick();
-        return true;
-    }
-    I_LOCKED;
-    pass_turn(task);
-    enqueue(task, false);
-    leave();
-    return i_continue();
-}
-
-static bool park(bool internal, int64_t wake) {
-    I_LOCKED;
-    if (!i_continue()) return false;
-    Task *task = i_current;
-    task->running = false;
-    I_STORE(watching, watching + task->count);
-    task->previous = &waiting;
-    task->next = waiting;
-    if (waiting) waiting->previous = &task->next;
-    waiting = task;
-    // A virtual deadline may be negative or zero.
-    if (task->clock) {
-        if (task->world) add_timer(&task->world->timers, task, wake);
-    } else if (wake >= 0)
-        add_timer(&timers, task, wake);
-    if (polling && until && !task->clock && wake >= 0 && wake < until) interrupt_poll();
-    task->internal = internal && task->world;
-    pass_turn(task);
-    if (task->internal) pause_world(task->world);
-    leave();
-    return i_continue();
-}
-
-bool i_park(void) { return park(true, -1); }
-
-static int64_t clock_time(Cell *clock) {
-    I value = i_read(clock);
-    int64_t time = i_to_int(value);
-    i_drop(value);
-    return time;
-}
-
-I i_delay(int64_t ms, Cell *clock) {
-    if (ms <= 0) return i_unit;
-    int64_t time = clock ? clock_time(clock) : i_ticks();
-    int64_t deadline;
-    if (__builtin_add_overflow(time, ms, &deadline)) return i_panic("The time to wake is out of range.");
-    Task *task = i_current;
-    task->clock = clock;
-    bool ok = park(clock != NULL, deadline);
-    task->clock = NULL;
-    return ok ? i_unit : 0;
+int64_t i_ticks(void) {
+    struct timespec t;
+    if (clock_gettime(CLOCK_MONOTONIC, &t)) abort();
+    return t.tv_sec * 1000 + t.tv_nsec / 1000000;
 }
 
 // What a blocked call waits for. It is on the stack of its task, and in the list of its descriptor until the call goes on.
@@ -670,44 +602,97 @@ typedef struct Interest {
     struct Interest *next, **previous;
 } Interest;
 
-// Each descriptor by its number. An event with another serial number is from before the descriptor was watched last, and may
-// be about a file that had the same number.
+// An event with another serial number is from before the descriptor was watched last, and may be about a file that had the
+// same number.
 typedef struct {
+    Lock lock;
     Interest *first;
     uint32_t serial;
+    bool kept;
+    short ready, ended; // of one that is kept: what has come since somebody waited for it, and what stays
 } Descriptor;
 
-static Descriptor *descriptors;
-static int room;
+// Each descriptor by its number. The parts of the table stay where they are.
+enum { PART = 256, PARTS = 4096 };
 
-// Asks the system for everything that tasks still wait for on a descriptor.
-static bool attend(int fd) {
-    short events = 0;
-    for (Interest *i = descriptors[fd].first; i; i = i->next)
-        if (!i->poll->revents) events |= i->poll->events;
-    return !events || i_events_watch(fd, events, ++descriptors[fd].serial);
+static Descriptor *descriptors[PARTS];
+
+static Descriptor *descriptor(int fd) {
+    if (fd / PART >= PARTS) return NULL;
+    Descriptor **place = &descriptors[fd / PART];
+    Descriptor *part = __atomic_load_n(place, __ATOMIC_ACQUIRE);
+    if (!part) {
+        Descriptor *made = calloc(PART, sizeof *made);
+        if (!made) abort();
+        if (__atomic_compare_exchange_n(place, &part, made, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE))
+            part = made;
+        else
+            free(made);
+    }
+    return &part[fd % PART];
 }
 
-static void take_interest(Interest *own) {
-    int fd = own->poll->fd;
-    if (fd >= room) {
-        int larger = fd < 32 ? 64 : 2 * fd;
-        descriptors = realloc(descriptors, (size_t) larger * sizeof *descriptors);
-        if (!descriptors) abort();
-        memset(descriptors + room, 0, (size_t) (larger - room) * sizeof *descriptors);
-        room = larger;
-        for (int i = 0; i < room; i++)
-            if (descriptors[i].first) descriptors[i].first->previous = &descriptors[i].first;
+void i_keep_watch(int fd) {
+    Descriptor *d = descriptor(fd);
+    if (!d) return;
+    i_seize(&d->lock);
+    d->ready = d->ended = 0;
+    d->kept = i_events_keep(fd, ++d->serial);
+    i_free(&d->lock);
+}
+
+void i_end_watch(int fd) {
+    Descriptor *d = descriptor(fd);
+    if (!d) return;
+    i_seize(&d->lock);
+    d->kept = false;
+    d->serial++;
+    i_free(&d->lock);
+}
+
+// Gives the tasks that wait for a descriptor what is ready.
+static void hand_out(Descriptor *d, short events) {
+    short left = events;
+    for (Interest *i = d->first; i; i = i->next) {
+        if (i->poll->revents) continue;
+        i->poll->revents = events & (short) (i->poll->events | POLLERR | POLLHUP);
+        left &= (short) ~i->poll->revents;
+        if (i->poll->revents) i_wake(i->task);
     }
-    own->next = descriptors[fd].first;
-    own->previous = &descriptors[fd].first;
+    d->ready = left | d->ended;
+}
+
+// Asks the system for everything that tasks still wait for on a descriptor.
+static bool attend(Descriptor *d, int fd) {
+    if (d->kept) return true;
+    short events = 0;
+    for (Interest *i = d->first; i; i = i->next)
+        if (!i->poll->revents) events |= i->poll->events;
+    return !events || i_events_watch(fd, events, ++d->serial);
+}
+
+static bool take_interest(Interest *own) {
+    int fd = own->poll->fd;
+    Descriptor *d = descriptor(fd);
+    if (!d) return false;
+    i_seize(&d->lock);
+    own->next = d->first;
+    own->previous = &d->first;
     if (own->next) own->next->previous = &own->next;
-    descriptors[fd].first = own;
+    d->first = own;
+    bool watched = attend(d, fd);
+    if (d->kept) hand_out(d, d->ready);
+    i_free(&d->lock);
+    return watched;
 }
 
 static void lose_interest(Interest *own) {
+    if (!own->previous) return;
+    Descriptor *d = descriptor(own->poll->fd);
+    i_seize(&d->lock);
     *own->previous = own->next;
     if (own->next) own->next->previous = own->previous;
+    i_free(&d->lock);
 }
 
 // For what the system cannot watch, such as a file, or if it has no descriptor left for the list.
@@ -721,24 +706,21 @@ static bool look_repeatedly(struct pollfd *fds, nfds_t count, int64_t end, bool 
 }
 
 static bool watch(struct pollfd *fds, nfds_t count, int timeout, bool idle) {
-    I_LOCKED;
     Task *task = i_current;
     int64_t end = timeout < 0 ? -1 : i_ticks() + timeout;
     Interest own[count + 1];
-    nfds_t taken = 0;
     bool watched = true;
+    task->outside = fds;
+    begin_to_wait(task);
     for (nfds_t i = 0; i < count; i++) {
         fds[i].revents = 0;
-        if (fds[i].fd < 0) continue;
-        own[taken] = (Interest) {.task = task, .poll = &fds[i]};
-        take_interest(&own[taken++]);
-        watched = watched && attend(fds[i].fd);
+        own[i] = (Interest) {.task = task, .poll = &fds[i]};
+        if (fds[i].fd >= 0) watched = take_interest(&own[i]) && watched;
     }
-    task->outside = fds;
-    task->count = watched ? taken : 0;
-    bool done = watched && park(idle, end);
-    task->count = 0;
-    while (taken) lose_interest(&own[--taken]);
+    if (count) __atomic_fetch_add(&watching, 1, __ATOMIC_SEQ_CST);
+    bool done = watched && wait_until(idle, end);
+    if (count) __atomic_fetch_sub(&watching, 1, __ATOMIC_SEQ_CST);
+    for (nfds_t i = 0; i < count; i++) lose_interest(&own[i]);
     if (!watched) done = look_repeatedly(fds, count, end, idle);
     task->outside = false;
     return done;
@@ -758,73 +740,242 @@ static void happen(Event event) {
         i_events_watch(signal_input, POLLIN, 0);
         return;
     }
-    Descriptor *d = &descriptors[event.fd];
-    if (d->serial != event.serial) return;
-    for (Interest *i = d->first; i; i = i->next) {
-        if (i->poll->revents) continue;
-        i->poll->revents = event.events & (short) (i->poll->events | POLLERR | POLLHUP);
-        if (i->poll->revents) i_wake(i->task);
+    Descriptor *d = descriptor(event.fd);
+    i_seize(&d->lock);
+    if (d->serial == event.serial) {
+        if (d->kept) d->ended |= event.ended;
+        hand_out(d, d->kept ? event.events | d->ready | d->ended : event.events);
+        attend(d, event.fd);
     }
-    attend(event.fd);
+    i_free(&d->lock);
 }
 
-static unsigned looked; // at which tick
-static int passed;      // how many tasks have got a processor since
-
-// The processor gives up the lock while it waits.
-static void events(int64_t remaining) {
-    int timeout = remaining > INT32_MAX ? INT32_MAX : (int) remaining;
-    if (ready)
-        timeout = 0;
-    else if (signal_pipe() < 0 && timeout > 50)
-        timeout = 50; // Check signals even when the process has run out of descriptors.
-    if (interrupted) return;
-    if (timeout) i_trim_stacks();
-    I_STORE(until, !timeout ? 0 : i_ticks() + timeout);
-    int held = 0;
-    if (timeout) {
-        I_STORE(polling, true);
-        __atomic_fetch_sub(&busy, 1, __ATOMIC_RELEASE);
-        held = i_let_go();
-    }
+static void look(int timeout) {
     Event found[128];
     int count = i_events_wait(found, 128, timeout);
     int error = errno;
-    if (timeout) {
-        if (limit > 1) wait_for_lock();
-        i_here()->processor->held = held;
-        __atomic_fetch_add(&busy, 1, __ATOMIC_RELAXED);
-        I_STORE(polling, false);
-        waking = false;
-    }
+    if (timeout) i_be_active();
     if (count < 0 && error != EINTR) {
         fprintf(stderr, "i: The system cannot wait: %s\n", strerror(error));
         abort();
     }
     for (int i = 0; i < count; i++) happen(found[i]);
-    looked = ticks;
-    passed = 0;
 }
 
-static int64_t expire(void) {
-    if (!timers.size) return INT64_MAX;
-    Timer first = timers.items[1];
-    int64_t remaining = first.wake - i_ticks();
-    if (remaining > 0) return remaining;
-    i_wake(first.task);
-    return 0;
+// ---- Processors ----
+
+static pthread_mutex_t list = PTHREAD_MUTEX_INITIALIZER; // for what follows
+static int idle = -1;                                    // the first processor that sleeps
+static int resting;                                      // how many sleep or wait for the system
+static int blocked;                                      // how many wait for a C function
+static int limit = 1;                                    // how many work at a time
+static bool waking;                                      // whether one is on its way to the work
+static bool ended;                                       // whether the program has
+static pthread_t threads[I_PROCESSORS];
+
+void i_limit_processors(int n) { limit = n; }
+
+// Only the first thread gets the signals of the program.
+static int start_thread(pthread_t *thread, void *(*run)(void *), void *argument) {
+    sigset_t ours, before;
+    sigemptyset(&ours);
+    sigaddset(&ours, SIGINT);
+    sigaddset(&ours, SIGTERM);
+    pthread_sigmask(SIG_BLOCK, &ours, &before);
+    int error = pthread_create(thread, NULL, run, argument);
+    pthread_sigmask(SIG_SETMASK, &before, NULL);
+    return error;
 }
 
-static void serve(Processor *p, Task *task) {
+static void *processor(void *argument);
+
+// There are more tasks than the processors run.
+static void find_help(void) {
+    __atomic_thread_fence(__ATOMIC_SEQ_CST);
+    if (limit == 1 || I_LOAD(waking)) return;
+    if (!I_LOAD(resting) && I_LOAD(i_started) - I_LOAD(blocked) >= limit) return;
+    pthread_mutex_lock(&list);
+    if (I_LOAD(waking) || ended) {
+    } else if (idle >= 0) {
+        Queue *q = &queues[idle];
+        idle = q->next;
+        I_STORE(resting, resting - 1);
+        I_STORE(waking, true);
+        q->called = true;
+        pthread_cond_signal(&q->call);
+    } else if (polling) {
+        I_STORE(waking, true);
+        interrupt_poll();
+    } else if (i_started - blocked < limit && i_started < I_PROCESSORS) {
+        int n = i_started;
+        I_STORE(waking, true);
+        __atomic_store_n(&i_started, n + 1, __ATOMIC_SEQ_CST);
+        if (start_thread(&threads[n], processor, &i_processors[n])) {
+            __atomic_store_n(&i_started, n, __ATOMIC_SEQ_CST);
+            limit = n > 1 ? n : 2; // the locks stay in use
+            I_STORE(waking, false);
+        }
+    }
+    pthread_mutex_unlock(&list);
+}
+
+// It would take too long to look at the time in each call, so a thread does nothing but ask all processors after a while, as
+// long as one of them wants it.
+static unsigned ticks;
+static pthread_mutex_t tick_lock = PTHREAD_MUTEX_INITIALIZER;
+static bool wanted, ticking, still; // still: there are no more ticks
+static pthread_cond_t tick = PTHREAD_COND_INITIALIZER;
+static pthread_t ticker;
+
+static void *count_ticks(void *unused) {
+    for (;;) {
+        pthread_mutex_lock(&tick_lock);
+        while (!wanted && !still) pthread_cond_wait(&tick, &tick_lock);
+        I_STORE(wanted, false);
+        pthread_mutex_unlock(&tick_lock);
+        if (I_LOAD(still)) return NULL;
+        nanosleep(&(struct timespec) {.tv_nsec = 1000000}, NULL);
+        I_STORE(ticks, ticks + 1);
+        i_ask_all();
+    }
+}
+
+static void want_tick(void) {
+    if (I_LOAD(wanted)) return;
+    pthread_mutex_lock(&tick_lock);
+    I_STORE(wanted, true);
+    if (ticking)
+        pthread_cond_signal(&tick);
+    else
+        ticking = !start_thread(&ticker, count_ticks, NULL);
+    pthread_mutex_unlock(&tick_lock);
+}
+
+// Whether the processor should not run its task for too long.
+static bool pending(Queue *q) {
+    return I_LOAD(q->length) || I_LOAD(queues[LEFT].length) ||
+           (!I_LOAD(polling) && (I_LOAD(watching) || I_LOAD(soonest) != INT64_MAX));
+}
+
+// The tasks of a processor that stops working are for the others.
+static void leave_tasks(Queue *q) {
+    if (!I_LOAD(q->length)) return;
+    move(q, &queues[LEFT], INT_MAX);
+    find_help();
+}
+
+Held i_begin_blocking(void) {
+    Held held = i_let_go();
+    if (limit == 1) return held;
+    __atomic_fetch_add(&blocked, 1, __ATOMIC_SEQ_CST);
+    leave_tasks(own_queue());
+    i_be_calm();
+    return held;
+}
+
+void i_end_blocking(Held held) {
+    int error = errno;
+    if (limit > 1) {
+        i_be_active();
+        __atomic_fetch_sub(&blocked, 1, __ATOMIC_SEQ_CST);
+    }
+    i_take_back(held);
+    errno = error;
+}
+
+bool i_answer(void) {
+    Processor *p = i_here()->processor;
+    __atomic_store_n(&p->asked, 0, __ATOMIC_SEQ_CST);
+    i_make_way();
+    if (interrupted && atomic_exchange(&interrupted, 0)) i_cancel(root);
+    Task *task = i_current;
+    if (!i_continue()) return false;
+    // A shield can end at any time.
+    if (I_LOAD(task->cancelled) || I_LOAD(task->broken)) i_ask();
+    Queue *q = own_queue();
+    World *world = task->world;
+    bool others = pending(q);
+    if (!others && !(world && I_LOAD(world->next))) return true;
+    if (q->ticks == I_LOAD(ticks) || (!others && !lasts_long(world))) {
+        want_tick();
+        return true;
+    }
+    leave(YIELD);
+    return i_continue();
+}
+
+// ---- Tasks ----
+
+void i_start_task(Task *task, void (*run)(void *), void *argument, Countdown *countdown) {
+    if (task != root) i_begin_parallel();
+    Processor *p = i_here()->processor;
+    *task = (Task) {.run = run, .argument = argument, .context = i_shared(i_context()), .countdown = countdown};
+    task->held.times = p->locks != 0;
+    task->held.lock = p->locks ? p->held[p->locks - 1].lock : NULL;
+    if (i_current && i_current->world) {
+        i_seize(&worlds);
+        task->world = i_current->world;
+        task->world->tasks++;
+        task->world->active++;
+        i_free(&worlds);
+    }
+    enqueue(task, false, false);
+}
+
+static void count_down(Countdown *c) {
+    int64_t left = __atomic_load_n(&c->left, __ATOMIC_RELAXED);
+    while (left > 1)
+        if (__atomic_compare_exchange_n(&c->left, &left, left - 1, true, __ATOMIC_RELEASE, __ATOMIC_RELAXED)) return;
+    I_HOLDS(c->lock);
+    if (!__atomic_sub_fetch(&c->left, 1, __ATOMIC_ACQ_REL)) i_wake(c->owner);
+}
+
+// Who waits for the task can free it as soon as its lock is given up. It wakes that one, and only then leaves the world of
+// both, or nothing there would seem able to go on. Until then, 'nobody' has its turn.
+static void finish(Processor *p, Task *task) {
+    static Task nobody;
+    World *world = task->world;
+    if (world) {
+        i_seize(&worlds);
+        if (world->turn == task) world->turn = &nobody;
+        i_free(&worlds);
+    }
+    if (task->home) {
+        Queue *home = &queues[task->home - 1];
+        i_seize(&home->lock);
+        if (task->older) task->older->newer = task->newer;
+        *(task->newer ? &task->newer->older : &home->tasks) = task->older;
+        i_free(&home->lock);
+    }
+    i_free_fiber(task->stack);
+    task->stack = NULL;
+    I hold = task->hold;
+    Countdown *countdown = task->countdown;
+    task->finished = true;
+    p->task = NULL;
+    i_let_go();
+    if (countdown) count_down(countdown);
+    if (hold) i_drop(hold);
+    if (world) {
+        i_seize(&worlds);
+        leave_world(world, &nobody);
+        i_free(&worlds);
+    }
+}
+
+static void serve(Processor *p, Queue *q, Task *task) {
+    i_take_back(task->held);
     p->task = task;
-    task->on = p;
-    p->ticks = ticks;
-    serving++;
-    served++;
+    if (task->world) task->world->from = time_of_processor();
+    I_STORE(task->on, p);
+    q->ticks = I_LOAD(ticks);
+    bool more = pending(q);
+    if (more) want_tick();
     __atomic_store_n(&p->asked,
-                     pending() || (task->world && task->world->next) || task->cancelled || task->broken || stopping ||
-                         interrupted,
+                     more || (task->world && I_LOAD(task->world->next)) || I_LOAD(task->cancelled) ||
+                         I_LOAD(task->broken) || interrupted,
                      __ATOMIC_SEQ_CST);
+    i_make_way();
     if (!task->stack) {
         task->stack = i_fiber(task->run, task->argument, i_move(&task->context));
         if (!task->stack) {
@@ -833,56 +984,110 @@ static void serve(Processor *p, Task *task) {
         }
     }
     bool done = i_resume(task->stack);
-    serving--;
-    task->on = NULL;
-    if (done) {
-        i_leave_clock(NULL);
-        task->finished = true;
-        task->running = false;
-        i_free_fiber(task->stack);
-        task->stack = NULL;
-        if (task->hold) i_drop(task->hold);
+    I_STORE(task->on, NULL);
+    if (done)
+        finish(p, task);
+    else {
+        put_aside(task, exits[p - i_processors]);
+        p->task = NULL;
     }
-    p->task = NULL;
 }
 
-// The work of a processor until the program ends. It has the lock except while it runs a task or waits.
+// ---- The work of a processor ----
+
+// Waits for the system in place of all others.
+static void wait_for_events(bool signals) {
+    i_trim_stacks();
+    i_seize(&hours);
+    int64_t now = i_ticks();
+    int64_t time = soonest == INT64_MAX ? INT32_MAX : soonest > now ? soonest - now : 0;
+    int timeout = time > INT32_MAX ? INT32_MAX : (int) time;
+    // Check signals even when the process has run out of descriptors.
+    if (!signals && timeout > 50) timeout = 50;
+    until = now + timeout;
+    i_free(&hours);
+    if (timeout) i_be_calm();
+    look(timeout);
+    i_seize(&hours);
+    until = INT64_MIN;
+    i_free(&hours);
+}
+
+// Waits until there may be something to do. 'surplus' says that enough others work.
+static void rest(Queue *q, bool surplus) {
+    pthread_mutex_lock(&list);
+    __atomic_store_n(&resting, resting + 1, __ATOMIC_SEQ_CST);
+    __atomic_thread_fence(__ATOMIC_SEQ_CST);
+    bool others = resting < i_started || blocked;
+    if (ended || interrupted || (any_ready() && !surplus)) {
+        I_STORE(resting, resting - 1);
+        pthread_mutex_unlock(&list);
+    } else if (!others && !I_LOAD(watching) && I_LOAD(soonest) == INT64_MAX) {
+        I_STORE(resting, resting - 1);
+        pthread_mutex_unlock(&list);
+        end_deadlock(NULL);
+    } else if (polling) {
+        q->next = idle;
+        idle = (int) (q - queues);
+        q->called = false;
+        i_be_calm();
+        while (!q->called && !ended) pthread_cond_wait(&q->call, &list);
+        pthread_mutex_unlock(&list);
+        i_be_active();
+    } else {
+        I_STORE(polling, true);
+        bool signals = signal_pipe() >= 0;
+        pthread_mutex_unlock(&list);
+        // A signal before there was a pipe has only left its number.
+        if (!interrupted) wait_for_events(signals);
+        pthread_mutex_lock(&list);
+        I_STORE(polling, false);
+        I_STORE(resting, resting - 1);
+        pthread_mutex_unlock(&list);
+    }
+}
+
 static void work_on(void *argument) {
     Processor *p = argument;
-    i_lock();
-    if (p != i_processors) waking = false;
-    while (!ended) {
-        if (atomic_exchange(&interrupted, 0)) i_cancel(root);
-        int64_t remaining = expire();
-        // While tasks are ready, look at the system only now and then.
-        if (!polling && watching && ready && (looked != ticks || ++passed == 64)) events(0);
-        bool rest = (resting && resting-- && working() > 1) || working() > limit;
-        if (ready && !rest) {
-            Task *next = ready;
-            I_STORE(ready, next->next);
-            if (!ready) last = &ready;
-            if (pending()) {
-                if (lengthy) find_help();
-                want_tick();
-            }
-            serve(p, next);
-        } else if (!ready && !serving && !watching && !timers.size) {
-            if (!waiting) abort();
-            waiting->deadlock = true;
-            i_wake(waiting);
-        } else if (!ready && !polling)
-            events(remaining);
-        else {
-            if (ready) want_tick();
-            I_STORE(sleeping, sleeping + 1);
-            __atomic_fetch_sub(&busy, 1, __ATOMIC_RELEASE);
-            while (!waking && !ended) wait_on(&work);
-            __atomic_fetch_add(&busy, 1, __ATOMIC_RELAXED);
-            I_STORE(sleeping, sleeping - 1);
-            waking = false;
+    Queue *q = own_queue();
+    bool arrives = p != i_processors; // whether another one may have called it
+    i_be_active();
+    while (!I_LOAD(ended)) {
+        if (interrupted && atomic_exchange(&interrupted, 0)) i_cancel(root);
+        if (I_LOAD(i_started) - I_LOAD(resting) - I_LOAD(blocked) > limit) {
+            leave_tasks(q);
+            rest(q, true);
         }
+        // While there are tasks, look at the rest only now and then.
+        Task *task = NULL;
+        if (q->looked != I_LOAD(ticks) || ++q->passed == 64) {
+            q->looked = I_LOAD(ticks);
+            q->passed = 0;
+            expire();
+            if (I_LOAD(watching) && !I_LOAD(polling)) look(0);
+            task = take(&queues[LEFT]);
+        }
+        if (!task) task = take(q);
+        if (!task) {
+            expire();
+            task = take(q);
+        }
+        if (!task) task = take_from_others(q);
+        // Who started a task meanwhile has relied on this one to come.
+        bool more = false;
+        if (arrives) {
+            I_STORE(waking, false);
+            more = task && any_ready();
+        }
+        arrives = !task;
+        if (!task) {
+            rest(q, false);
+            continue;
+        }
+        if (more || I_LOAD(q->length)) find_help();
+        serve(p, q, task);
     }
-    i_unlock();
+    i_be_calm();
 }
 
 typedef struct {
@@ -897,33 +1102,38 @@ static void program(void *argument) {
     p->result = p->start();
     i_lock();
     p->reason = i_leave();
-    ended = true;
-    pthread_cond_broadcast(&work);
+    pthread_mutex_lock(&list);
+    I_STORE(ended, true);
+    for (int i = idle; i >= 0; i = queues[i].next) pthread_cond_signal(&queues[i].call);
+    bool waits = polling;
+    pthread_mutex_unlock(&list);
+    if (waits && signal_output >= 0) interrupt_poll();
     pthread_mutex_lock(&tick_lock);
     I_STORE(still, true);
     pthread_cond_signal(&tick);
     pthread_mutex_unlock(&tick_lock);
-    if (polling && until) interrupt_poll();
 }
 
 static void *processor(void *argument) {
     i_enter(argument, work_on, argument);
-    __atomic_fetch_sub(&busy, 1, __ATOMIC_RELEASE);
     return NULL;
 }
 
 I i_main_task(I (*start)(void)) {
+    for (int i = 0; i < I_PROCESSORS; i++) pthread_cond_init(&queues[i].call, NULL);
     Program p = {.start = start};
     Task task;
     root = &task;
-    i_start_task(root, program, &p);
+    i_lock();
+    i_start_task(root, program, &p, NULL);
+    i_unlock();
     struct sigaction action = {.sa_handler = interrupt}, old_int, old_term;
     sigemptyset(&action.sa_mask);
     void (*old_pipe)(int) = signal(SIGPIPE, SIG_IGN);
     sigaction(SIGINT, &action, &old_int);
     sigaction(SIGTERM, &action, &old_term);
     work_on(i_processors);
-    for (int i = 1; i < started; i++) pthread_join(threads[i], NULL);
+    for (int i = 1; i < i_started; i++) pthread_join(threads[i], NULL);
     if (ticking) pthread_join(ticker, NULL);
     signal(SIGPIPE, old_pipe);
     sigaction(SIGINT, &old_int, NULL);
@@ -934,9 +1144,10 @@ I i_main_task(I (*start)(void)) {
         signal_output = signal_input = -1;
     }
     i_events_close();
-    free(descriptors);
-    descriptors = NULL;
-    room = 0;
+    for (int i = 0; i < PARTS; i++) {
+        free(descriptors[i]);
+        descriptors[i] = NULL;
+    }
     root = NULL;
     free(timers.items);
     timers = (Timers) {0};
@@ -953,7 +1164,6 @@ static void unlink_waiter(Waiters *list, Waiter *waiter) {
 }
 
 bool i_wait_to_exchange(Waiters *list, uint64_t world, Waiter *waiter) {
-    I_LOCKED;
     waiter->task = i_current;
     waiter->previous = list->tail;
     *(list->tail ? &list->tail->next : &list->head) = waiter;
@@ -986,15 +1196,10 @@ void i_serve(Waiters *list, Waiter *waiter) {
 }
 
 void i_wake_first(Waiters *list) {
-    I_LOCKED;
     if (list->head) i_wake(list->head->task);
 }
 
 void i_notify(Waiters *list, bool all) {
-    I_LOCKED;
-    for (Waiter *w = list->head; w; w = w->next) {
-        if (w->task->running) continue;
-        i_wake(w->task);
-        if (!all) break;
-    }
+    for (Waiter *w = list->head; w; w = w->next)
+        if (i_wake(w->task) && !all) break;
 }

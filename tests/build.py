@@ -228,6 +228,20 @@ def signals():
                 if child.poll() is None:
                     os.killpg(child.pid, signal.SIGKILL)
 
+    # A signal can arrive while the processors still start.
+    write("stop/src/main.i", serve)
+    command("build", "stop")
+    for _ in range(100):
+        with subprocess.Popen([root / "stop/bin/stop"], env=env, text=True, stdout=subprocess.PIPE,
+                              stderr=subprocess.PIPE) as child:
+            try:
+                assert child.stderr.readline() == "serving\n"
+                child.terminate()
+                output, errors = child.communicate(timeout=10)
+                assert child.returncode == 143 and output == "cleaned up\n", (child.returncode, output, errors)
+            finally:
+                child.kill()
+
 
 with TemporaryDirectory(prefix="i native ") as temp:
     root = Path(temp).resolve()

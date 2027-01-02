@@ -23,7 +23,6 @@ struct Fiber {
     void (*start)(void *);
     void *argument;
     I locals;
-    int64_t started; // in nanoseconds
     bool done;
 #if __has_feature(address_sanitizer)
     void *saved;
@@ -180,19 +179,19 @@ void i_trim_stacks(void) {
     while (p->spare_count > 64) munmap(take_spare(p), I_REGION);
 }
 
-// A spare stack has no memory below SHALLOW. A task needs several microseconds to get there,
-// because the system has to supply each page, so a shorter one needs no question to the system.
+// A spare stack has no memory below SHALLOW. A deep recursion leaves something in the page there, if only the addresses that
+// its calls return to. To read a page that was never written does not give it memory of its own.
+#if __has_feature(thread_sanitizer)
+__attribute__((no_sanitize("thread")))
+#endif
 static bool shallow(Fiber *f) {
 #if __has_feature(address_sanitizer)
     return false;
 #endif
-    if (i_nanoseconds() - f->started < 2000) return true;
-#ifdef __APPLE__
-    char used = 0;
-#else
-    unsigned char used = 0;
-#endif
-    return !mincore(f->stack + I_REGION - SHALLOW, page_size(), &used) && !(used & 1);
+    const uint64_t *page = (const uint64_t *) (f->stack + I_REGION - SHALLOW);
+    uint64_t used = 0;
+    for (size_t i = 0; i < 4096 / sizeof *page; i++) used |= page[i];
+    return !used;
 }
 
 static void release(Fiber *f) {
@@ -215,7 +214,6 @@ static Fiber *make(Processor *p, void (*start)(void *), void *argument, I contex
     f->argument = argument;
     f->locals = context;
     f->start = start;
-    f->started = i_nanoseconds();
 #if __has_feature(address_sanitizer)
     f->bottom = f->stack + page_size();
     f->extent = (size_t) ((char *) here_of(f) - f->stack) - page_size();

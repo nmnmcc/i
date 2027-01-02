@@ -223,6 +223,14 @@ typedef struct Freed {
     struct Freed *next;
 } Freed;
 
+// A lock that the running function has, and how many times.
+typedef struct {
+    struct Lock *lock; // see tasks.h
+    int times;
+} Held;
+
+enum { I_LOCKS = 4 };
+
 // A Processor is a thread that runs tasks, one at a time. What it has needs no lock.
 typedef struct {
     int asked; // see 'i_asked'
@@ -236,8 +244,9 @@ typedef struct {
     char *spares; // the regions of tasks that have ended
     size_t spare_count;
     struct Task *task;
-    int held;                      // see 'i_lock' in tasks.h
-    unsigned ticks;                // see 'want_tick' in scheduler.c
+    bool active; // see locks.c
+    Held held[I_LOCKS];
+    int locks;
     uint16_t foreign[I_STEPS + 1]; // how many shared objects it has freed since it last gave a list away
 } __attribute__((aligned(128))) Processor;
 
@@ -467,13 +476,13 @@ bool i_answer(void); // returns false if the function is to be left
 // Meanwhile the function must not use any i value. With one processor, the other tasks wait as well.
 #define I_BLOCKING(call)                                                                                               \
     ({                                                                                                                 \
-        int held_ = i_begin_blocking();                                                                                \
+        Held held_ = i_begin_blocking();                                                                               \
         __typeof__(call) result_ = (call);                                                                             \
         i_end_blocking(held_);                                                                                         \
         result_;                                                                                                       \
     })
-int i_begin_blocking(void);
-void i_end_blocking(int held);
+Held i_begin_blocking(void);
+void i_end_blocking(Held held);
 
 // ---- Patterns [4.16] ----
 

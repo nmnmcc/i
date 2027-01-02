@@ -110,7 +110,6 @@ Object *i_more(size_t size) {
 }
 
 static Cells common = {.threshold = 256};
-bool i_several;
 
 // The cells of the running stack. One processor needs only one list.
 static Cells *cells_here(void) { return i_several ? &i_here()->cells : &common; }
