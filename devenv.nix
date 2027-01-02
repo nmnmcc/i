@@ -11,7 +11,7 @@
   apple.sdk = null;
 
   # The setup of a standard environment exports CC, also over a value in env.
-  stdenv = if pkgs.stdenv.isLinux then pkgs.clangStdenv else pkgs.stdenv;
+  stdenv = lib.mkIf pkgs.stdenv.isLinux pkgs.clangStdenv;
 
   languages.javascript = {
     enable = true;
