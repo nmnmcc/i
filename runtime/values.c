@@ -185,6 +185,8 @@ I i_big(int64_t value) {
 // Immutable values cannot form a cycle by themselves. A reference stored in a
 // cell can point back to it through any number of closures, sets and arrays. Walk
 // just this subgraph when the number of surviving cells grows and at shutdown.
+// A few cells can lead to all the data of a program. So a walk also has to wait
+// for one new cell for each 32 objects that the last one found.
 // All i code runs on one scheduler, and this walk never calls it.
 enum { VISITED = 1 << 6, LIVE = 1 << 7 };
 
@@ -257,8 +259,9 @@ static void collect_cells(void) {
         i_drop(previous);
         i_drop((I) cell);
     }
+    size_t found = all.length;
     free(all.items);
-    threshold = 256 + cell_count * 2;
+    threshold = 256 + cell_count * 2 + found / 32;
 }
 
 I i_cell(I value) {
