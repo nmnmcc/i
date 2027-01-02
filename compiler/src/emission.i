@@ -8,11 +8,10 @@
 	compiler/checking,
 	(#Coverage) = compiler/coverage,
 	compiler/emit/closures,
-	(#Do, Code, keep, move, write) = compiler/emit/code,
+	(#Do, Code, Step, give, write) = compiler/emit/code,
 	compiler/emit/entries,
 	(expression, hit, statement) = compiler/emit/expressions,
 	(label, location) = compiler/emit/literals,
-	(settle) = compiler/emit/ownership,
 	compiler/emit/records,
 	compiler/emit/shapes,
 	(#Frame, #Generator, add, buffer, create, fields, frame, global) = compiler/emit/storage,
@@ -107,11 +106,11 @@ start = (f : #Frame, evaluation : Option[#Node]) <- (g : #Generator, _ : #Bindin
 	addresses()
 	definitions(f)
 	arg = evaluation
-		|> (#Some(fn)) { move(closures.closure(expression, f, fn, #False())) }
-		 & (#None()) { keep(global(p.main)) }
+		|> (#Some(fn)) { give(closures.closure(expression, f, fn, #False())) }
+		 & (#None()) { give(global(p.main)) }
 	out = (code : Code) { add(f, #Do(code = code)) }
 	@if(host != "", out(arrays.of("result=" <> host <> "(i_unit,", arg, ",0,0,0,(Services*)&initial,0);\n")), {
-		out(arrays.of("result=i_apply1(", keep(global(p.run)), ",", arg, ",(Services*)&initial);\n"))
+		out(arrays.of("result=i_apply1(", give(global(p.run)), ",", arg, ",(Services*)&initial);\n"))
 	})
 	@if(g.evaluation, out(arrays.of("result=i_write_expansion(result);\n")), {
 		site = location(binding(p.main).target)
@@ -120,7 +119,7 @@ start = (f : #Frame, evaluation : Option[#Node]) <- (g : #Generator, _ : #Bindin
 	out(arrays.of("goto failed;\ninvalid:i_panic(\"Invalid binding.\");\nfailed:i_clear(v," <> show(f.slots.get()) <> ");i_drop_services(s);return result;\n"))
 }
 
-unit = (f : #Frame) <- (g : #Generator, _ : #Modules) -> #Output {
+unit = (f : #Frame, steps : Array[Step]) <- (g : #Generator, _ : #Modules) -> #Output {
 	out = buffer()
 	out.add("// SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-i-runtime-exception\n")
 	out.add("#include \"native.h\"\n#include <string.h>\n#include <math.h>\n")
@@ -134,8 +133,7 @@ unit = (f : #Frame) <- (g : #Generator, _ : #Modules) -> #Output {
 	out.add("\nstatic I start(void){\nI v[" <> show(f.slots.get() + 1) <> "]={0},result=0;\nServices *s=NULL;\n")
 	out.add(g.init.text())
 	out.add("\n")
-	steps = settle(lists.to_array(lists.reverse(f.steps.get())), f.slots.get())
-	write(steps, 0, f.slots.get(), out.add)
+	write(steps, arrays.of(), f.slots.get(), out.add)
 	testing = @if(options.is_some(modules.find("std/$runner")), "true", "false")
 	out.add("\n}\nint main(int argc,char **argv){i_testing=" <> testing <> ";return i_run(argc,argv,start,globals," <> show(count) <> ");}\n")
 	#Output(source = out.text(), externals = lists.to_array(lists.reverse(g.externals.get())))
@@ -155,7 +153,7 @@ generate = (evaluation : Option[#Node], points : Option[#Coverage]) <- (g : #Gen
 	start(f, evaluation)
 	closures.variants(expression, f)
 	shapes.finish()
-	unit(f)
+	unit(f, closures.finish(lists.to_array(lists.reverse(f.steps.get())), f.slots.get()))
 }
 
 // emit writes one program or a single compile-time evaluator.

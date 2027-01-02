@@ -7,7 +7,7 @@
 (
 	(#Bindings, binding) = compiler/bindings,
 	(positional) = compiler/construction,
-	(#Enter, #Field, #Leave, #Supply, #Variable, Value, keep, move) = compiler/emit/code,
+	(#Enter, #Field, #Leave, #Slot, #Supply, Value, give) = compiler/emit/code,
 	(service) = compiler/emit/shapes,
 	(#Frame, #Generator, Expression, add, reserve) = compiler/emit/storage,
 	(#Fault, fail) = compiler/faults,
@@ -28,14 +28,14 @@ provide = (expression : Expression, f : #Frame, x : #Node, tail : Bool) <- (g : 
 	@if(t.form != "keys", fail("4.14", given.token.at, "Expected a fixed set of services."), ())
 	values = @if(positional(given), {
 		arrays.map(given.parts, (item) {
-			@if(item.id == 0 || g.selection.live.has(item.id), move(expression(f, item, #False())), "")
+			@if(item.id == 0 || g.selection.live.has(item.id), give(expression(f, item, #False())), "")
 		})
 	}, {
 		set = expression(f, given, #False())
-		arrays.map_indexed(t.parts, (i, _) { keep(#Field(of = set, index = i)) })
+		arrays.map_indexed(t.parts, (i, _) { give(#Field(of = set, index = i)) })
 	})
 	@if(arrays.all(values, (v) { v == "" }), expression(f, part(x, 0), tail), {
-		before = @if(tail, #None(), #Some(#Variable(index = reserve(f))))
+		before = @if(tail, #None(), #Some(#Slot(index = reserve(f))))
 		add(f, #Enter(before = before))
 		arrays.each_indexed(values, (i, value) {
 			@if(value == "", (), {

@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // The steps of a function, between the syntax tree and the C text. A step names the places that it uses and says what
-// happens to the reference in each: 'read' only looks at the value, 'keep' takes another reference, and 'move' takes
-// the one that the place has. So a pass can decide about ownership without reading C.
+// happens to the reference in each: 'read' only looks at the value, 'keep' takes another reference, 'give' needs one and
+// leaves the choice to a later pass, and 'move' takes the one that the place has. So a pass can decide about ownership
+// without reading C.
 
 (
 	(flags) = compiler/emit/slots,
@@ -11,8 +12,8 @@
 
 (
 	Place,
-	#Temporary(..),
-	#Variable(..),
+	#Slot(..),
+	#Argument(..),
 	#Captured(..),
 	#Global(..),
 	#Boxed(..),
@@ -28,7 +29,7 @@
 	#Set(..),
 	#Assign(..),
 	#Look(..),
-	#Part(..),
+	#Drop(..),
 	#Take(..),
 	#Test(..),
 	#Choose(..),
@@ -39,10 +40,10 @@
 	#Enter(..),
 	#Supply(..),
 	#Leave(..),
+	#Function(..),
 	read,
-	keep,
-	move,
-	named,
+	give,
+	hand,
 	owner,
 	member,
 	text,
@@ -53,11 +54,11 @@
 	write,
 )
 
-// A #Temporary is a slot that one expression fills and one other takes.
-#Temporary = (index = Int)
+// A #Slot has a value that the function owns.
+#Slot = (index = Int)
 
-// A #Variable is a slot that can be used many times, because it has a name in the program.
-#Variable = (index = Int)
+// An #Argument is a value that the caller owns, and keeps until the function returns.
+#Argument = (index = Int)
 
 // A #Captured value belongs to the running function value.
 #Captured = (index = Int)
@@ -77,13 +78,15 @@
 // A #Borrowed value is a part of a value that stays in its place for as long as the part is used.
 #Borrowed = (index = Int, of = Place)
 
-Place = #Temporary | #Variable | #Captured | #Global | #Boxed | #Field | #Borrowed | #Self
+Place = #Slot | #Argument | #Captured | #Global | #Boxed | #Field | #Borrowed | #Self
 
 // A Value is a C expression that needs no reference, or the place of a value that is counted.
 Value = String | Place
 
-// A #Use says what happens to the reference in a place.
-#Use = (place = Place, mode = "read" | "keep" | "move")
+// A #Use says what happens to the reference in a place. 'to' is the function and the parameter that a call gives it to.
+#Use = (place = Place, mode = Mode, to = Option[(String, Int)])
+
+Mode = "read" | "keep" | "give" | "move"
 
 // A Piece is C text or the use of a place.
 Piece = String | #Use
@@ -103,8 +106,8 @@ Code = Array[Piece]
 // #Look remembers a borrowed part, to load it just once.
 #Look = (target = #Borrowed)
 
-// #Part fills a slot with a field of a record that is not used any more.
-#Part = (target = Place, from = Piece, index = Int)
+// #Drop ends the use of a slot.
+#Drop = (index = Int)
 
 // #Take fills slots from 'first' on with the parts of a value, or goes on with the next branch if it has other keys.
 #Take = (plan = String, from = Piece, first = Int, count = Int, miss = String)
@@ -138,22 +141,26 @@ Code = Array[Piece]
 // #Leave brings back the services that #Enter has stored.
 #Leave = (before = Place)
 
-// A Step is one action of a function.
-Step = #Do | #Set | #Assign | #Look | #Part | #Take | #Test | #Choose | #Arms | #Return | #Jump | #Enter | #Supply | #Leave
+// A #Function has all its steps, but is not C yet. 'id' is its entry. The first slots are its arguments. An open function
+// can also be called as a value, by code that gives a reference to each argument. 'apart' releases each slot by itself.
+#Function = (id = String, name = String, arguments = Int, slots = Int, steps = Array[Step], open = Bool, apart = Bool)
 
-use = (v : Value, mode : "read" | "keep" | "move") -> Piece { v |> (code : String) { code } & (place) { #Use(place = place, mode = mode) } }
+// A Step is one action of a function.
+Step = #Do | #Set | #Assign | #Look | #Drop | #Take | #Test | #Choose | #Arms | #Return | #Jump | #Enter | #Supply | #Leave
+
+use = (v : Value, mode : Mode, to : Option[(String, Int)] = #None()) -> Piece {
+	v |> (code : String) { code } & (place) { #Use(place = place, mode = mode, to = to) }
+}
 
 // read looks at a value.
 read = (v : Value) -> Piece { use(v, "read") }
 
-// keep takes another reference to a value.
-keep = (v : Value) -> Piece { use(v, "keep") }
+// give hands over a reference to a value. A part of a record stays in the record, which can need it again.
+give = (v : Value) -> Piece { v |> (_ : #Slot) { use(v, "give") } & (_) { use(v, "keep") } }
 
-// move gives a reference away: that of a temporary, or another one to a value that stays in its place.
-move = (v : Value) -> Piece { v |> (_ : #Temporary) { use(v, "move") } & (_) { keep(v) } }
-
-// named lets a value be used more than once.
-named = (v : Value) -> Value { v |> (#Temporary(index = i)) { #Variable(index = i) } & (_) { v } }
+// hand gives a value to code that can change it in place if nothing else has it. So the last use of a part of a record
+// takes the record apart.
+hand = (v : Value, to : Option[(String, Int)] = #None()) -> Piece { use(v, "give", to) }
 
 // member is a field of a value that stays in its place.
 member = (of : Value, index : Int) -> Value {
@@ -165,7 +172,8 @@ member = (of : Value, index : Int) -> Value {
 text = (v : Value) -> String {
 	v
 	|> (code : String) { code }
-	 & (slot : #Temporary | #Variable) { "v[" <> show(slot.index) <> "]" }
+	 & (#Slot(index = i)) { "v[" <> show(i) <> "]" }
+	 & (#Argument(index = i)) { "a" <> show(i) }
 	 & (#Captured(index = i)) { "I_CAPTURED(self," <> show(i) <> ")" }
 	 & (#Global(index = i)) { "globals[" <> show(i) <> "]" }
 	 & (#Boxed(cell = place)) { "((Cell*)" <> text(place) <> ")->value" }
@@ -177,7 +185,7 @@ text = (v : Value) -> String {
 // root finds the slot that has to keep its value for as long as a place is used.
 root = (v : Value) -> Option[Int] {
 	v
-	|> (slot : #Temporary | #Variable) { #Some(slot.index) }
+	|> (#Slot(index = i)) { #Some(i) }
 	 & (#Field(of = of, ..)) { root(of) }
 	 & (#Borrowed(of = of, ..)) { root(of) }
 	 & (#Boxed(cell = cell)) { root(cell) }
@@ -192,7 +200,6 @@ change = (s : Step, by : (#Use) -> Piece) -> Step {
 	|> (x : #Do) { #Do(code = all(x.code)) }
 	 & (x : #Set) { #Set(..x, code = all(x.code)) }
 	 & (x : #Assign) { #Assign(..x, value = one(x.value)) }
-	 & (x : #Part) { #Part(..x, from = one(x.from)) }
 	 & (x : #Take) { #Take(..x, from = one(x.from)) }
 	 & (x : #Test) { #Test(..x, code = all(x.code)) }
 	 & (x : #Choose) { #Choose(..x, test = all(x.test)) }
@@ -207,7 +214,7 @@ pieces = (s : Step) -> Code {
 	s
 	|> (x : #Do | #Set | #Test) { x.code }
 	 & (x : #Assign | #Return | #Supply) { arrays.of(x.value) }
-	 & (x : #Part | #Take) { arrays.of(x.from) }
+	 & (x : #Take) { arrays.of(x.from) }
 	 & (x : #Look) { arrays.of(read(x.target.of)) }
 	 & (x : #Choose) { x.test }
 	 & (x : #Jump) { arrays.append(x.values, arrays.of(x.self)) }
@@ -218,7 +225,7 @@ pieces = (s : Step) -> Code {
 // Explicit addresses let Clang keep individual values in registers.
 clear = (slots : Array[Int]) -> String {
 	strings.concat(arrays.map(arrays.reverse(slots), (i) {
-		v = text(#Variable(index = i))
+		v = text(#Slot(index = i))
 		"if(" <> v <> ")i_drop(" <> v <> ");\n"
 	}))
 }
@@ -227,7 +234,7 @@ clear = (slots : Array[Int]) -> String {
 // only the record has can change in place. What is in a cell stays there.
 owner = (v : Value) -> Option[Int] {
 	v
-	|> (slot : #Temporary | #Variable) { #Some(slot.index) }
+	|> (#Slot(index = i)) { #Some(i) }
 	 & (#Field(of = of, ..)) { owner(of) }
 	 & (#Borrowed(of = of, ..)) { owner(of) }
 	 & (_) { #None() }
@@ -240,7 +247,7 @@ taken = (v : Value) -> String {
 	 & (_) { "i_move(&" <> text(v) <> ")" }
 }
 
-slot = (target : Place) -> Option[Int] { target |> (x : #Temporary | #Variable) { #Some(x.index) } & (_) { #None() } }
+slot = (target : Place) -> Option[Int] { target |> (#Slot(index = i)) { #Some(i) } & (_) { #None() } }
 
 // ends means that nothing comes after these steps, because the function ends with them.
 ends = (steps : Array[Step]) -> Bool {
@@ -251,8 +258,8 @@ ends = (steps : Array[Step]) -> Bool {
 	 & (_) { #False() }
 }
 
-// write turns steps into C. The first slots have the arguments when the steps begin.
-write = (steps : Array[Step], arguments : Int, slots : Int, add : (String) -> ()) -> () {
+// write turns steps into C. The slots of 'given' have values when the steps begin.
+write = (steps : Array[Step], given : Array[Int], slots : Int, add : (String) -> ()) -> () {
 	// The slots that can have a value at this point, on any path to it. After the end of the function there are none.
 	filled = flags(slots)
 	missed = table[String, Array[Int]]()
@@ -272,11 +279,11 @@ write = (steps : Array[Step], arguments : Int, slots : Int, add : (String) -> ()
 	piece = (p : Piece) -> () {
 		p
 		|> (code : String) { add(code) }
-		 & (#Use(place = place, mode = mode)) {
+		 & (#Use(place = place, mode = mode, ..)) {
 			name = text(place)
 			mode
 			|> ("read") { add(name) }
-			 & ("keep") { add("i_keep(" <> name <> ")") }
+			 & (_ : "keep" | "give") { add("i_keep(" <> name <> ")") }
 			 & ("move") {
 				options.each(owner(place), filled.clear)
 				add(taken(place))
@@ -301,12 +308,9 @@ write = (steps : Array[Step], arguments : Int, slots : Int, add : (String) -> ()
 			fill(target)
 		 }
 		 & (#Look(target = target)) { add("I " <> text(target) <> "=" <> text(target.of) <> ";\n") }
-		 & (#Part(target = target, from = from, index = index)) {
-			name = text(target)
-			add(name <> "=i_field(")
-			piece(from)
-			add("," <> show(index) <> ");\nif(!" <> name <> ")goto failed;\n")
-			fill(target)
+		 & (#Drop(index = i)) {
+			add("i_release(&v[" <> show(i) <> "]);\n")
+			filled.clear(i)
 		 }
 		 & (#Take(plan = plan, from = from, first = first, count = count, miss = miss)) {
 			add("if(!i_take(&" <> plan <> ",")
@@ -393,6 +397,6 @@ write = (steps : Array[Step], arguments : Int, slots : Int, add : (String) -> ()
 			options.each(slot(before), filled.clear)
 		 }
 	}
-	arrays.each(arrays.range(0, arguments), filled.set)
+	arrays.each(given, filled.set)
 	arrays.each(steps, step)
 }

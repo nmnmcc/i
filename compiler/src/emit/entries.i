@@ -22,7 +22,8 @@
 	target,
 	prepare,
 	begin,
-	entry,
+	open,
+	adapter,
 	value,
 	foreign,
 	wrapper,
@@ -114,9 +115,13 @@ begin = (id : String) <- (g : #Generator) -> () {
 	g.bodies.add("static I " <> id <> "(I self,I a0,I a1,I a2,I a3,Services *s,Sites sites){\n")
 }
 
-// entry writes the adapter and any immutable code and function objects,
-// then starts the function body.
-entry = (t : #Target, captures : Int) <- (g : #Generator, _ : #Bindings, _ : #Fail[#Fault]) -> () {
+// open means that a function can be called as a value or by the host, and not only by calls that name it.
+open = (t : #Target) <- (g : #Generator, _ : #Bindings) -> Bool {
+	t.packed.get() || t.binding == g.selection.run || not(called_only(t))
+}
+
+// adapter writes the entry for a set of arguments, and any immutable code and function objects.
+adapter = (t : #Target, captures : Int) <- (g : #Generator, _ : #Bindings, _ : #Fail[#Fault]) -> () {
 	l = t.layout
 	direct = known(t.keys)
 	called = called_only(t)
@@ -135,6 +140,11 @@ entry = (t : #Target, captures : Int) <- (g : #Generator, _ : #Bindings, _ : #Fa
 		declare("static const Code " <> t.id <> "_code={" <> code <> "," <> t.any <> "," <> n <> "," <> show(captures) <> ",\"" <> t.name <> "\"};\n")
 		@if(captures == 0, declare("static const Function " <> t.id <> "_value={{-1,I_FUNCTION,0,0},&" <> t.id <> "_code};\n"), ())
 	})
+}
+
+// entry starts a function that is written at once.
+entry = (t : #Target) <- (_ : #Generator, _ : #Bindings, _ : #Fail[#Fault]) -> () {
+	adapter(t, 0)
 	begin(t.id)
 }
 
@@ -159,7 +169,7 @@ foreign = (x : #Node, fn : #Node) <- (g : #Generator, _ : #Bindings, _ : #Typing
 wrapper = (t : #Target, symbol : String) <- (g : #Generator, _ : #Bindings, _ : #Fail[#Fault]) -> () {
 	count = arrays.length(t.layout.items)
 	direct = known(t.keys)
-	entry(t, 0)
+	entry(t)
 	args = arrays.init(count, (i) { @if(direct, "a" <> show(i) <> ",", "v[" <> show(i) <> "],") })
 	out = g.bodies.add
 	out("i_drop(self);\n")
@@ -175,7 +185,7 @@ wrapper = (t : #Target, symbol : String) <- (g : #Generator, _ : #Bindings, _ : 
 constructor = (def : #Node) <- (g : #Generator, _ : #Bindings, _ : #Typing, _ : #Fail[#Fault]) -> String {
 	t = target(def)
 	l = t.layout
-	entry(t, 0)
+	entry(t)
 	out = g.bodies.add
 	out("i_drop(self);i_drop_services(s);\n")
 	direct = known(t.keys)

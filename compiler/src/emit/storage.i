@@ -6,7 +6,7 @@
 
 (
 	(#Bindings) = compiler/bindings,
-	(#Global, #Set, #Temporary, Code, Place, Step, Value) = compiler/emit/code,
+	(#Function, #Global, #Set, #Slot, Code, Place, Step, Value) = compiler/emit/code,
 	(#Fault) = compiler/faults,
 	(#Modules) = compiler/modules,
 	(#Selection) = compiler/reachability,
@@ -91,6 +91,7 @@ fields = (keys : #Node) -> #Fields {
 	next             = () -> Int,
 	declarations     = #Buffer,
 	constants        = #Buffer,
+	functions        = #State[List[#Function]],
 	bodies           = #Buffer,
 	init             = #Buffer,
 	globals          = #Table[Int, Value],
@@ -123,6 +124,7 @@ create = (selection : #Selection, evaluation : Bool) -> #Generator {
 		next             = counter(),
 		declarations     = buffer(),
 		constants        = buffer(),
+		functions        = cell(#Nil()),
 		bodies           = buffer(),
 		init             = buffer(),
 		globals          = dense(),
@@ -206,7 +208,7 @@ missing = "if(i_leaving.why==I_STAYS)i_panic(\"A C function returned no value.\"
 
 // temp stores a result. On failure a common exit drops everything still in the frame.
 temp = (f : #Frame, code : Code, site : String = "", external : Bool = #False()) -> Place {
-	target = #Temporary(index = reserve(f))
+	target = #Slot(index = reserve(f))
 	report = @if(external, missing, "") <> @if(site == "", "", "i_trace(" <> site <> ");")
 	add(f, #Set(target = target, code = code, report = report))
 	target

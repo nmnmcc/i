@@ -116,6 +116,10 @@ them, from the last to the first, decides about [ownership](src/emit/ownership.i
 is, and the last use of a slot takes its reference, so that a value with one owner can change in place. Only then do
 the steps become C.
 
+Another pass over all functions finds the parameters that they only read and [borrow](src/emit/borrowing.i). The caller
+keeps such a value until the function returns, and nobody counts a reference. A function that is used as a value takes
+a reference to each argument, because its callers do not know it.
+
 A function that is called where it stands, such as the branches of `|>`, becomes a part of its caller. The branches of a
 function and those of a match are the same step.
 

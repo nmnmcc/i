@@ -7,11 +7,11 @@
 	(#Bindings, binding) = compiler/bindings,
 	compiler/construction,
 	compiler/emit/arguments,
-	(#Do, #Field, #Part, #Temporary, Value, member, move, read) = compiler/emit/code,
+	(#Do, #Field, #Slot, Value, give, hand, member, read) = compiler/emit/code,
 	compiler/emit/entries,
 	(label, literal) = compiler/emit/literals,
 	(shape) = compiler/emit/shapes,
-	(#Frame, #Generator, Expression, add, fields, fresh, reserve, temp) = compiler/emit/storage,
+	(#Frame, #Generator, Expression, add, fields, fresh, temp) = compiler/emit/storage,
 	(#Fault) = compiler/faults,
 	(#Modules) = compiler/modules,
 	(#Node, part) = compiler/syntax,
@@ -73,7 +73,7 @@ same_constructor = (type : #Node, id : Int) <- (_ : #Bindings, _ : #Fail[#Fault]
 build = (f : #Frame, x : #Node, id : Int, values : Array[Value]) <- (_ : #Generator, _ : #Bindings, _ : #Fail[#Fault]) -> Value {
 	name = fresh("set")
 	tag = @if(id == 0, 0, binding(id).constructor)
-	out = (before : String, value : Value, after : String) { add(f, #Do(code = arrays.of(before, move(value), after))) }
+	out = (before : String, value : Value, after : String) { add(f, #Do(code = arrays.of(before, give(value), after))) }
 	add(f, #Do(code = arrays.of("Building *" <> name <> "=i_start(" <> show(tag) <> ");\n")))
 	arrays.each_indexed(x.parts, (i, item) {
 		value = arrays.at(values, i)
@@ -99,7 +99,7 @@ make = (expression : Expression, f : #Frame, keys : #Node, id : Int) <- (_ : #Ge
 			@if(l.rest != 0, build(f, x, id, values), {
 				result = temp(f, arrays.of("i_set(" <> shape(id, l) <> ")"))
 				arrays.each_indexed(values, (i, v) {
-					add(f, #Do(code = arrays.of(read(#Field(of = result, index = arguments.offset(l, i))), "=", move(v), ";\n")))
+					add(f, #Do(code = arrays.of(read(#Field(of = result, index = arguments.offset(l, i))), "=", give(v), ";\n")))
 				})
 				result
 			})
@@ -126,13 +126,9 @@ known_offset = (type : #Node, name : String) <- (_ : #Bindings, _ : #Fail[#Fault
 get = (expression : Expression, f : #Frame, x : #Node) <- (_ : #Generator, _ : #Bindings, _ : #Typing, _ : #Modules, _ : #Fail[#Fault]) -> Value {
 	from = expression(f, part(x, 0), #False())
 	i = @if(x.token.kind == "int", options.or_panic(strings.parse_int(x.name)), known_offset(inferred(part(x, 0)), x.name))
-	@if(i < 0, temp(f, arrays.of("i_get(", move(from), ",-1," <> label(x.name) <> ")")), {
+	@if(i < 0, temp(f, arrays.of("i_get(", give(from), ",-1," <> label(x.name) <> ")")), {
 		from
-		|> (_ : #Temporary) {
-			target = #Temporary(index = reserve(f))
-			add(f, #Part(target = target, from = move(from), index = i))
-			target
-		}
+		|> (_ : #Slot ? part(x, 0).form != "var" && part(x, 0).form != "get") { temp(f, arrays.of(hand(member(from, i)))) }
 		 & (_) { member(from, i) }
 	})
 }

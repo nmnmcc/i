@@ -6,7 +6,7 @@
 (
 	(#Bindings, binding) = compiler/bindings,
 	(offset) = compiler/emit/arguments,
-	(#Assign, #Borrowed, #Choose, #Look, #Take, #Test, #Variable, Value, keep, member, move, named, read) = compiler/emit/code,
+	(#Assign, #Borrowed, #Choose, #Look, #Slot, #Take, #Test, Value, give, member, read) = compiler/emit/code,
 	(literal) = compiler/emit/literals,
 	(test) = compiler/emit/predicates,
 	(plan, service, shape) = compiler/emit/shapes,
@@ -32,8 +32,8 @@ is_global = (id : Int) <- (defs : #Bindings) -> Bool {
 // bind records a local value or takes a reference for a global.
 bind = (f : #Frame, id : Int, v : Value) <- (_ : #Bindings, _ : #Generator) -> () {
 	@if(is_global(id), {
-		global(id) |> (_ : String) { panic("A constant is not assigned.") } & (place) { add(f, #Assign(target = place, value = keep(v))) }
-	}, f.bindings.put(id, named(v)))
+		global(id) |> (_ : String) { panic("A constant is not assigned.") } & (place) { add(f, #Assign(target = place, value = give(v))) }
+	}, f.bindings.put(id, v))
 }
 
 services = (f : #Frame, pat : #Node, l : #Fields, subjects : Array[Value], miss : String) <- (_ : #Generator, _ : #Bindings, _ : #Typing, _ : #Fail[#Fault]) -> () {
@@ -75,7 +75,7 @@ items = (expression : Expression, f : #Frame, pat : #Node, l : #Fields, subjects
 			arrays.at(subjects, offset(l, i))
 			|> (_ : String) { () }
 			 & (target) {
-				steps = within(f, () { add(f, #Assign(target = target, value = move(expression(f, fallback, #False())))) })
+				steps = within(f, () { add(f, #Assign(target = target, value = give(expression(f, fallback, #False())))) })
 				add(f, #Choose(test = arrays.of("!", read(target)), yes = steps, no = #None()))
 				@if(is_global(item.id), bind(f, item.id, target), ())
 			 }
@@ -84,7 +84,7 @@ items = (expression : Expression, f : #Frame, pat : #Node, l : #Fields, subjects
 }
 
 take = (f : #Frame, pat : #Node, l : #Fields, start : Int, value : Value, names : Array[String], miss : String, certain : Bool) <- (_ : #Generator, _ : #Bindings, _ : #Fail[#Fault]) -> Array[Value] {
-	slots = arrays.map(arrays.range(start, start + arrays.length(l.items)), (i) -> Value { #Variable(index = i) })
+	slots = arrays.map(arrays.range(start, start + arrays.length(l.items)), (i) -> Value { #Slot(index = i) })
 	@if(pat.binding != 0, {
 		given = part(binding(pat.binding).target, 0)
 		from = fields(given)

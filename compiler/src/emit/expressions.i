@@ -8,7 +8,7 @@
 	compiler/construction,
 	compiler/emit/calls,
 	compiler/emit/closures,
-	(#Assign, #Boxed, #Choose, #Do, #Global, #Return, #Temporary, Code, Value, keep, move, read) = compiler/emit/code,
+	(#Assign, #Boxed, #Choose, #Do, #Global, #Return, #Slot, Code, Value, give, hand, read) = compiler/emit/code,
 	compiler/emit/entries,
 	(checked, literal) = compiler/emit/literals,
 	compiler/emit/patterns,
@@ -29,9 +29,9 @@
 
 operation = (x : #Node, values : Array[Value]) <- (pass : #Typing, _ : #Fail[#Fault]) -> Code {
 	op = x.name
-	a = move(arrays.at(values, 0))
+	a = @if(op == "<>", hand(arrays.at(values, 0)), give(arrays.at(values, 0)))
 	unary = arrays.length(values) == 1
-	b = @if(unary, "", move(arrays.at(values, 1)))
+	b = @if(unary, "", give(arrays.at(values, 1)))
 	call = (name : String) -> Code { arrays.of(name <> "(", a, ",", b, ",s)") }
 	// A frozen data value can contain -math.infinity, which is already
 	// typed when the evaluator writes it.
@@ -61,10 +61,10 @@ operation = (x : #Node, values : Array[Value]) <- (pass : #Typing, _ : #Fail[#Fa
 
 conditional = (f : #Frame, condition : #Node, yes : #Node, no : #Node, tail : Bool) <- (_ : #Generator, _ : #Bindings, _ : #Typing, _ : #Modules, _ : #Fail[#Fault]) -> Value {
 	test = arrays.of(read(expression(f, condition, #False())), "==i_true")
-	result = #Temporary(index = @if(tail, 0, reserve(f)))
+	result = #Slot(index = @if(tail, 0, reserve(f)))
 	arm = (x : #Node, constant : String) {
 		value = @if(known(x), expression(f, x, tail), constant)
-		@if(not(tail), add(f, #Assign(target = result, value = move(value))), {
+		@if(not(tail), add(f, #Assign(target = result, value = give(value))), {
 			@if(known(x), (), add(f, #Return(value = constant)))
 		})
 	}
@@ -116,9 +116,9 @@ evaluate = (f : #Frame, x : #Node, tail : Bool) <- (g : #Generator, _ : #Binding
 		@if(x.binding == 0, records.get(expression, f, x), {
 			closures.lookup(expression, f, x.binding)
 			|> (code : String) { code }
-			 & (place ? g.forward.has(x.binding)) { temp(f, arrays.of(keep(#Boxed(cell = place)))) }
+			 & (place ? g.forward.has(x.binding)) { temp(f, arrays.of(give(#Boxed(cell = place)))) }
 			 // A global without a value yet ends the program here.
-			 & (place : #Global) { temp(f, arrays.of(keep(place))) }
+			 & (place : #Global) { temp(f, arrays.of(give(place))) }
 			 & (place) { place }
 		})
 	 }
@@ -154,7 +154,7 @@ expression = (f : #Frame, x : #Node, tail : Bool) <- (_ : #Generator, _ : #Bindi
 	 }
 	 & (_) {
 		value = evaluate(f, x, tail)
-		@if(tail && value != "", add(f, #Return(value = move(value))), ())
+		@if(tail && value != "", add(f, #Return(value = give(value))), ())
 		value
 	 }
 }

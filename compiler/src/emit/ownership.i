@@ -4,7 +4,7 @@
 // there, and the last use of a slot can have its reference.
 
 (
-	(#Arm, #Arms, #Assign, #Borrowed, #Boxed, #Choose, #Field, #Jump, #Leave, #Look, #Part, #Return, #Set, #Take, #Temporary, #Test, #Use, #Variable, Step, Value, change, owner, pieces, root) = compiler/emit/code,
+	(#Arm, #Arms, #Assign, #Borrowed, #Boxed, #Choose, #Field, #Jump, #Leave, #Look, #Return, #Set, #Slot, #Take, #Test, #Use, Step, Value, change, owner, pieces, root) = compiler/emit/code,
 	(flags) = compiler/emit/slots,
 	(table) = compiler/tables,
 )
@@ -35,7 +35,7 @@ settle = (steps : Array[Step], slots : Int) -> Array[Step] {
 	missed = table[String, #State]()
 	note = (v : Value) -> () {
 		v
-		|> (slot : #Temporary | #Variable) { live.set(slot.index) }
+		|> (#Slot(index = i)) { live.set(i) }
 		 & (#Borrowed(index = i, of = of)) {
 			parts.set(i)
 			note(of)
@@ -49,12 +49,12 @@ settle = (steps : Array[Step], slots : Int) -> Array[Step] {
 		uses = (i : Int) -> Int { arrays.count(code, (p) { p |> (u : #Use) { root(u.place) == #Some(i) } & (_) { #False() } }) }
 		result = change(s, (u) {
 			owner(u.place)
-			|> (#Some(i) ? u.mode == "keep" && not(live.has(i)) && uses(i) == 1) { #Use(..u, mode = "move") }
+			|> (#Some(i) ? u.mode == "give" && not(live.has(i)) && uses(i) == 1) { #Use(..u, mode = "move") }
 			 & (_) { u }
 		})
 		arrays.each(pieces(result), (p) {
 			p
-			|> (#Use(place = place, mode = "move")) { options.each(owner(place), live.set) }
+			|> (#Use(place = place, mode = "move", ..)) { options.each(owner(place), live.set) }
 			 & (u : #Use) { note(u.place) }
 			 & (_) { () }
 		})
@@ -88,9 +88,9 @@ settle = (steps : Array[Step], slots : Int) -> Array[Step] {
 		 }
 		 & (_) {
 			s
-			|> (x : #Set | #Assign | #Part) {
+			|> (x : #Set | #Assign) {
 				x.target
-				|> (slot : #Temporary | #Variable) { live.clear(slot.index) }
+				|> (#Slot(index = i)) { live.clear(i) }
 				 & (place) { note(place) }
 			}
 			 & (x : #Test | #Take) { options.each(missed.find(x.miss), join) }

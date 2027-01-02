@@ -10,7 +10,7 @@
 	compiler/emit/arguments,
 	compiler/emit/callbacks,
 	compiler/emit/closures,
-	(#Jump, Code, Piece, Value, move) = compiler/emit/code,
+	(#Jump, Code, Piece, Value, give, hand) = compiler/emit/code,
 	compiler/emit/entries,
 	(checked, location) = compiler/emit/literals,
 	compiler/emit/records,
@@ -24,6 +24,9 @@
 (
 	call,
 )
+
+// The C functions that change their first argument in place if nothing else has it.
+changing = arrays.of("i_p_array_push", "i_p_array_set")
 
 reference = (x : #Node) -> Bool { { x.form == "var" || x.form == "get" } && x.binding != 0 }
 
@@ -58,19 +61,29 @@ invoke = (expression : Expression, f : #Frame, x : #Node, fn : #Node, original :
 	global = t
 		|> (#Some(target) ? target.binding != 0 && target.binding == fn.binding && reference(fn)) { binding(target.binding).global != 0 }
 		 & (_) { #False() }
-	self = @if(global, "i_unit", move(expression(f, fn, #False())))
+	self = @if(global, "i_unit", give(expression(f, fn, #False())))
 	keys = args.keys
 	places = options.flat_map(t, (target) { arguments.direct(target, keys) })
 	count = arrays.length(keys.parts)
 	positional = options.is_none(t) && not(tail) && count <= 4 && arrays.all(keys.parts, (p) { p.label == "" && p.rest == "single" })
 	direct = options.is_some(places)
+	native = t |> (#Some(target) ? direct && global) { target.native } & (_) { "" }
+	id = t
+		|> (#Some(target) ? native == "" || tail) {
+			places
+			|> (#Some(indices) ? options.is_none(args.origins)) { #Some(callbacks.entry(f, target, keys, indices)) }
+			 & (#Some(_)) { #Some(callbacks.entry(f, target, none, arrays.of())) }
+			 & (#None()) { #Some(target.any) }
+		}
+		 & (_) { #None() }
 	values = @if(direct || positional, {
 		items = arguments.evaluate(expression, f, original, args)
 		arrays.fold(arrays.indexed(items), arrays.repeat[Piece]("0", 4), (before, (i, item)) {
 			index = places |> (#Some(indices)) { arrays.at(indices, i) } & (#None()) { i }
-			arrays.set(before, index, move(item))
+			takes = native == "" || { index == 0 && arrays.contains(changing, native) }
+			arrays.set(before, index, @if(takes, hand(item, to = options.map(id, (name) { (name, index) })), give(item)))
 		})
-	}, arrays.of(move(expression(f, original, #False())), "0", "0", "0"))
+	}, arrays.of(hand(expression(f, original, #False()), to = options.map(id, (name) { (name, 0) })), "0", "0", "0"))
 	// listed writes the first arguments, each after a comma.
 	listed = (count : Int) -> Code { arrays.flat_map(arrays.take(values, count), (v) { arrays.of(",", v) }) }
 	t
@@ -87,13 +100,10 @@ invoke = (expression : Expression, f : #Frame, x : #Node, fn : #Node, original :
 		storage.temp(f, code, location(x), external = #True())
 	 }
 	 & (#Some(target)) {
-		id = places
-			|> (#Some(indices) ? options.is_none(args.origins)) { callbacks.entry(f, target, keys, indices) }
-			 & (#Some(_)) { callbacks.entry(f, target, none, arrays.of()) }
-			 & (#None()) { target.any }
-		@if(tail, transfer(f, x, id, self, values), {
+		name = options.or_panic(id)
+		@if(tail, transfer(f, x, name, self, values), {
 			services = @if(target.scalar && direct, "NULL", "i_keep_services(s)")
-			checked(f, x, arrays.concat(arrays.of(arrays.of(id <> "(", self), listed(4), arrays.of("," <> services <> ",0)"))))
+			checked(f, x, arrays.concat(arrays.of(arrays.of(name <> "(", self), listed(4), arrays.of("," <> services <> ",0)"))))
 		})
 	 }
 }

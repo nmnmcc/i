@@ -102,7 +102,7 @@ with TemporaryDirectory() as temporary:
     assert "static const Integer" in code and "static const Set" in code
     fields = re.findall(r"&set\d+\b", function("main")[1])
     assert fields[:3] == [fields[0]] * 3
-    assert "I_FIELD(v[0],0)" in function("fixed")[1]
+    assert "I_FIELD(a0,0)" in function("fixed")[1]
     assert "i_p_array_set(i_field(i_move(&v[0])," in function("replaced")[1]
     assert "i_get(" in function("variable")[1]
     assert "i_required(" in function("scale")[1]

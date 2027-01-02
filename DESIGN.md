@@ -204,6 +204,11 @@ pointer names a reference-counted object. A C function takes ownership of its ar
 environment and returns one owned result. Sets retain their layout even when their type has no name. The
 compiler emits a prototype for each external function so the C compiler checks its definition.
 
+**Read without counting.** A value cannot change, so a function that only reads an argument can trust its caller to keep
+it. The compiler finds these parameters and the last use of each value, and a program has nothing to write for it. The
+price is that a value can live until a call returns, although the function that was called has finished with it earlier.
+A recursive call with a new value gives it away, so that the values of all levels do not exist at the same time.
+
 **Link the parts that are used.** Static archives let the linker leave unused objects behind. On musl a program
 with no external libraries can include libc as well. On glibc a program that can use system name services
 keeps the host libc, so that its resolver and the installed modules agree. On macOS the operating system
