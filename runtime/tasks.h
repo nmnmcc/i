@@ -22,7 +22,6 @@ struct Task {
     Cell *clock;
     struct pollfd *fds;
     nfds_t count;
-    unsigned budget;
     Processor *on;        // while it runs
     uint64_t poll, place; // the last call of 'poll' that watches its descriptors, and where they are
 };
@@ -66,6 +65,19 @@ int i_pipe(int ends[2]);
 World *i_enter_clock(void);
 void i_leave_clock(World *previous);
 bool i_wait(Waiters *list, uint64_t world);
+
+// A task that waits to give or to get a value. It is on the stack of its task, and in the list until the task goes on, or
+// until another one has exchanged the value with it. So the task does not need its turn to have the value at once.
+typedef struct Waiter {
+    Task *task;
+    struct Waiter *previous, *next;
+    I item;
+    bool served;
+} Waiter;
+
+bool i_wait_to_exchange(Waiters *list, uint64_t world, Waiter *waiter); // false only if nothing has been exchanged
+Waiter *i_partner(Waiters *list);            // the next one, if it can be served in its place
+void i_serve(Waiters *list, Waiter *waiter); // after the exchange
 void i_wake_first(Waiters *list);
 void i_notify(Waiters *list, bool all);
 void i_start_task(Task *task, void (*run)(void *), void *argument);

@@ -150,9 +150,7 @@ static int compare(void *unused, int n, const void *first, int m, const void *se
 
 static int progress(void *unused) {
     i_give_way();
-    if (!i_asked) return 0;
-    i_current->budget = 1;
-    return !i_answer();
+    return i_asked && !i_answer();
 }
 
 static bool retry(int code, int *waited) {

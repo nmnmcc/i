@@ -518,12 +518,14 @@ static void find_help(void) {
 }
 
 // If all processors have work, each lets its tasks take turns. It would take too long to look at the time in each call, so
-// a thread does nothing but ask all processors after a while, as long as one of them wants it.
+// a thread does nothing but ask all processors after a while, as long as one of them wants it. It has a lock of its own,
+// because a single processor does not use the other one.
 static unsigned ticks;
+static pthread_mutex_t tick_lock = PTHREAD_MUTEX_INITIALIZER;
 static int64_t served; // how many tasks have got a processor since the last tick
 static bool lengthy;   // whether the tasks are worth more processors
 static int resting;    // how many processors should stop, because all of them do little more than take tasks
-static bool wanted, ticking;
+static bool wanted, ticking, still; // still: there are no more ticks
 static pthread_cond_t tick = PTHREAD_COND_INITIALIZER;
 static pthread_t ticker;
 
@@ -545,30 +547,32 @@ static void judge(void) {
 }
 
 static void *count_ticks(void *unused) {
-    wait_for_lock();
     for (;;) {
-        while (!wanted && !ended) wait_on(&tick);
-        if (ended) break;
+        pthread_mutex_lock(&tick_lock);
+        while (!wanted && !still) pthread_cond_wait(&tick, &tick_lock);
         I_STORE(wanted, false);
-        release();
+        pthread_mutex_unlock(&tick_lock);
+        if (I_LOAD(still)) return NULL;
         nanosleep(&(struct timespec) {.tv_nsec = 1000000}, NULL);
-        wait_for_lock();
-        judge();
+        if (I_LOAD(limit) > 1) {
+            wait_for_lock();
+            judge();
+            release();
+        }
         I_STORE(ticks, ticks + 1);
         ask_all();
     }
-    release();
-    return NULL;
 }
 
 static void want_tick(void) {
     if (I_LOAD(wanted)) return;
-    I_LOCKED;
+    pthread_mutex_lock(&tick_lock);
     I_STORE(wanted, true);
     if (ticking)
         pthread_cond_signal(&tick);
     else
         ticking = !start_thread(&ticker, count_ticks, NULL);
+    pthread_mutex_unlock(&tick_lock);
 }
 
 int i_begin_blocking(void) {
@@ -596,9 +600,6 @@ void i_end_blocking(int held) {
     errno = error;
 }
 
-// With one processor, a task has its turn until it has asked this many times. So programs do the same each time.
-enum { TURN = 1024 };
-
 bool i_answer(void) {
     Processor *p = i_here()->processor;
     __atomic_store_n(&p->asked, 0, __ATOMIC_SEQ_CST);
@@ -615,10 +616,7 @@ bool i_answer(void) {
     // A shield can end at any time.
     if (I_LOAD(task->cancelled) || I_LOAD(task->broken)) i_ask();
     if (!pending() && !(task->world && I_LOAD(task->world->next))) return true;
-    if (limit == 1) {
-        i_ask();
-        if (--task->budget) return true;
-    } else if (p->ticks == I_LOAD(ticks)) {
+    if (p->ticks == I_LOAD(ticks)) {
         want_tick();
         return true;
     }
@@ -772,7 +770,6 @@ static int64_t expire(void) {
 static void serve(Processor *p, Task *task) {
     p->task = task;
     task->on = p;
-    task->budget = TURN;
     p->ticks = ticks;
     serving++;
     served++;
@@ -853,7 +850,10 @@ static void program(void *argument) {
     p->reason = i_leave();
     ended = true;
     pthread_cond_broadcast(&work);
-    pthread_cond_broadcast(&tick);
+    pthread_mutex_lock(&tick_lock);
+    I_STORE(still, true);
+    pthread_cond_signal(&tick);
+    pthread_mutex_unlock(&tick_lock);
     if (polling && until) interrupt_poll();
 }
 
@@ -894,30 +894,42 @@ I i_main_task(I (*start)(void)) {
 
 bool i_testing;
 
-// A waiter stays on the stack of its task. Cancellation unlinks it before it returns.
-typedef struct Waiter {
-    Task *task;
-    struct Waiter *previous, *next;
-} Waiter;
+static void unlink_waiter(Waiters *list, Waiter *waiter) {
+    *(waiter->next ? &waiter->next->previous : &list->tail) = waiter->previous;
+    *(waiter->previous ? &waiter->previous->next : &list->head) = waiter->next;
+}
 
-bool i_wait(Waiters *list, uint64_t world) {
+bool i_wait_to_exchange(Waiters *list, uint64_t world, Waiter *waiter) {
     I_LOCKED;
-    Waiter waiter = {i_current, list->tail, NULL};
-    if (list->tail)
-        list->tail->next = &waiter;
-    else
-        list->head = &waiter;
-    list->tail = &waiter;
+    waiter->task = i_current;
+    waiter->previous = list->tail;
+    *(list->tail ? &list->tail->next : &list->head) = waiter;
+    list->tail = waiter;
     bool ok = park(i_world() == world, -1);
-    if (waiter.next)
-        waiter.next->previous = waiter.previous;
-    else
-        list->tail = waiter.previous;
-    if (waiter.previous)
-        waiter.previous->next = waiter.next;
-    else
-        list->head = waiter.next;
-    return ok;
+    if (!waiter->served) {
+        unlink_waiter(list, waiter);
+        return ok;
+    }
+    // What has happened stays, even if the task has been cancelled since.
+    if (!ok) i_leave();
+    return true;
+}
+
+bool i_wait(Waiters *list, uint64_t world) { return i_wait_to_exchange(list, world, &(Waiter) {0}); }
+
+Waiter *i_partner(Waiters *list) {
+    for (Waiter *w = list->head; w; w = w->next) {
+        Task *task = w->task;
+        if (task->choice && !task->shield) return NULL;
+        if (task->shield || !(task->cancelled || task->broken)) return w;
+    }
+    return NULL;
+}
+
+void i_serve(Waiters *list, Waiter *waiter) {
+    unlink_waiter(list, waiter);
+    waiter->served = true;
+    i_wake(waiter->task);
 }
 
 void i_wake_first(Waiters *list) {

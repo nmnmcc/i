@@ -54,68 +54,113 @@ static bool choose(void) {
     return result != 0;
 }
 
-// A ready waiter still owns its place until it runs. Pass the turn to the
-// next waiter on both completion and cancellation.
+// A waiter that nobody has served still owns its place until it runs. Pass the turn to the next one on both completion and
+// cancellation.
 static void ready(Queue *q) {
     if (q->size || q->closed) i_wake_first(&q->readers);
     if (q->size < q->limit || q->closed) i_wake_first(&q->writers);
 }
 
-static I offer(Queue *q, I item) {
-    if (!q->closed && q->surplus == WAIT && (q->writers.head || q->size == q->limit) &&
-        !i_wait(&q->writers, q->world)) {
-        ready(q);
-        return 0;
+// Takes the value.
+static I offer(Queue *q, I value) {
+    Waiter own = {.item = i_shared(value)};
+    if (!q->closed && q->surplus == WAIT && (q->writers.head || q->size == q->limit)) {
+        bool ok = i_wait_to_exchange(&q->writers, q->world, &own);
+        if (own.served) return i_unit;
+        if (!ok) goto left;
     }
-    if (!choose()) {
-        ready(q);
-        return 0;
+    if (!choose()) goto left;
+    if (q->closed) {
+        i_drop(own.item);
+        return i_panic("queues.offer: a value was offered to a closed queue.");
     }
-    if (q->closed) return i_panic("queues.offer: a value was offered to a closed queue.");
+    Waiter *reader = q->size ? NULL : i_partner(&q->readers);
+    if (reader) {
+        reader->item = own.item;
+        i_serve(&q->readers, reader);
+        return i_unit;
+    }
     if (q->size == q->limit) {
-        if (q->surplus == DROP) return i_unit;
+        if (q->surplus == DROP) {
+            i_drop(own.item);
+            return i_unit;
+        }
         i_drop(pop(q));
     }
-    push(q, i_keep(i_shared(item)));
+    push(q, own.item);
     ready(q);
     return i_unit;
+left:
+    i_drop(own.item);
+    ready(q);
+    return 0;
 }
 
 static I take(Queue *q) {
-    if ((q->readers.head || (!q->size && !q->closed)) && !i_wait(&q->readers, q->world)) {
-        ready(q);
-        return 0;
+    if (q->readers.head || (!q->size && !q->closed)) {
+        Waiter own = {0};
+        bool ok = i_wait_to_exchange(&q->readers, q->world, &own);
+        if (own.served) return i_optional(own.item);
+        if (!ok) goto left;
     }
-    if (!choose()) {
-        ready(q);
-        return 0;
-    }
+    if (!choose()) goto left;
     I item = q->size ? pop(q) : 0;
+    Waiter *writer = q->closed || q->size == q->limit ? NULL : i_partner(&q->writers);
+    if (writer) {
+        push(q, writer->item);
+        i_serve(&q->writers, writer);
+    }
     ready(q);
     return i_optional(item);
+left:
+    ready(q);
+    return 0;
 }
 
-static I pass(I self, I args, I b, I c, I d, Services *s, Sites sites) {
+static Queue *queue_of(I self) { return ((Host *) I_CAPTURED(self, 0))->pointer; }
+
+static I offering(I self, I item, I b, I c, I d, Services *s, Sites sites) {
     I_LOCKED;
-    Queue *q = ((Host *) I_CAPTURED(self, 0))->pointer;
-    I result;
-    switch (i_to_int(I_CAPTURED(self, 1))) {
-    case 0:
-        result = offer(q, I_FIELD(args, 0));
-        break;
-    case 1:
-        result = take(q);
-        break;
-    default:
-        q->closed = true;
-        ready(q);
-        i_notify(&q->writers, true);
-        result = i_unit;
-    }
+    I result = offer(queue_of(self), item);
     i_drop(self);
-    i_drop(args);
     i_drop_services(s);
     return result;
+}
+
+static I taking(I self, I a, I b, I c, I d, Services *s, Sites sites) {
+    I_LOCKED;
+    I result = take(queue_of(self));
+    i_drop(self);
+    i_drop_services(s);
+    return result;
+}
+
+static I closing(I self, I a, I b, I c, I d, Services *s, Sites sites) {
+    I_LOCKED;
+    Queue *q = queue_of(self);
+    q->closed = true;
+    ready(q);
+    i_notify(&q->writers, true);
+    i_drop(self);
+    i_drop_services(s);
+    return i_unit;
+}
+
+// The same for callers that pass a set.
+static I offering_any(I self, I args, I b, I c, I d, Services *s, Sites sites) {
+    I item = i_keep(I_FIELD(args, 0));
+    i_drop(args);
+    return offering(self, item, 0, 0, 0, s, sites);
+}
+
+static I taking_any(I self, I args, I b, I c, I d, Services *s, Sites sites) {
+    i_drop(args);
+    return taking(self, 0, 0, 0, 0, s, sites);
+}
+
+static I closing_any(I self, I args, I b, I c, I d, Services *s, Sites sites) {
+    i_drop(args);
+    return closing(self, 0, 0, 0, 0, s, sites);
 }
 
 I i_p_open_queue(I capacity, I surplus, Services *s) {
@@ -130,11 +175,12 @@ I i_p_open_queue(I capacity, I surplus, Services *s) {
     free(name);
     I ref = i_host(queue, release);
     I result = i_set(i_shape(0, NULL, 3, 0, NULL));
-    static const Code code = {NULL, pass, -1, 2, "queue"};
+    static const Code codes[] = {{offering, offering_any, 1, 1, "offer"},
+                                 {taking, taking_any, 0, 1, "take"},
+                                 {closing, closing_any, 0, 1, "close"}};
     for (int i = 0; i < 3; i++) {
-        I fn = i_function(&code);
+        I fn = i_function(&codes[i]);
         I_CAPTURED(fn, 0) = i_keep(ref);
-        I_CAPTURED(fn, 1) = i_int(i);
         I_FIELD(result, i) = fn;
     }
     i_drop(ref);
