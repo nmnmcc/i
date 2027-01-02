@@ -130,7 +130,7 @@ emitter needs the types inside the bodies. Names are resolved and sources are pa
 i has to be fast enough, not the fastest. The numbers are medians of at least five runs of release builds on an M5 Pro
 with 15 processors.
 
-- Tasks that compute take turns on one processor: eight tasks that each compute `fib(33)` take 0.31 s. The runtime on
+- Tasks that compute take turns on one processor: eight tasks that each compute `fib(33)` take 0.28 s. The runtime on
   .NET, which used all processors, took 0.27 s, and Go 1.27.4 takes 0.008 s.
 - A naive `fib(35)` takes 0.065 s, and 0.019 s in Go. A call passes the services and counts a reference to them.
 - A function that is used as a value takes a reference to each argument, even if it only reads it. So do the C functions

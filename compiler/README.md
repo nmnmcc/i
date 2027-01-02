@@ -120,6 +120,9 @@ Another pass over all functions finds the parameters that they only read and [bo
 keeps such a value until the function returns, and nobody counts a reference. A function that is used as a value takes
 a reference to each argument, because its callers do not know it.
 
+A function that returns releases exactly the slots that can have a value at that point. Only the way out of a function
+that fails looks at all of them.
+
 A function that is called where it stands, such as the branches of `|>`, becomes a part of its caller. The branches of a
 function and those of a match are the same step.
 

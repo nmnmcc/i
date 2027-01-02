@@ -21,7 +21,7 @@
 
 // function takes one argument, which is in the first slot. Its steps are those after the last uses have been found.
 function = (id : String, steps : Array[Step], open : Bool = #False()) -> #Function {
-	#Function(id = id, name = id, arguments = 1, slots = 4, steps = steps, open = open, apart = #False())
+	#Function(id = id, name = id, arguments = 1, slots = 4, steps = steps, open = open, closure = #False())
 }
 
 slot = (i : Int) -> Value { #Slot(index = i) }
@@ -81,9 +81,9 @@ the_caller_releases_what_it_lends = () {
 	f = function("f", arrays.of(make, call("reader", 2, (to) { moved(slot(1), to) }), call("reader", 3, part), end))
 	functions = arrays.of(f, reader)
 	lines = tables.cell[List[String]](#Nil())
-	code.write(borrow(f, parameters(functions)), arrays.of(), 4, (s) { lines.put(#Cons(s, lines.get())) })
+	_ = code.write(borrow(f, parameters(functions)), arrays.of(), 4, #False(), (s) { lines.put(#Cons(s, lines.get())) })
 	testing.equal(
 		strings.concat(lists.to_array(lists.reverse(lines.get()))),
-		"v[1]=make();\nif(!v[1])goto failed;\nv[2]=reader(v[1]);\nif(!v[2])goto failed;\ni_release(&v[1]);\nv[3]=reader(I_FIELD(a0,3));\nif(!v[3])goto failed;\nresult=i_unit;goto failed;\n",
+		"v[1]=make();\nif(!v[1])goto failed;\nv[2]=reader(v[1]);\nif(!v[2])goto failed;\ni_release(&v[1]);\nv[3]=reader(I_FIELD(a0,3));\nif(!v[3])goto failed;\n{I result=i_unit;\ni_release(&v[3]);\ni_release(&v[2]);\ni_drop_services(s);return result;}\n",
 	)
 }

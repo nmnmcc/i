@@ -133,7 +133,7 @@ unit = (f : #Frame, steps : Array[Step]) <- (g : #Generator, _ : #Modules) -> #O
 	out.add("\nstatic I start(void){\nI v[" <> show(f.slots.get() + 1) <> "]={0},result=0;\nServices *s=NULL;\n")
 	out.add(g.init.text())
 	out.add("\n")
-	write(steps, arrays.of(), f.slots.get(), out.add)
+	_ = write(steps, arrays.of(), f.slots.get(), #False(), out.add)
 	testing = @if(options.is_some(modules.find("std/$runner")), "true", "false")
 	out.add("\n}\nint main(int argc,char **argv){i_testing=" <> testing <> ";return i_run(argc,argv,start,globals," <> show(count) <> ");}\n")
 	#Output(source = out.text(), externals = lists.to_array(lists.reverse(g.externals.get())))

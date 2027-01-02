@@ -203,7 +203,7 @@ main = () { print(show(apply(1))); print(show(local(8))); print(show(offset()(7)
     assert "globals[" not in function("apply")[1]
     assert "i_function(" in function("local")[1]
     assert "i_function(" not in function("offset")[1]
-    assert "i_clear(v,0)" in function("offset")[1]
+    assert "v[" not in function("offset")[1]
     assert "I_FIELD(I_FIELD(" in code
     assert re.search(r"static const Set set\d+=.*_increment_value.*&set\d+.*_generated_value", code)
     results = ("(#Item(1), 2, 12, 2, #Item(4))\n11\n33\n", "leaks: 0\n")

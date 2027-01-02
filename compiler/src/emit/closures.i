@@ -7,11 +7,11 @@
 	(#Bindings, binding) = compiler/bindings,
 	(borrow, parameters) = compiler/emit/borrowing,
 	compiler/emit/callbacks,
-	(#Arm, #Arms, #Assign, #Boxed, #Captured, #Do, #Function, #Self, #Slot, #Test, Place, Step, Value, clear, give, read, write) = compiler/emit/code,
+	(#Arm, #Arms, #Assign, #Boxed, #Captured, #Do, #Function, #Self, #Slot, #Test, Place, Step, Value, give, read, write) = compiler/emit/code,
 	compiler/emit/entries,
 	(settle) = compiler/emit/ownership,
 	compiler/emit/patterns,
-	(#Frame, #Generator, Expression, add, fields, frame, fresh, global, reserve, temp, within) = compiler/emit/storage,
+	(#Frame, #Generator, Expression, add, buffer, fields, frame, fresh, global, reserve, temp, within) = compiler/emit/storage,
 	(#Fault, fail) = compiler/faults,
 	(#Modules) = compiler/modules,
 	(#Node, part) = compiler/syntax,
@@ -144,14 +144,15 @@ body = (expression : Expression, outer : #Frame, fn : #Node, t : storage.#Target
 	})
 	slots = f.slots.get()
 	captures = lists.to_array(lists.reverse(f.captures.get()))
+	count = arrays.length(captures)
 	steps = settle(lists.to_array(lists.reverse(f.steps.get())), slots)
 	(id, open) = variant
 		|> (#Some(v)) { (v.id, #False()) }
 		 & (#None()) {
-			entries.adapter(t, arrays.length(captures))
+			entries.adapter(t, count)
 			(t.id, entries.open(t))
 		 }
-	function = #Function(id = id, name = t.name, arguments = arguments, slots = slots, steps = steps, open = open, apart = options.is_some(variant))
+	function = #Function(id = id, name = t.name, arguments = arguments, slots = slots, steps = steps, open = open, closure = count != 0)
 	g.functions.put(#Cons(function, g.functions.get()))
 	captures
 }
@@ -162,17 +163,21 @@ finish = (start : Array[Step], slots : Int) <- (g : #Generator) -> Array[Step] {
 	all = parameters(functions)
 	out = g.bodies.add
 	arrays.each(functions, (f) {
-		(own, lent) = arrays.partition(arrays.range(0, f.arguments), (i) { not(all.borrowed((f.id, i))) })
+		own = arrays.filter(arrays.range(0, f.arguments), (i) { not(all.borrowed((f.id, i))) })
+		text = buffer()
+		left = write(borrow(f, all), own, f.slots, f.closure, text.add)
 		entries.begin(f.id)
-		out("I v[" <> show(f.slots + 1) <> "]={")
-		out(strings.concat(arrays.init(f.arguments, (i) { @if(arrays.contains(lent, i), "0,", "a" <> show(i) <> ",") })))
-		out("0},result=0;\nif(I_UNLIKELY(i_asked)&&!i_answer())goto failed;\n")
-		write(borrow(f, all), own, f.slots, out)
-		cleanup = @if(f.apart, clear(arrays.range(0, f.slots)), "i_clear(v," <> show(f.slots) <> ");")
-		out("invalid:i_panic(\"No matching pattern in " <> f.name <> ".\");\nfailed:;\n" <> cleanup <> "i_drop(self);\n")
-		out("if(!result)trace_tail(sites);\ni_drop_services(s);return result;\n}\n")
+		options.each(arrays.last(left), (last) {
+			given = arrays.init(f.arguments, (i) { @if(arrays.contains(own, i), "a" <> show(i) <> ",", "0,") })
+			out("I v[" <> show(last + 1) <> "]={" <> strings.concat(arrays.take(given, last + 1)) <> @if(last < f.arguments, "", "0") <> "};\n")
+		})
+		out("if(I_UNLIKELY(i_asked)&&!i_answer())goto failed;\n")
+		out(text.text())
+		out("invalid:i_panic(\"No matching pattern in " <> f.name <> ".\");\nfailed:;\n")
+		arrays.each(arrays.reverse(left), (i) { out("i_abandoned(v[" <> show(i) <> "]);\n") })
+		out(@if(f.closure, "i_abandoned(self);\n", "") <> "i_abandoned((I)s);trace_tail(sites);return 0;\n}\n")
 	})
-	borrow(#Function(id = "start", name = "start", arguments = 0, slots = slots, steps = settle(start, slots), open = #True(), apart = #False()), all)
+	borrow(#Function(id = "start", name = "start", arguments = 0, slots = slots, steps = settle(start, slots), open = #True(), closure = #False()), all)
 }
 
 // variants drains the work list. Each body can call other functions

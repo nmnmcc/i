@@ -142,8 +142,9 @@ Code = Array[Piece]
 #Leave = (before = Place)
 
 // A #Function has all its steps, but is not C yet. 'id' is its entry. The first slots are its arguments. An open function
-// can also be called as a value, by code that gives a reference to each argument. 'apart' releases each slot by itself.
-#Function = (id = String, name = String, arguments = Int, slots = Int, steps = Array[Step], open = Bool, apart = Bool)
+// can also be called as a value, by code that gives a reference to each argument. 'closure' means that it has captures,
+// which it releases with itself.
+#Function = (id = String, name = String, arguments = Int, slots = Int, steps = Array[Step], open = Bool, closure = Bool)
 
 // A Step is one action of a function.
 Step = #Do | #Set | #Assign | #Look | #Drop | #Take | #Test | #Choose | #Arms | #Return | #Jump | #Enter | #Supply | #Leave
@@ -258,10 +259,12 @@ ends = (steps : Array[Step]) -> Bool {
 	 & (_) { #False() }
 }
 
-// write turns steps into C. The slots of 'given' have values when the steps begin.
-write = (steps : Array[Step], given : Array[Int], slots : Int, add : (String) -> ()) -> () {
+// write turns steps into C. The slots of 'given' have values when the steps begin. A function that returns or jumps
+// releases exactly the slots that can have a value there. It returns the slots that a failure can leave behind.
+write = (steps : Array[Step], given : Array[Int], slots : Int, closure : Bool, add : (String) -> ()) -> Array[Int] {
 	// The slots that can have a value at this point, on any path to it. After the end of the function there are none.
 	filled = flags(slots)
+	used = flags(slots)
 	missed = table[String, Array[Int]]()
 	note = (name : String) {
 		state = filled.read()
@@ -275,7 +278,12 @@ write = (steps : Array[Step], given : Array[Int], slots : Int, add : (String) ->
 			filled.clear(i)
 		})
 	}
-	fill = (target : Place) { options.each(slot(target), filled.set) }
+	fill = (i : Int) {
+		used.set(i)
+		filled.set(i)
+	}
+	own = @if(closure, "i_drop(self);", "")
+	put = (target : Place) { options.each(slot(target), fill) }
 	piece = (p : Piece) -> () {
 		p
 		|> (code : String) { add(code) }
@@ -299,13 +307,13 @@ write = (steps : Array[Step], given : Array[Int], slots : Int, add : (String) ->
 			add(name <> "=")
 			all(code)
 			add(";\nif(!" <> name <> ")" <> @if(report == "", "goto failed;\n", "{" <> report <> "goto failed;}\n"))
-			fill(target)
+			put(target)
 		 }
 		 & (#Assign(target = target, value = value)) {
 			add(text(target) <> "=")
 			piece(value)
 			add(";\n")
-			fill(target)
+			put(target)
 		 }
 		 & (#Look(target = target)) { add("I " <> text(target) <> "=" <> text(target.of) <> ";\n") }
 		 & (#Drop(index = i)) {
@@ -316,7 +324,7 @@ write = (steps : Array[Step], given : Array[Int], slots : Int, add : (String) ->
 			add("if(!i_take(&" <> plan <> ",")
 			piece(from)
 			add(",v+" <> show(first) <> "))goto " <> miss <> ";\n")
-			arrays.each(arrays.range(first, first + count), filled.set)
+			arrays.each(arrays.range(first, first + count), fill)
 			note(miss)
 		 }
 		 & (#Test(code = code, miss = miss)) {
@@ -363,9 +371,11 @@ write = (steps : Array[Step], given : Array[Int], slots : Int, add : (String) ->
 			@if(arrays.length(after.get()) == 0, (), add(done <> ":;\n"))
 		 }
 		 & (#Return(value = value)) {
-			add("result=")
+			add("{I result=")
 			piece(value)
-			add(";goto failed;\n")
+			add(";\n")
+			release(0)
+			add(own <> "i_drop_services(s);return result;}\n")
 			filled.reset()
 		 }
 		 & (#Jump(site = site, id = id, self = self, values = values)) {
@@ -376,14 +386,14 @@ write = (steps : Array[Step], given : Array[Int], slots : Int, add : (String) ->
 				add(",p" <> show(i) <> "=")
 				piece(value)
 			})
-			add(";\n" <> clear(filled.all()) <> "i_drop(self);\n")
+			add(";\n" <> clear(filled.all()) <> own <> "\n")
 			add("I_TAIL " <> id <> "(callee,p0,p1,p2,p3,s,sites);}\n")
 			filled.reset()
 		 }
 		 & (#Enter(before = before)) {
 			options.each(before, (target) {
 				add(text(target) <> "=(I)i_keep_services(s);\n")
-				fill(target)
+				put(target)
 			})
 			add("s=i_writable(s,I_SERVICES);\n")
 		 }
@@ -397,6 +407,7 @@ write = (steps : Array[Step], given : Array[Int], slots : Int, add : (String) ->
 			options.each(slot(before), filled.clear)
 		 }
 	}
-	arrays.each(given, filled.set)
+	arrays.each(given, fill)
 	arrays.each(steps, step)
+	used.all()
 }

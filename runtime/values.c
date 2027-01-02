@@ -176,6 +176,8 @@ void i_free(I v) {
     busy = false;
 }
 
+void i_drop_cold(I value) { i_drop(value); }
+
 I i_big(int64_t value) {
     Integer *integer = i_new(I_INTEGER, sizeof(Integer));
     integer->value = value;

@@ -158,6 +158,8 @@ static inline void i_drop(I v) {
     if (!i_is_small(v) && i_object(v)->count > 0 && --i_object(v)->count == 0) i_free(v);
 }
 
+__attribute__((cold)) void i_drop_cold(I v); // the same where a function fails, which is rare
+
 static inline bool i_is_unique(I v) { return !i_is_small(v) && i_object(v)->count == 1; }
 
 // ---- Memory ----
