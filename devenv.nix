@@ -37,6 +37,9 @@
 
   env = lib.optionalAttrs pkgs.stdenv.isLinux {
     TZDIR = "${pkgs.tzdata}/share/zoneinfo";
+    # Otherwise the compiler of Nix adds flags of its own, such as -O2. They make the tests of a large package take
+    # minutes instead of seconds to build, and programs slower than elsewhere.
+    NIX_HARDENING_ENABLE = "";
   };
 
   scripts.i = {
