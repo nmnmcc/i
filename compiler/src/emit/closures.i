@@ -6,14 +6,15 @@
 (
 	(#Bindings, binding) = compiler/bindings,
 	compiler/emit/callbacks,
-	(#Assign, #Boxed, #Captured, #Do, #Label, #Self, #Test, #Variable, Value, clear, keep, move, named, read, write) = compiler/emit/code,
+	(#Arm, #Arms, #Assign, #Boxed, #Captured, #Do, #Self, #Temporary, #Test, #Variable, Place, Value, clear, keep, move, named, read, write) = compiler/emit/code,
 	compiler/emit/entries,
 	(settle) = compiler/emit/ownership,
 	compiler/emit/patterns,
-	(#Frame, #Generator, Expression, add, fields, frame, fresh, global, temp) = compiler/emit/storage,
+	(#Frame, #Generator, Expression, add, fields, frame, fresh, global, reserve, temp, within) = compiler/emit/storage,
 	(#Fault, fail) = compiler/faults,
 	(#Modules) = compiler/modules,
 	(#Node, part) = compiler/syntax,
+	(cell) = compiler/tables,
 	(#Typing, known, none, specialized) = compiler/typing,
 )
 
@@ -21,8 +22,11 @@
 	lookup,
 	prepare,
 	closure,
+	inline,
 	variants,
 )
+
+owns = (f : #Frame, owner : Int) -> Bool { owner == f.fn.id || lists.exists(f.inside, (id) { id == owner }) }
 
 // lookup finds a borrowed value. Constants need no place in the environment.
 lookup = (expression : Expression, f : #Frame, id : Int) <- (g : #Generator, _ : #Bindings, _ : #Typing, _ : #Modules, _ : #Fail[#Fault]) -> Value {
@@ -32,7 +36,7 @@ lookup = (expression : Expression, f : #Frame, id : Int) <- (g : #Generator, _ :
 		@if(known(f.fn) && fn.id == f.fn.id && not(g.forward.has(id)), #Self(), {
 			f.bindings.find(id)
 			|> (#Some(v)) { v }
-			 & (#None() ? b.owner == f.fn.id && fn.form == "function") {
+			 & (#None() ? owns(f, b.owner) && fn.form == "function") {
 				@if(g.active.has(id), {
 					g.forward.put(id, ())
 					cell = named(temp(f, arrays.of("i_cell(i_unit)")))
@@ -80,7 +84,7 @@ prepare = (expression : Expression, f : #Frame, block : #Node, x : #Node) <- (g 
 		@if(x.form == "var" && x.binding != 0, {
 			b = binding(x.binding)
 			fn = options.default_value(b.value, none)
-			@if(b.owner == f.fn.id && fn.form == "function" && arrays.exists(block.parts, (s) { s.form == "bind" && part(s, 0).id == x.binding }), {
+			@if(owns(f, b.owner) && fn.form == "function" && arrays.exists(block.parts, (s) { s.form == "bind" && part(s, 0).id == x.binding }), {
 				_ = lookup(expression, f, x.binding)
 				()
 			}, ())
@@ -93,36 +97,51 @@ prepare = (expression : Expression, f : #Frame, block : #Node, x : #Node) <- (g 
 	})
 }
 
-branches = (expression : Expression, body : #Frame, t : storage.#Target, arguments : Int) <- (_ : #Generator, _ : #Bindings, pass : #Typing, _ : #Modules, _ : #Fail[#Fault]) -> Int {
-	fn = body.fn
+// branches writes the branches of a function into a frame. 'enter' matches the arguments of one. Without a place for the
+// result, the branches end the function.
+branches = (expression : Expression, body : #Frame, fn : #Node, result : Option[Place], enter : (#Frame, #Node, String, Bool) <- (#Generator, #Bindings, #Typing, #Modules, #Fail[#Fault]) -> ()) <- (_ : #Generator, _ : #Bindings, pass : #Typing, _ : #Modules, _ : #Fail[#Fault]) -> () {
 	count = arrays.length(fn.parts)
-	arrays.fold(arrays.indexed(fn.parts), arguments, (high : Int, (i, branch)) {
+	first = body.slots.get()
+	high = cell(first)
+	arms = arrays.map_indexed(fn.parts, (i, branch) {
 		f = #Frame(..body, branch = branch)
-		f.slots.put(arguments)
+		f.slots.put(first)
 		keys = part(branch, 0)
-		miss = fresh("next")
+		miss = @if(i + 1 < count, fresh("next"), "invalid")
 		certain = { count == 1 && options.is_none(keys.guard) } || { i == count - 1 && pass.exhaustive.has(keys.id) }
-		@if(known(t.keys), patterns.items(expression, f, keys, fields(keys), arrays.init(arguments, (i) -> Value { #Variable(index = i) }), miss, certain), {
-			patterns.match(expression, f, keys, #Variable(index = 0), miss, t.names, certain)
+		steps = within(f, () {
+			enter(f, keys, miss, certain)
+			options.each(keys.guard, (x) { add(f, #Test(code = arrays.of(read(expression(f, x, #False())), "!=i_true"), miss = miss)) })
+			value = expression(f, part(branch, 1), options.is_none(result))
+			options.each(result, (place) { add(f, #Assign(target = place, value = move(value))) })
 		})
-		options.each(keys.guard, (x) {
-			guard = expression(f, x, #False())
-			add(f, #Test(code = arrays.of(read(guard), "!=i_true"), miss = miss))
-		})
-		_ = expression(f, part(branch, 1), #True())
-		// A miss retains the arguments. The next branch reuses the slots
-		// occupied by the temporaries of the failed branch.
-		slots = f.slots.get()
-		add(f, #Label(name = miss, first = arguments, count = @if(i + 1 < count, slots - arguments, 0)))
-		@if(slots > high, slots, high)
+		high.put(math.max(high.get(), f.slots.get()))
+		#Arm(steps = steps, miss = miss)
 	})
+	body.slots.put(high.get())
+	add(body, #Arms(arms = arms, first = first, done = fresh("done")))
+}
+
+// inline writes a function as a part of its caller, which calls it where it stands, such as the branches of a match.
+inline = (expression : Expression, f : #Frame, fn : #Node, subjects : Array[Value], tail : Bool) <- (_ : #Generator, _ : #Bindings, _ : #Typing, _ : #Modules, _ : #Fail[#Fault]) -> Value {
+	values = arrays.map(subjects, named)
+	result = @if(tail, #None(), #Some(#Temporary(index = reserve(f))))
+	inner = #Frame(..f, inside = #Cons(fn.id, f.inside))
+	branches(expression, inner, fn, result, (b, keys, miss, certain) { patterns.items(expression, b, keys, fields(keys), values, miss, certain) })
+	result |> (#Some(place)) { place } & (#None()) { "" }
 }
 
 body = (expression : Expression, outer : #Frame, fn : #Node, t : storage.#Target, variant : Option[storage.#Variant]) <- (g : #Generator, _ : #Bindings, _ : #Typing, _ : #Modules, _ : #Fail[#Fault]) -> Array[Value] {
 	callbacks = variant |> (#Some(v)) { v.callbacks } & (#None()) { maps.empty[Int, #Node]() }
 	f = #Frame(..frame(#Some(outer), fn), callbacks = callbacks)
 	arguments = @if(known(t.keys), arrays.length(t.layout.items), 1)
-	slots = branches(expression, f, t, arguments)
+	given = arrays.init(reserve(f, arguments) + arguments, (i) -> Value { #Variable(index = i) })
+	branches(expression, f, fn, #None(), (b, keys, miss, certain) {
+		@if(known(t.keys), patterns.items(expression, b, keys, fields(keys), given, miss, certain), {
+			patterns.match(expression, b, keys, #Variable(index = 0), miss, t.names, certain)
+		})
+	})
+	slots = f.slots.get()
 	captures = lists.to_array(lists.reverse(f.captures.get()))
 	count = arrays.length(captures)
 	variant |> (#Some(v)) { entries.begin(v.id) } & (#None()) { entries.entry(t, count) }
@@ -130,7 +149,7 @@ body = (expression : Expression, outer : #Frame, fn : #Node, t : storage.#Target
 	out("I v[" <> show(slots + 1) <> "]={")
 	out(strings.concat(arrays.init(arguments, (i) { "a" <> show(i) <> "," })))
 	out("0},result=0;\nif(I_UNLIKELY(i_asked)&&!i_answer())goto failed;\n")
-	write(settle(lists.to_array(lists.reverse(f.steps.get())), arguments, slots), arguments, slots, out)
+	write(settle(lists.to_array(lists.reverse(f.steps.get())), slots), arguments, slots, out)
 	cleanup = @if(options.is_some(variant), clear(arrays.range(0, slots)), "i_clear(v," <> show(slots) <> ");")
 	out("invalid:i_panic(\"No matching pattern in " <> t.name <> ".\");\nfailed:;\n" <> cleanup <> "i_drop(self);\n")
 	out("if(!result)trace_tail(sites);\ni_drop_services(s);return result;\n}\n")

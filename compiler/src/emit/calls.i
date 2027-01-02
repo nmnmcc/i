@@ -9,6 +9,7 @@
 	compiler/construction,
 	compiler/emit/arguments,
 	compiler/emit/callbacks,
+	compiler/emit/closures,
 	(#Jump, Code, Piece, Value, move) = compiler/emit/code,
 	compiler/emit/entries,
 	(checked, location) = compiler/emit/literals,
@@ -17,7 +18,7 @@
 	(#Fault) = compiler/faults,
 	(#Modules) = compiler/modules,
 	(#Node, part) = compiler/syntax,
-	(#Typing, none) = compiler/typing,
+	(#Typing, none, specialized) = compiler/typing,
 )
 
 (
@@ -36,13 +37,28 @@ transfer = (f : #Frame, x : #Node, id : String, self : Piece, values : Array[Pie
 	""
 }
 
+// A function that is called where it stands becomes a part of its caller if each of its parameters has an argument.
 apply = (expression : Expression, f : #Frame, x : #Node, fn : #Node, original : #Node, tail : Bool) <- (_ : #Generator, _ : #Bindings, _ : #Typing, _ : #Modules, _ : #Fail[#Fault]) -> Value {
+	args = arguments.flatten(original)
+	given = @if(fn.form != "function", #None(), {
+		t = entries.describe(specialized(fn))
+		options.filter(arguments.direct(t, args.keys), (places) { arrays.length(places) == arrays.length(t.layout.items) })
+	})
+	given
+	|> (#None()) { invoke(expression, f, x, fn, original, args, tail) }
+	 & (#Some(places)) {
+		values = arguments.evaluate(expression, f, original, args)
+		subjects = arrays.init(arrays.length(places), (i) { arrays.at(values, options.or_panic(arrays.find_index(places, (k) { k == i }))) })
+		closures.inline(expression, f, specialized(fn), subjects, tail)
+	 }
+}
+
+invoke = (expression : Expression, f : #Frame, x : #Node, fn : #Node, original : #Node, args : arguments.#Arguments, tail : Bool) <- (_ : #Generator, _ : #Bindings, _ : #Typing, _ : #Modules, _ : #Fail[#Fault]) -> Value {
 	t = options.map(callbacks.function(f, fn), entries.target)
 	global = t
 		|> (#Some(target) ? target.binding != 0 && target.binding == fn.binding && reference(fn)) { binding(target.binding).global != 0 }
 		 & (_) { #False() }
 	self = @if(global, "i_unit", move(expression(f, fn, #False())))
-	args = arguments.flatten(original)
 	keys = args.keys
 	places = options.flat_map(t, (target) { arguments.direct(target, keys) })
 	count = arrays.length(keys.parts)

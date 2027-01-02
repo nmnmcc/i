@@ -6,6 +6,7 @@
 
 (
 	(flags) = compiler/emit/slots,
+	(cell, table) = compiler/tables,
 )
 
 (
@@ -31,7 +32,8 @@
 	#Take(..),
 	#Test(..),
 	#Choose(..),
-	#Label(..),
+	#Arms(..),
+	#Arm(..),
 	#Return(..),
 	#Jump(..),
 	#Enter(..),
@@ -113,8 +115,13 @@ Code = Array[Piece]
 // #Choose runs one of two lists of steps.
 #Choose = (test = Code, yes = Array[Step], no = Option[Array[Step]])
 
-// A #Label starts the next branch, which finds the slots from 'first' on empty.
-#Label = (name = String, first = Int, count = Int)
+// An #Arm is one branch of a match. Its tests go on with the next arm at the label 'miss', and those of the last arm leave
+// the function at a label of its own.
+#Arm = (steps = Array[Step], miss = String)
+
+// #Arms tries one arm after the other, until one runs to its end, and goes on at the label 'done'. An arm uses the slots
+// from 'first' on for itself.
+#Arms = (arms = Array[#Arm], first = Int, done = String)
 
 // #Return ends the function with a result.
 #Return = (value = Piece)
@@ -132,7 +139,7 @@ Code = Array[Piece]
 #Leave = (before = Place)
 
 // A Step is one action of a function.
-Step = #Do | #Set | #Assign | #Look | #Part | #Take | #Test | #Choose | #Label | #Return | #Jump | #Enter | #Supply | #Leave
+Step = #Do | #Set | #Assign | #Look | #Part | #Take | #Test | #Choose | #Arms | #Return | #Jump | #Enter | #Supply | #Leave
 
 use = (v : Value, mode : "read" | "keep" | "move") -> Piece { v |> (code : String) { code } & (place) { #Use(place = place, mode = mode) } }
 
@@ -235,12 +242,32 @@ taken = (v : Value) -> String {
 
 slot = (target : Place) -> Option[Int] { target |> (x : #Temporary | #Variable) { #Some(x.index) } & (_) { #None() } }
 
-// write turns steps into C. The first slots have the arguments when the steps begin. The steps of a program that are
-// outside all functions have -1 arguments.
+// ends means that nothing comes after these steps, because the function ends with them.
+ends = (steps : Array[Step]) -> Bool {
+	arrays.last(steps)
+	|> (#Some(_ : #Return | #Jump)) { #True() }
+	 & (#Some(#Choose(yes = yes, no = #Some(no), ..))) { ends(yes) && ends(no) }
+	 & (#Some(#Arms(arms = arms, ..))) { arrays.all(arms, (arm) { ends(arm.steps) }) }
+	 & (_) { #False() }
+}
+
+// write turns steps into C. The first slots have the arguments when the steps begin.
 write = (steps : Array[Step], arguments : Int, slots : Int, add : (String) -> ()) -> () {
-	// The slots that can have a value at this point, on any path to it. A jump has to clear these.
+	// The slots that can have a value at this point, on any path to it. After the end of the function there are none.
 	filled = flags(slots)
-	start = () { arrays.each(arrays.range(0, arguments), filled.set) }
+	missed = table[String, Array[Int]]()
+	note = (name : String) {
+		state = filled.read()
+		options.each(missed.find(name), filled.join)
+		missed.put(name, filled.read())
+		filled.put(state)
+	}
+	release = (first : Int) {
+		arrays.each(arrays.reverse(arrays.filter(filled.all(), (i) { i >= first })), (i) {
+			add("i_release(&v[" <> show(i) <> "]);\n")
+			filled.clear(i)
+		})
+	}
 	fill = (target : Place) { options.each(slot(target), filled.set) }
 	piece = (p : Piece) -> () {
 		p
@@ -257,11 +284,6 @@ write = (steps : Array[Step], arguments : Int, slots : Int, add : (String) -> ()
 		 }
 	}
 	all = (code : Code) -> () { arrays.each(code, piece) }
-	// An arm that ends the function leaves no slots to the steps after the choice.
-	arm = (items : Array[Step]) -> () {
-		arrays.each(items, step)
-		arrays.last(items) |> (#Some(_ : #Return | #Jump)) { filled.reset() } & (_) { () }
-	}
 	step = (s : Step) -> () {
 		s
 		|> (#Do(code = code)) { all(code) }
@@ -291,37 +313,56 @@ write = (steps : Array[Step], arguments : Int, slots : Int, add : (String) -> ()
 			piece(from)
 			add(",v+" <> show(first) <> "))goto " <> miss <> ";\n")
 			arrays.each(arrays.range(first, first + count), filled.set)
+			note(miss)
 		 }
 		 & (#Test(code = code, miss = miss)) {
 			add("if(")
 			all(code)
 			add(")goto " <> miss <> ";\n")
+			note(miss)
 		 }
 		 & (#Choose(test = test, yes = yes, no = no)) {
 			add("if(")
 			all(test)
 			add("){\n")
-			filled.either(() { arm(yes) }, () {
-				options.each(no, (items) {
-					add("}else{\n")
-					arm(items)
-				})
+			before = filled.read()
+			arrays.each(yes, step)
+			after = filled.read()
+			filled.put(before)
+			options.each(no, (items) {
+				add("}else{\n")
+				arrays.each(items, step)
 			})
+			filled.join(after)
 			add("}\n")
 		 }
-		 & (#Label(name = name, first = first, count = count)) {
-			filled.reset()
-			start()
-			add("}\n" <> name <> ":;\n")
-			@if(count == 0, (), {
-				n = show(count)
-				add("i_clear(v+" <> show(first) <> "," <> n <> ");memset(v+" <> show(first) <> ",0,sizeof(I)*" <> n <> ");\n")
+		 & (#Arms(arms = arms, first = first, done = done)) {
+			after = cell(arrays.of[Array[Int]]())
+			arrays.each_indexed(arms, (i, arm) {
+				last = i == arrays.length(arms) - 1
+				add("{\n")
+				arrays.each(arm.steps, step)
+				@if(ends(arm.steps), (), {
+					release(first)
+					after.put(arrays.append(after.get(), arrays.of(filled.read())))
+					@if(last, (), add("goto " <> done <> ";\n"))
+				})
+				add("}\n")
+				filled.reset()
+				@if(last, (), {
+					options.each(missed.find(arm.miss), filled.put)
+					add(arm.miss <> ":;\n")
+					release(first)
+				})
 			})
+			arrays.each(after.get(), filled.join)
+			@if(arrays.length(after.get()) == 0, (), add(done <> ":;\n"))
 		 }
 		 & (#Return(value = value)) {
 			add("result=")
 			piece(value)
 			add(";goto failed;\n")
+			filled.reset()
 		 }
 		 & (#Jump(site = site, id = id, self = self, values = values)) {
 			@if(site == 0, (), add("sites=(sites<<32)|" <> show(site) <> "u;\n"))
@@ -333,6 +374,7 @@ write = (steps : Array[Step], arguments : Int, slots : Int, add : (String) -> ()
 			})
 			add(";\n" <> clear(filled.all()) <> "i_drop(self);\n")
 			add("I_TAIL " <> id <> "(callee,p0,p1,p2,p3,s,sites);}\n")
+			filled.reset()
 		 }
 		 & (#Enter(before = before)) {
 			options.each(before, (target) {
@@ -351,12 +393,6 @@ write = (steps : Array[Step], arguments : Int, slots : Int, add : (String) -> ()
 			options.each(slot(before), filled.clear)
 		 }
 	}
-	start()
-	arrays.each_indexed(steps, (i, s) {
-		// The names of borrowed parts belong to one branch.
-		after = @if(i == 0, #True(), arrays.at(steps, i - 1) |> (_ : #Label) { #True() } & (_) { #False() })
-		branch = arguments >= 0 && after
-		@if(branch, add("{\n"), ())
-		step(s)
-	})
+	arrays.each(arrays.range(0, arguments), filled.set)
+	arrays.each(steps, step)
 }

@@ -162,10 +162,12 @@ global = (id : Int) <- (g : #Generator) -> Value {
 	 }
 }
 
-// A #Frame records the steps, locals and captures of a function being written.
+// A #Frame records the steps, locals and captures of a function being written. 'inside' has the functions whose bodies are
+// written as a part of it, because they are called where they stand.
 #Frame = (
 	outer     = Option[#Frame],
 	fn        = #Node,
+	inside    = List[Int],
 	branch    = #Node,
 	callbacks = #Map[Int, #Node],
 	steps     = #State[List[Step]],
@@ -176,7 +178,7 @@ global = (id : Int) <- (g : #Generator) -> Value {
 
 // frame starts the initializer or a nested function.
 frame = (outer : Option[#Frame] = #None(), fn : #Node = none) -> #Frame {
-	#Frame(outer = outer, fn = fn, branch = none, callbacks = maps.empty(), steps = cell(#Nil()), bindings = table(), captures = cell(#Nil()), slots = cell(0))
+	#Frame(outer = outer, fn = fn, inside = #Nil(), branch = none, callbacks = maps.empty(), steps = cell(#Nil()), bindings = table(), captures = cell(#Nil()), slots = cell(0))
 }
 
 // add appends a step to the function.

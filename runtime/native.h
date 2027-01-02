@@ -48,6 +48,10 @@ static inline I i_move(I *slot) {
     return result;
 }
 
+static inline void i_release(I *slot) {
+    if (*slot) i_drop(i_move(slot));
+}
+
 static inline void i_clear(I slots[], int count) {
     for (int n = count; n > 0; n--)
         if (slots[n - 1]) i_drop(slots[n - 1]);

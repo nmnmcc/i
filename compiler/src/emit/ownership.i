@@ -4,20 +4,35 @@
 // there, and the last use of a slot can have its reference.
 
 (
-	(#Assign, #Borrowed, #Boxed, #Choose, #Field, #Label, #Leave, #Look, #Part, #Set, #Take, #Temporary, #Test, #Use, #Variable, Step, Value, change, owner, pieces, root) = compiler/emit/code,
+	(#Arm, #Arms, #Assign, #Borrowed, #Boxed, #Choose, #Field, #Jump, #Leave, #Look, #Part, #Return, #Set, #Take, #Temporary, #Test, #Use, #Variable, Step, Value, change, owner, pieces, root) = compiler/emit/code,
 	(flags) = compiler/emit/slots,
-	(cell) = compiler/tables,
+	(table) = compiler/tables,
 )
 
 (
 	settle,
 )
 
+// A #State is what the steps after a point still need: the slots, and the borrowed parts.
+#State = (live = Array[Int], parts = Array[Int])
+
 // settle finds the last use of each slot, which takes its reference, and removes the parts that nobody looks at. It walks
-// back from the end. A test can go on with the next branch, which needs the arguments.
-settle = (steps : Array[Step], arguments : Int, slots : Int) -> Array[Step] {
+// back from the end of the function.
+settle = (steps : Array[Step], slots : Int) -> Array[Step] {
 	live = flags(slots)
 	parts = flags(slots)
+	now = () -> #State { #State(live = live.read(), parts = parts.read()) }
+	back = (s : #State) {
+		live.put(s.live)
+		parts.put(s.parts)
+	}
+	join = (s : #State) {
+		live.join(s.live)
+		parts.join(s.parts)
+	}
+	none = now()
+	// What is live where a test goes on if it fails.
+	missed = table[String, #State]()
 	note = (v : Value) -> () {
 		v
 		|> (slot : #Temporary | #Variable) { live.set(slot.index) }
@@ -26,7 +41,7 @@ settle = (steps : Array[Step], arguments : Int, slots : Int) -> Array[Step] {
 			note(of)
 		 }
 		 & (#Field(of = of, ..)) { note(of) }
-		 & (#Boxed(cell = cell)) { note(cell) }
+		 & (#Boxed(cell = place)) { note(place) }
 		 & (_) { () }
 	}
 	settled = (s : Step) -> Step {
@@ -54,10 +69,22 @@ settle = (steps : Array[Step], arguments : Int, slots : Int) -> Array[Step] {
 			@if(used, #Cons(settled(s), rest), rest)
 		}
 		 & (#Choose(test = test, yes = yes, no = no)) {
-			first = cell[Array[Step]](arrays.of())
-			second = cell[Option[Array[Step]]](#None())
-			live.either(() { parts.either(() { first.put(all(yes)) }, () { () }) }, () { second.put(options.map(no, all)) })
-			#Cons(settled(#Choose(test = test, yes = first.get(), no = second.get())), rest)
+			after = now()
+			first = all(yes)
+			other = now()
+			back(after)
+			second = options.map(no, all)
+			join(other)
+			#Cons(settled(#Choose(test = test, yes = first, no = second)), rest)
+		 }
+		 & (#Arms(arms = arms, first = first, done = done)) {
+			after = now()
+			settled_arms = arrays.fold_back(arrays.indexed(arms), #Nil(), (later : List[#Arm], (i, arm)) {
+				@if(i == arrays.length(arms) - 1, (), missed.put(arm.miss, now()))
+				back(after)
+				#Cons(#Arm(steps = all(arm.steps), miss = arm.miss), later)
+			})
+			#Cons(#Arms(arms = lists.to_array(settled_arms), first = first, done = done), rest)
 		 }
 		 & (_) {
 			s
@@ -66,12 +93,9 @@ settle = (steps : Array[Step], arguments : Int, slots : Int) -> Array[Step] {
 				|> (slot : #Temporary | #Variable) { live.clear(slot.index) }
 				 & (place) { note(place) }
 			}
-			 & (_ : #Test | #Take) { arrays.each(arrays.range(0, arguments), live.set) }
+			 & (x : #Test | #Take) { options.each(missed.find(x.miss), join) }
+			 & (_ : #Return | #Jump) { back(none) }
 			 & (#Leave(before = before)) { note(before) }
-			 & (_ : #Label) {
-				live.reset()
-				parts.reset()
-			 }
 			 & (_) { () }
 			#Cons(settled(s), rest)
 		 }

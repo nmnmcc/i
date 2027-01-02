@@ -13,14 +13,16 @@
 	flags,
 )
 
-// A #Flags is a set of slots. 'either' runs two actions from the same state and joins what they leave.
+// A #Flags is a set of slots. 'read' returns its state, 'put' restores one, and 'join' adds the slots of one.
 #Flags = (
-	has    = (Int) -> Bool,
-	set    = (Int) -> (),
-	clear  = (Int) -> (),
-	reset  = () -> (),
-	all    = () -> Array[Int],
-	either = (() -> (), () -> ()) -> (),
+	has   = (Int) -> Bool,
+	set   = (Int) -> (),
+	clear = (Int) -> (),
+	all   = () -> Array[Int],
+	read  = () -> Array[Int],
+	put   = (Array[Int]) -> (),
+	join  = (Array[Int]) -> (),
+	reset = () -> (),
 )
 
 // flags makes an empty set for slots below 'size'.
@@ -40,15 +42,10 @@ flags = (size : Int) -> #Flags {
 		has   = has,
 		set   = (i) { @if(has(i), (), turn(i)) },
 		clear = (i) { @if(has(i), turn(i), ()) },
-		reset = () { words.put(none) },
 		all   = () { arrays.filter(arrays.range(0, size), has) },
-		either = (first, second) {
-			before = words.get()
-			first()
-			one = words.get()
-			words.put(before)
-			second()
-			words.put(arrays.map(arrays.zip(one, words.get()), ((a, b)) { bit_or(a, b) }))
-		},
+		read  = words.get,
+		put   = words.put,
+		join  = (other) { words.put(arrays.map(arrays.zip(other, words.get()), ((a, b)) { bit_or(a, b) })) },
+		reset = () { words.put(none) },
 	)
 }

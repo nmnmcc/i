@@ -18,6 +18,7 @@
 )
 
 (
+	describe,
 	target,
 	prepare,
 	begin,
@@ -47,42 +48,46 @@ leaf = (fn : #Node) -> Bool {
 	}, #False())
 }
 
+// describe finds the layout of the arguments and the names of the entries.
+describe = (fn : #Node) <- (_ : #Generator, _ : #Bindings, _ : #Typing) -> #Target {
+	name = @if(fn.binding != 0, binding(fn.binding).target.name, @if(fn.form == "define", fn.name, "lambda"))
+	id = fresh("fn") <> "_" <> identifier(name)
+	keys = fn.form
+		|> ("function") { part(part(fn, 0), 0) }
+		 & ("foreign") { part(options.or_panic(binding(fn.binding).target.annotation), 0) }
+		 & (_) { part(fn, 0) }
+	names = position_names(@if(fn.form == "function", fn, keys))
+	l = fields(keys)
+	direct = l.rest == 0 && arrays.length(l.items) <= 4 && {
+		fn.form != "function" || arrays.all(arrays.skip(fn.parts, 1), (b) { same(keys, part(b, 0)) })
+	}
+	plain = direct && fn.form == "function" && callbacks.plain(fn)
+	scalar = plain && arrays.is_empty(part(fn, 0).needs) && leaf(fn)
+	#Target(
+		id      = id,
+		any     = @if(direct, id <> "_any", id),
+		name    = name,
+		binding = fn.binding,
+		keys    = @if(direct, keys, none),
+		layout  = l,
+		names   = names,
+		packed  = tables.cell(#False()),
+		native  = @if(direct && fn.form == "foreign" && fn.binding != 0 && binding(fn.binding).global != 0, fn.name, ""),
+		scalar  = scalar,
+		higher  = plain && fn.binding != 0 && binding(fn.binding).global != 0 && arrays.exists(l.items, callbacks.callback),
+	)
+}
+
 // target declares the function before visiting any of its calls.
 target = (original : #Node) <- (g : #Generator, _ : #Bindings, _ : #Typing) -> #Target {
 	g.targets.find(original.id)
 	|> (#Some(t)) { t }
 	 & (#None()) {
-		fn = specialized(original)
-		name = @if(fn.binding != 0, binding(fn.binding).target.name, @if(fn.form == "define", fn.name, "lambda"))
-		id = fresh("fn") <> "_" <> identifier(name)
-		keys = fn.form
-			|> ("function") { part(part(fn, 0), 0) }
-			 & ("foreign") { part(options.or_panic(binding(fn.binding).target.annotation), 0) }
-			 & (_) { part(fn, 0) }
-		names = position_names(@if(fn.form == "function", fn, keys))
-		l = fields(keys)
-		direct = l.rest == 0 && arrays.length(l.items) <= 4 && {
-			fn.form != "function" || arrays.all(arrays.skip(fn.parts, 1), (b) { same(keys, part(b, 0)) })
-		}
-		plain = direct && fn.form == "function" && callbacks.plain(fn)
-		scalar = plain && arrays.is_empty(part(fn, 0).needs) && leaf(fn)
-		t = #Target(
-			id      = id,
-			any     = @if(direct, id <> "_any", id),
-			name    = name,
-			binding = fn.binding,
-			keys    = @if(direct, keys, none),
-			layout  = l,
-			names   = names,
-			packed  = tables.cell(#False()),
-			native  = @if(direct && fn.form == "foreign" && fn.binding != 0 && binding(fn.binding).global != 0, fn.name, ""),
-			scalar  = scalar,
-			higher  = plain && fn.binding != 0 && binding(fn.binding).global != 0 && arrays.exists(l.items, callbacks.callback),
-		)
-		g.targets.put(fn.id, t)
+		t = describe(specialized(original))
+		g.targets.put(original.id, t)
 		@if(callbacks.deferred(t), (), {
-			attribute = @if(scalar, " __attribute__((always_inline))", "")
-			g.declarations.add("static Entry " <> id <> attribute <> ";\n")
+			attribute = @if(t.scalar, " __attribute__((always_inline))", "")
+			g.declarations.add("static Entry " <> t.id <> attribute <> ";\n")
 		})
 		t
 	 }

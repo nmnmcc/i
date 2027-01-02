@@ -116,6 +116,9 @@ them, from the last to the first, decides about [ownership](src/emit/ownership.i
 is, and the last use of a slot takes its reference, so that a value with one owner can change in place. Only then do
 the steps become C.
 
+A function that is called where it stands, such as the branches of `|>`, becomes a part of its caller. The branches of a
+function and those of a match are the same step.
+
 Run `make -j8` to build the compiler and package manager, then `bin/i test compiler` for unit tests.
 The [comparison program](../tests/frontend) compares the front ends of both compilers on whole projects.
 
