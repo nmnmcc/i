@@ -29,6 +29,7 @@ void i_suspend(void);
 bool i_resume(Fiber *fiber);
 void i_free_fiber(Fiber *fiber);
 bool i_on_stack(Fiber *fiber);
+void i_trim_stacks(void);
 
 char *i_c_string(I value);
 I i_optional(I value);

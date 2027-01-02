@@ -331,6 +331,7 @@ static void events(int64_t remaining) {
         for (nfds_t i = 0; i < t->count; i++) fds[n++] = t->fds[i];
     }
     if (wake >= 0) fds[n++] = (struct pollfd) {.fd = wake, .events = POLLIN};
+    if (timeout) i_trim_stacks();
     int result = poll(fds, n, timeout);
     if (result < 0 && errno != EINTR) {
         perror("i: poll");

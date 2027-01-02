@@ -141,7 +141,7 @@ with 15 processors.
 
   | | start | hand over | share | tree |
   |---|---|---|---|---|
-  | i | 495 | 202 | 190 | 1,940 |
+  | i | 78 | 198 | 189 | 235 |
   | i on .NET, measured earlier | 220 | 800 | 210 | 530 |
   | Go 1.27.4 | 219 | 166 | 42 | 142 |
 

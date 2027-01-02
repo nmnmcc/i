@@ -7,6 +7,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <time.h>
 #include <unistd.h>
 #if __has_feature(address_sanitizer)
 #include <sanitizer/common_interface_defs.h>
@@ -20,6 +21,7 @@ struct Fiber {
     void *argument;
     Leaving leaving;
     I locals;
+    uint64_t started; // in nanoseconds
     bool done;
 #if __has_feature(address_sanitizer)
     void *saved;
@@ -102,17 +104,28 @@ static void begin(void) {
 // range. Only pages touched by the task cost memory. AddressSanitizer adds red zones to
 // every frame, and marks the memory of a stack, so that each needs a new one.
 #if __has_feature(address_sanitizer)
-enum { EXTENT = 512 << 20, SPARES = 0 };
+enum { EXTENT = 512 << 20 };
 #else
-enum { EXTENT = 96 << 20, SPARES = 64 };
+enum { EXTENT = 96 << 20 };
 #endif
 
-// The system takes much longer to map and release a stack than most tasks to run. Keep some
-// of those that have ended, but not the memory of a deep recursion.
+// The system takes much longer to map and release a stack than most tasks to run. Keep those
+// of tasks that have ended, but not the memory of a deep recursion. The last word of a spare
+// stack is the address of the next one.
 enum { SHALLOW = 256 << 10 };
 
-static char *spares[SPARES + 1];
-static int spare_count;
+static char *spares;
+static size_t spare_count;
+
+static uint64_t nanoseconds(void) {
+#ifdef __APPLE__
+    return clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+#else
+    struct timespec now;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    return (uint64_t) now.tv_sec * 1000000000 + (uint64_t) now.tv_nsec;
+#endif
+}
 
 static size_t page_size(void) {
     static size_t page;
@@ -125,8 +138,17 @@ static size_t page_size(void) {
 #define MAP_STACK 0
 #endif
 
+static char **link_of(char *stack) { return (char **) (stack + page_size() + EXTENT) - 1; }
+
+static char *take_spare(void) {
+    char *stack = spares;
+    spares = *link_of(stack);
+    spare_count--;
+    return stack;
+}
+
 static char *reserve(void) {
-    if (spare_count) return spares[--spare_count];
+    if (spares) return take_spare();
     size_t page = page_size();
     char *stack = mmap(NULL, page + EXTENT, PROT_READ | PROT_WRITE, MAP_ANON | MAP_PRIVATE | MAP_STACK, -1, 0);
     if (stack == MAP_FAILED) return NULL;
@@ -135,20 +157,35 @@ static char *reserve(void) {
     return NULL;
 }
 
-static void release(char *stack) {
-    size_t page = page_size();
-    if (spare_count < SPARES) {
-#ifdef __APPLE__
-        char used = 0;
-#else
-        unsigned char used = 0;
+// A program that waits has time to return what a burst of tasks has used.
+void i_trim_stacks(void) {
+    while (spare_count > 64) munmap(take_spare(), page_size() + EXTENT);
+}
+
+// A spare stack has no memory below SHALLOW. A task needs several microseconds to get there,
+// because the system has to supply each page, so a shorter one needs no question to the system.
+static bool shallow(Fiber *f) {
+#if __has_feature(address_sanitizer)
+    return false;
 #endif
-        if (!mincore(stack + page + EXTENT - SHALLOW, page, &used) && !(used & 1)) {
-            spares[spare_count++] = stack;
-            return;
-        }
+    if (nanoseconds() - f->started < 2000) return true;
+#ifdef __APPLE__
+    char used = 0;
+#else
+    unsigned char used = 0;
+#endif
+    size_t page = page_size();
+    return !mincore(f->stack + page + EXTENT - SHALLOW, page, &used) && !(used & 1);
+}
+
+static void release(Fiber *f) {
+    if (!shallow(f)) {
+        munmap(f->stack, page_size() + EXTENT);
+        return;
     }
-    munmap(stack, page + EXTENT);
+    *link_of(f->stack) = spares;
+    spares = f->stack;
+    spare_count++;
 }
 
 Fiber *i_fiber(void (*start)(void *), void *argument, I context) {
@@ -161,6 +198,7 @@ Fiber *i_fiber(void (*start)(void *), void *argument, I context) {
     f->argument = argument;
     f->locals = context;
     f->start = start;
+    f->started = nanoseconds();
 #if __has_feature(address_sanitizer)
     f->bottom = f->stack + page_size();
     f->extent = EXTENT;
@@ -184,7 +222,7 @@ bool i_resume(Fiber *f) {
 }
 
 void i_free_fiber(Fiber *f) {
-    release(f->stack);
+    release(f);
     i_drop(f->locals);
     free(f);
 }
