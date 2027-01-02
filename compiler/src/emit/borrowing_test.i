@@ -16,6 +16,7 @@
 	a_jump_gives_a_new_value_away,
 	a_jump_passes_on_what_is_borrowed,
 	a_recursive_call_gives_a_new_value_away,
+	a_c_function_that_reads_borrows,
 	the_caller_releases_what_it_lends,
 )
 
@@ -73,6 +74,12 @@ a_recursive_call_gives_a_new_value_away = () {
 	f = function("f", arrays.of(make, call("f", 2, (to) { moved(slot(1), to) }), end))
 	g = function("g", arrays.of(make, call("reader", 2, (to) { moved(slot(1), to) }), end))
 	testing.equal(borrowed(arrays.of(f, g, reader)), arrays.of("g", "reader"))
+}
+
+a_c_function_that_reads_borrows = () {
+	measure = function("measure", arrays.of(call("i_r_array_length", 1, (to) { moved(slot(0), to) }), end))
+	push = function("push", arrays.of(call("i_p_array_push", 1, (to) { moved(slot(0), to) }), end))
+	testing.equal(borrowed(arrays.of(measure, push)), arrays.of("measure"))
 }
 
 the_caller_releases_what_it_lends = () {

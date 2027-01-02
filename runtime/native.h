@@ -36,8 +36,6 @@ I i_optional(I value);
 I i_decode(const uint8_t *bytes, size_t length);
 I i_p_utf8_encode(I text, Services *services);
 I i_p_show(I value, Services *services);
-I i_p_hash(I value, Services *services);
-I i_p_order(I first, I second, Services *services);
 I i_p_bound(I function, Services *services);
 I i_p_set_values(I set, Services *services);
 I i_p_set_labels(I set, Services *services);

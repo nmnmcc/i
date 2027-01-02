@@ -39,7 +39,10 @@ static I portion(const String *s, int64_t start, int64_t end) {
 
 I i_p_string_at(I value, I index, Services *services) {
     int64_t i = i_to_int(index);
-    if (i < 0 || i >= ((String *) value)->length) return i_no_item(value, index, "strings.at");
+    if (i < 0 || i >= ((String *) value)->length) {
+        i_drop(value);
+        return i_no_item(index, "strings.at");
+    }
     I result = portion((String *) value, i, i + 1);
     i_drop(value);
     i_drop(index);

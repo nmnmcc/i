@@ -111,7 +111,8 @@ I i_p_array_set(I items, I index, I value, Services *s) {
     int64_t n = i_to_int(index);
     if (n < 0 || n >= a->length) {
         i_drop(value);
-        return i_no_item(items, index, "arrays.set");
+        i_drop(items);
+        return i_no_item(index, "arrays.set");
     }
     i_drop(index);
     if (!i_is_unique(items)) {

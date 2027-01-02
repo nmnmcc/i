@@ -42,6 +42,8 @@ panic or cancellation. Use `i_unit` for the i value `()`.
 
 - The caller transfers one reference per argument to an external C function. Return a reference, pass it
   on or release it with `i_drop`. Use `i_keep` when two operations need the same value.
+- The compiler calls a function of the runtime whose name starts with `i_r_` in place of its twin with `i_p_`. It borrows
+  the value that it reads. This is a convention between the compiler and the runtime, not for other C functions.
 - The final `Services *` parameter of an external function is borrowed. Pass `i_keep_services(services)`
   when calling an i function with an `i_apply` helper. The helper consumes the function, arguments and
   services.

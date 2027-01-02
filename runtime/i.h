@@ -473,7 +473,7 @@ static inline I i_p_bit_not(I a, Services *s) {
 }
 
 I i_no_shift(I value, I places, const char *function);
-I i_no_item(I items, I index, const char *function);
+I i_no_item(I index, const char *function);
 #define I_SHIFT(NAME, SHIFTED)                                                                                         \
     static inline I i_p_##NAME(I value, I places, Services *s) {                                                       \
         if (I_UNLIKELY(places > (63 << 1 | 1) || !i_is_small(places))) return i_no_shift(value, places, #NAME);        \
@@ -486,19 +486,28 @@ I_SHIFT(shift_left, x << n)
 I_SHIFT(shift_right, x >> n)
 #undef I_SHIFT
 
+// A function whose name starts with 'i_r_' borrows the value that it reads. The compiler calls it instead of the one that
+// starts with 'i_p_', which owns its arguments, as an external function does.
+#define I_READER(NAME)                                                                                                 \
+    static inline I i_p_##NAME(I value, Services *s) {                                                                 \
+        I result = i_r_##NAME(value, s);                                                                               \
+        i_drop(value);                                                                                                 \
+        return result;                                                                                                 \
+    }
+
 // How the parts of a sequence are read: 'NAME_length' and 'NAME_at' of a string, bytes, or an array.
 #define I_SEQUENCE(TYPE, LENGTH, AT, FUNCTION, ITEM)                                                                   \
-    static inline I i_p_##LENGTH(I items, Services *s) {                                                               \
-        int64_t length = ((TYPE *) items)->length;                                                                     \
-        i_drop(items);                                                                                                 \
-        return i_int(length);                                                                                          \
-    }                                                                                                                  \
-    static inline I i_p_##AT(I items, I index, Services *s) {                                                          \
+    static inline I i_r_##LENGTH(I items, Services *s) { return i_int(((TYPE *) items)->length); }                     \
+    I_READER(LENGTH)                                                                                                   \
+    static inline I i_r_##AT(I items, I index, Services *s) {                                                          \
         TYPE *from = (TYPE *) items;                                                                                   \
         int64_t i = (int64_t) index >> 1;                                                                              \
         if (I_UNLIKELY(!i_is_small(index) || (uint64_t) i >= (uint64_t) from->length))                                 \
-            return i_no_item(items, index, FUNCTION);                                                                  \
-        I item = ITEM;                                                                                                 \
+            return i_no_item(index, FUNCTION);                                                                         \
+        return ITEM;                                                                                                   \
+    }                                                                                                                  \
+    static inline I i_p_##AT(I items, I index, Services *s) {                                                          \
+        I item = i_r_##AT(items, index, s);                                                                            \
         i_drop(items);                                                                                                 \
         return item;                                                                                                   \
     }
@@ -506,6 +515,18 @@ I_SEQUENCE(String, string_length, string_code, "strings.code_at", i_int(from->un
 I_SEQUENCE(Bytes, bytes_length, bytes_at, "bytes.at", i_int(from->bytes[i]))
 I_SEQUENCE(Array, array_length, array_at, "arrays.at", i_keep(from->items[i]))
 #undef I_SEQUENCE
+
+I i_r_hash(I value, Services *s);
+I_READER(hash)
+
+static inline I i_r_order(I a, I b, Services *s) { return i_int(i_order(a, b)); }
+
+static inline I i_p_order(I a, I b, Services *s) {
+    I order = i_r_order(a, b, s);
+    i_drop(a);
+    i_drop(b);
+    return order;
+}
 
 I i_push(I items, I value); // for an array that others have as well, or that has no room
 

@@ -10,7 +10,7 @@
 	compiler/emit/arguments,
 	compiler/emit/callbacks,
 	compiler/emit/closures,
-	(#Jump, Code, Piece, Value, give, hand) = compiler/emit/code,
+	(#Jump, Code, Piece, Value, give, hand, lend, reader, reads) = compiler/emit/code,
 	compiler/emit/entries,
 	(checked, location) = compiler/emit/literals,
 	compiler/emit/records,
@@ -67,7 +67,7 @@ invoke = (expression : Expression, f : #Frame, x : #Node, fn : #Node, original :
 	count = arrays.length(keys.parts)
 	positional = options.is_none(t) && not(tail) && count <= 4 && arrays.all(keys.parts, (p) { p.label == "" && p.rest == "single" })
 	direct = options.is_some(places)
-	native = t |> (#Some(target) ? direct && global) { target.native } & (_) { "" }
+	native = t |> (#Some(target) ? direct && global) { reader(target.native) } & (_) { "" }
 	id = t
 		|> (#Some(target) ? native == "" || tail) {
 			places
@@ -81,7 +81,7 @@ invoke = (expression : Expression, f : #Frame, x : #Node, fn : #Node, original :
 		arrays.fold(arrays.indexed(items), arrays.repeat[Piece]("0", 4), (before, (i, item)) {
 			index = places |> (#Some(indices)) { arrays.at(indices, i) } & (#None()) { i }
 			takes = native == "" || { index == 0 && arrays.contains(changing, native) }
-			arrays.set(before, index, @if(takes, hand(item, to = options.map(id, (name) { (name, index) })), give(item)))
+			arrays.set(before, index, @if(reads(native, index), lend(item, native, index), @if(takes, hand(item, to = options.map(id, (name) { (name, index) })), give(item))))
 		})
 	}, arrays.of(hand(expression(f, original, #False()), to = options.map(id, (name) { (name, 0) })), "0", "0", "0"))
 	// listed writes the first arguments, each after a comma.
@@ -96,7 +96,7 @@ invoke = (expression : Expression, f : #Frame, x : #Node, fn : #Node, original :
 		// C functions take ownership of their arguments and borrow the
 		// current services. No function value or adapter is needed.
 		given = arrays.flat_map(arrays.take(values, arrays.length(target.layout.items)), (v) { arrays.of(v, ",") })
-		code = arrays.concat(arrays.of(arrays.of(target.native <> "("), given, arrays.of("s)")))
+		code = arrays.concat(arrays.of(arrays.of(native <> "("), given, arrays.of("s)")))
 		storage.temp(f, code, location(x), external = #True())
 	 }
 	 & (#Some(target)) {

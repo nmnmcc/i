@@ -911,13 +911,6 @@ int i_order(I a, I b) {
     return order;
 }
 
-I i_p_order(I a, I b, Services *s) {
-    int order = i_order(a, b);
-    i_drop(a);
-    i_drop(b);
-    return i_int(order);
-}
-
 // SplitMix64 mixes each part, so that consecutive numbers give unrelated ones.
 static uint64_t mix(uint64_t hash, uint64_t part) {
     uint64_t x = hash + part;
@@ -926,7 +919,7 @@ static uint64_t mix(uint64_t hash, uint64_t part) {
     return x ^ x >> 31;
 }
 
-I i_p_hash(I value, Services *s) {
+I i_r_hash(I value, Services *s) {
     Walk w;
     begin(&w);
     uint64_t hash = 0x9E3779B97F4A7C15u, bits;
@@ -975,7 +968,6 @@ I i_p_hash(I value, Services *s) {
         if (l->at == 0) w.count--;
     }
     end(&w);
-    i_drop(value);
     return i_int((int64_t) hash);
 }
 

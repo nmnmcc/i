@@ -120,6 +120,9 @@ Another pass over all functions finds the parameters that they only read and [bo
 keeps such a value until the function returns, and nobody counts a reference. A function that is used as a value takes
 a reference to each argument, because its callers do not know it.
 
+Some C functions of the runtime only read an argument, such as the length of an array or a comparison. They borrow it in
+the same way. [code.i](src/emit/code.i) lists them, because the compiler cannot see what a C function does.
+
 A function that returns releases exactly the slots that can have a value at that point. Only the way out of a function
 that fails looks at all of them.
 

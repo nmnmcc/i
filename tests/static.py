@@ -46,6 +46,7 @@ overridden = (n : Int) -> Int {
     @if(n == 0, scale(2), overridden(n - 1) <- (#Scale(factor = n)))
 }
 floats = (x : Float, y : Float) { (x * y, x % y, x <= y, -x, x / y) }
+looks = (items : Array[Int], text : String) { arrays.length(items) == 2 && { arrays.at(items, 0) == 5 && text == "a" } }
 saved = () <- (_ : #Scale) { bound(scale) }
 
 main = () {
@@ -67,6 +68,7 @@ main = () {
     nan = 0.0 / 0.0
     print(show((nan == nan, nan > 0.0, -0.0 == 0.0)))
     print(show((-9223372036854775808 % -1, 4611686018427387904 + 1)))
+    print(show(looks(arrays.of(5, 6), "a")))
     f = saved() <- (#Scale(factor = 3))
     print(show((f(4), scale(4) <- (#Scale(factor = 5)), scale(4))) <- (#Scale(factor = 7)))
     print(show(overridden(100000) <- (#Scale(factor = 10))))
@@ -108,6 +110,7 @@ with TemporaryDirectory() as temporary:
     assert "i_required(" in function("scale")[1]
     assert "i_use_float(" in function("floats")[1]
     assert "i_p_multiply" not in function("floats")[1]
+    assert "i_keep(" not in function("looks")[1] and "i_r_array_at(a0," in function("looks")[1]
     assert "i_take(" not in function("digits")[1]
 
     assert "i_shape(" not in code and "i_shapes[]=" in code
@@ -143,6 +146,7 @@ arrays.of(1, 5)
 (10.0, 1.0, #False(), -5.0, 2.5)
 (#False(), #False(), #True())
 (0, 4611686018427387905)
+#True()
 (12, 20, 28)
 2
 #True()

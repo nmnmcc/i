@@ -177,9 +177,8 @@ I i_slow_arithmetic(int op, I a, I b) {
     return i_panic("Integer overflow.");
 }
 
-I i_no_item(I items, I index, const char *function) {
+I i_no_item(I index, const char *function) {
     int64_t n = i_to_int(index);
-    i_drop(items);
     i_drop(index);
     return i_panic("%s: the index %lld is out of range.", function, (long long) n);
 }

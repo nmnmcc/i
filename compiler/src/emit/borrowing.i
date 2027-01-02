@@ -5,7 +5,7 @@
 // gives the whole value away, or hands a part of it to code that can change it in place.
 
 (
-	(#Argument, #Arm, #Arms, #Assign, #Borrowed, #Boxed, #Choose, #Drop, #Field, #Function, #Jump, #Look, #Set, #Slot, #Use, Piece, Place, Step, Value, change, owner, pieces, root) = compiler/emit/code,
+	(#Argument, #Arm, #Arms, #Assign, #Borrowed, #Boxed, #Choose, #Drop, #Field, #Function, #Jump, #Look, #Set, #Slot, #Use, Piece, Place, Step, Value, change, owner, pieces, reads, root) = compiler/emit/code,
 	(cell, table) = compiler/tables,
 )
 
@@ -50,7 +50,7 @@ parameters = (functions : Array[#Function]) -> #Parameters {
 			options.each(then.find(p), (items) { arrays.each(lists.to_array(items), own) })
 		})
 	}
-	follow = (from : Parameter, to : Parameter) { @if(owned.has(from) || not(known.has(from.0)), own(to), then.put(from, #Cons(to, options.default_value(then.find(from), #Nil())))) }
+	follow = (from : Parameter, to : Parameter) { @if(reads(from.0, from.1), (), @if(owned.has(from) || not(known.has(from.0)), own(to), then.put(from, #Cons(to, options.default_value(then.find(from), #Nil()))))) }
 	arrays.each(functions, (f) {
 		parameter = (slot : Option[Int]) -> Option[Parameter] { options.map(options.filter(slot, (i) { i < f.arguments }), (i) { (f.id, i) }) }
 		kept = (u : #Use, to : Parameter) { parameter(root(u.place)) |> (#Some(p)) { follow(p, to) } & (#None()) { own(to) } }
@@ -83,7 +83,7 @@ parameters = (functions : Array[#Function]) -> #Parameters {
 			 }
 		})
 	})
-	#Parameters(borrowed = (p) { known.has(p.0) && not(owned.has(p)) })
+	#Parameters(borrowed = (p) { reads(p.0, p.1) || { known.has(p.0) && not(owned.has(p)) } })
 }
 
 // borrow changes the steps of a function to match what it and the functions that it calls borrow.

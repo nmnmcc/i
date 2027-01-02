@@ -44,10 +44,14 @@
 	read,
 	give,
 	hand,
+	lend,
+	number,
 	owner,
 	member,
 	text,
 	root,
+	reads,
+	reader,
 	change,
 	pieces,
 	clear,
@@ -84,7 +88,8 @@ Place = #Slot | #Argument | #Captured | #Global | #Boxed | #Field | #Borrowed | 
 Value = String | Place
 
 // A #Use says what happens to the reference in a place. 'to' is the function and the parameter that a call gives it to.
-#Use = (place = Place, mode = Mode, to = Option[(String, Int)])
+// With a 'number', only the "int" or the "float" that the value stands for is needed.
+#Use = (place = Place, mode = Mode, to = Option[(String, Int)], number = String)
 
 Mode = "read" | "keep" | "give" | "move"
 
@@ -146,11 +151,36 @@ Code = Array[Piece]
 // which it releases with itself.
 #Function = (id = String, name = String, arguments = Int, slots = Int, steps = Array[Step], open = Bool, closure = Bool)
 
+// The arguments that C functions of the runtime borrow, by name and position. A function whose name starts with "i_r_" has a
+// twin that starts with "i_p_", and owns its arguments as other C functions do.
+readers = arrays.of(
+	("i_equal", 0),
+	("i_equal", 1),
+	("i_r_array_at", 0),
+	("i_r_array_length", 0),
+	("i_r_bytes_at", 0),
+	("i_r_bytes_length", 0),
+	("i_r_hash", 0),
+	("i_r_order", 0),
+	("i_r_order", 1),
+	("i_r_string_code", 0),
+	("i_r_string_length", 0),
+)
+
+// reads answers whether a C function of the runtime borrows an argument.
+reads = (name : String, index : Int) -> Bool { arrays.contains(readers, (name, index)) }
+
+// reader is the name of the C function to call for an external one.
+reader = (native : String) -> String {
+	name = strings.replace(native, "i_p_", "i_r_")
+	@if(reads(name, 0), name, native)
+}
+
 // A Step is one action of a function.
 Step = #Do | #Set | #Assign | #Look | #Drop | #Take | #Test | #Choose | #Arms | #Return | #Jump | #Enter | #Supply | #Leave
 
 use = (v : Value, mode : Mode, to : Option[(String, Int)] = #None()) -> Piece {
-	v |> (code : String) { code } & (place) { #Use(place = place, mode = mode, to = to) }
+	v |> (code : String) { code } & (place) { #Use(place = place, mode = mode, to = to, number = "") }
 }
 
 // read looks at a value.
@@ -162,6 +192,14 @@ give = (v : Value) -> Piece { v |> (_ : #Slot) { use(v, "give") } & (_) { use(v,
 // hand gives a value to code that can change it in place if nothing else has it. So the last use of a part of a record
 // takes the record apart.
 hand = (v : Value, to : Option[(String, Int)] = #None()) -> Piece { use(v, "give", to) }
+
+// lend shows a value to a C function of the runtime that borrows this argument.
+lend = (v : Value, name : String, index : Int) -> Piece { hand(v, to = #Some((name, index))) }
+
+// number reads the number that a value stands for, and needs no reference.
+number = (v : Value, kind : String) -> Piece {
+	give(v) |> (code : String) { "i_to_" <> kind <> "(" <> code <> ")" } & (u) { #Use(..u, number = kind) }
+}
 
 // member is a field of a value that stays in its place.
 member = (of : Value, index : Int) -> Value {
@@ -287,6 +325,11 @@ write = (steps : Array[Step], given : Array[Int], slots : Int, closure : Bool, a
 	piece = (p : Piece) -> () {
 		p
 		|> (code : String) { add(code) }
+		 & (#Use(place = place, mode = mode, number = kind, ..) ? kind != "") {
+			add(@if(mode == "move", "i_use_", "i_to_") <> kind <> "(")
+			piece(#Use(place = place, mode = @if(mode == "move", "move", "read"), to = #None(), number = ""))
+			add(")")
+		 }
 		 & (#Use(place = place, mode = mode, ..)) {
 			name = text(place)
 			mode

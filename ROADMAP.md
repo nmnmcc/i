@@ -133,8 +133,8 @@ with 15 processors.
 - Tasks that compute take turns on one processor: eight tasks that each compute `fib(33)` take 0.28 s. The runtime on
   .NET, which used all processors, took 0.27 s, and Go 1.27.4 takes 0.008 s.
 - A naive `fib(35)` takes 0.065 s, and 0.019 s in Go. A call passes the services and counts a reference to them.
-- A function that is used as a value takes a reference to each argument, even if it only reads it. So do the C functions
-  that read a value, such as those for the length and an element of an array.
+- A function that is used as a value takes a reference to each argument, even if it only reads it. So do most C functions.
+  Those that compare values, hash them, or read the length or an element of a sequence borrow their arguments.
 - `arrays.set` copies the array if the same call also uses another part of the record that has the array.
 - The cost of tasks in nanoseconds: `start` starts 10,000 tasks that do nothing and waits for them, `hand over` passes a
   value to another task and back, `share` has five tasks fill a queue that five others empty, and `tree` starts ten tasks

@@ -8,7 +8,7 @@
 	compiler/construction,
 	compiler/emit/calls,
 	compiler/emit/closures,
-	(#Assign, #Boxed, #Choose, #Do, #Global, #Return, #Slot, Code, Value, give, hand, read) = compiler/emit/code,
+	(#Assign, #Boxed, #Choose, #Do, #Global, #Return, #Slot, Code, Piece, Value, give, hand, lend, number, read) = compiler/emit/code,
 	compiler/emit/entries,
 	(checked, literal) = compiler/emit/literals,
 	compiler/emit/patterns,
@@ -29,32 +29,31 @@
 
 operation = (x : #Node, values : Array[Value]) <- (pass : #Typing, _ : #Fail[#Fault]) -> Code {
 	op = x.name
-	a = @if(op == "<>", hand(arrays.at(values, 0)), give(arrays.at(values, 0)))
+	first = arrays.at(values, 0)
 	unary = arrays.length(values) == 1
-	b = @if(unary, "", give(arrays.at(values, 1)))
-	call = (name : String) -> Code { arrays.of(name <> "(", a, ",", b, ",s)") }
+	second = @if(unary, "", arrays.at(values, 1))
+	call = (name : String, a : Piece) -> Code { arrays.of(name <> "(", a, ",", give(second), ",s)") }
 	// A frozen data value can contain -math.infinity, which is already
 	// typed when the evaluator writes it.
 	numeric = @if(x.generated && op == "negate", #Some("float"), pass.numeric.find(x.id))
 	equal = op == "==" || op == "!="
 	comparison = equal || strings.starts_with(op, "<") || strings.starts_with(op, ">")
 	numeric
-	|> (_ ? op == "<>") { call("i_p_concat") }
-	 & (#Some(kind) ? comparison) {
-		look = "i_use_" <> kind <> "("
-		arrays.of("i_bool(" <> look, a, ")" <> op <> look, b, "))")
-	 }
-	 & (_ ? equal) { call("i_p_" <> @if(op == "==", "equal", "not_equal")) }
+	|> (_ ? op == "<>") { call("i_p_concat", hand(first)) }
+	 & (#Some(kind) ? comparison) { arrays.of("i_bool(", number(first, kind), op, number(second, kind), ")") }
+	 & (_ ? equal) { arrays.of("i_bool(" <> @if(op == "==", "", "!") <> "i_equal(", lend(first, "i_equal", 0), ",", lend(second, "i_equal", 1), "))") }
 	 & (#Some("float")) {
+		a = number(first, "float")
+		b = number(second, "float")
 		op
-		|> (_ ? unary) { arrays.of("i_float(-i_use_float(", a, "))") }
-		 & ("%") { arrays.of("i_float(fmod(i_use_float(", a, "),i_use_float(", b, ")))") }
-		 & (_) { arrays.of("i_float(i_use_float(", a, ")" <> op <> "i_use_float(", b, "))") }
+		|> (_ ? unary) { arrays.of("i_float(-", a, ")") }
+		 & ("%") { arrays.of("i_float(fmod(", a, ",", b, "))") }
+		 & (_) { arrays.of("i_float(", a, op, b, ")") }
 	 }
-	 & (#Some("int") ? unary) { arrays.of("i_p_subtract(i_int(0),", a, ",s)") }
+	 & (#Some("int") ? unary) { arrays.of("i_p_subtract(i_int(0),", give(first), ",s)") }
 	 & (#Some("int")) {
 		name = op |> ("+") { "add" } & ("-") { "subtract" } & ("*") { "multiply" } & ("/") { "divide" } & (_) { "remainder" }
-		call("i_p_" <> name)
+		call("i_p_" <> name, give(first))
 	 }
 	 & (#None()) { fail("4.5", x.token.at, "Cannot determine the numeric type of '" <> op <> "'.") }
 }
