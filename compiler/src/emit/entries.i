@@ -87,8 +87,8 @@ target = (original : #Node) <- (g : #Generator, _ : #Bindings, _ : #Typing) -> #
 		t = describe(specialized(original))
 		g.targets.put(original.id, t)
 		@if(callbacks.deferred(t), (), {
-			attribute = @if(t.scalar, " __attribute__((always_inline))", "")
-			g.declarations.add("static Entry " <> t.id <> attribute <> ";\n")
+			kind = @if(t.scalar, "static inline __attribute__((always_inline)) Entry ", "static Entry ")
+			g.declarations.add(kind <> t.id <> ";\n")
 		})
 		t
 	 }

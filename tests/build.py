@@ -114,13 +114,17 @@ def external_functions():
     # a prototype and an implementation.
     write("native.i", '''unused : () -> Int = @extern("unused_entry", "test-1.0")
 echo : (Int) -> Int = @extern("sample_echo", "test-1.0", "test+2", pure = #True())
-main = () { print(show(echo(42))) }
+twice = (n : Int) { n + n }
+main = () { print(show(echo(twice(21)))) }
 ''')
     code, _ = command("emit", "native.i")
-    assert "extern I sample_echo(I,Services *);" in code and "=sample_echo(I_SMALL(INT64_C(42)),s);" in code
+    assert "extern I sample_echo(I,Services *);" in code and "=sample_echo(" in code
     assert "unused_entry" not in code
     # GCC takes a second statement on the line of an 'if' for a mistake, and some packages of i build with it.
     assert not re.search(r"^if\(.*\);if\(", code, re.M)
+    # It also wants a function that is always written in place to be declared inline.
+    assert "static inline __attribute__((always_inline)) Entry " in code
+    assert not re.search(r"^static (?!inline ).*always_inline", code, re.M)
     pkg = write("pkg-config", '#!/bin/sh\nprintf "%s\\n" "$@" > requested\n')
     pkg.chmod(0o700)
     path = f"{root}:{env['PATH']}"

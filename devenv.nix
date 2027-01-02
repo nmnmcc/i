@@ -10,6 +10,9 @@
   # Builds on macOS use the Clang and SDK from the Command Line Tools.
   apple.sdk = null;
 
+  # The setup of a standard environment exports CC, also over a value in env.
+  stdenv = if pkgs.stdenv.isLinux then pkgs.clangStdenv else pkgs.stdenv;
+
   languages.javascript = {
     enable = true;
     package = pkgs.nodejs_26;
@@ -19,25 +22,21 @@
     };
   };
 
-  packages =
-    with pkgs;
-    [
-      curl
-      git
-      gnumake
-      jq
-      mariadb-connector-c
-      nixfmt
-      perl
-      pkg-config
-      postgresql
-      python3
-    ]
-    ++ lib.optionals stdenv.isLinux [ clang ];
+  packages = with pkgs; [
+    curl
+    git
+    gnumake
+    jq
+    mariadb-connector-c
+    nixfmt
+    perl
+    pkg-config
+    postgresql
+    python3
+  ];
 
   env = lib.optionalAttrs pkgs.stdenv.isLinux {
     TZDIR = "${pkgs.tzdata}/share/zoneinfo";
-    CC = "clang";
   };
 
   scripts.i = {
