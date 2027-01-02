@@ -25,6 +25,12 @@ variable = (x : #Small | #Large) { x.value }
 fixed = (x : #Pair) { x.first * 10 + x.second }
 replaced = (x : (items = Array[Int], n = Int), i : Int) { n = x.n + 1; (items = arrays.set(x.items, i, n), n = n) }
 scale = (x : Int) <- (s : #Scale) { x * s.factor }
+known = (x : #Some[Array[Int]] | #None) { x |> (some : #Some[Array[Int]]) { arrays.length(some.0) } & (_) { 0 } }
+unsure = (x : Any) { x |> (some : #Some[Array[Int]]) { arrays.length(some.0) } & (_) { 0 } }
+found = (items : Array[Array[String]], x : String, i : Int) {
+	@if(i == arrays.length(items), -1, { row = arrays.at(items, i); @if(arrays.at(row, 0) == x, i, found(items, x, i + 1)) })
+}
+apart = (x : (Int, (Int, Int))) { x |> ((a, (b, c))) { a + b * c } }
 report = (n : Int) { print(show(n)); n }
 digits = (a : Int, b : Int, c : Int, d : Int = 4) { 1000 * a + 100 * b + 10 * c + d }
 replace = (pair : #Pair, n : Int) { #Pair(..pair, first = n) }
@@ -62,6 +68,7 @@ main = () {
     print(show(digits(c = report(3), report(1), b = report(2))))
     print(show(fixed(#Pair(second = 1, first = 2))))
     print(show(replaced((items = arrays.of(1, 2), n = 4), 1).items))
+    print(show((known(#Some(arrays.of(1, 2))), unsure(#Some(arrays.of(1))), unsure(#Some(arrays.of("a"))), apart((1, (2, 3))), found(arrays.of(arrays.of("a"), arrays.of("b")), "b", 0))))
     print(show((variable(#Small(value = 4)), variable(#Large(tag = "", value = 5)))))
     print(show(four_arguments(1000000, 0, 1, 2)))
     print(show(floats(5.0, 2.0)))
@@ -105,7 +112,11 @@ with TemporaryDirectory() as temporary:
     fields = re.findall(r"&set\d+\b", function("main")[1])
     assert fields[:3] == [fields[0]] * 3
     assert "I_FIELD(a0,0)" in function("fixed")[1]
-    assert "i_p_array_set(i_field(i_move(&v[0])," in function("replaced")[1]
+    replaced = function("replaced")[1]
+    assert "i_is_unique(v[0])" in replaced and "i_p_array_set(i_move(&v[" in replaced
+    assert "!test" not in function("known")[1] and "!test" in function("unsure")[1]
+    assert "i_take(" not in function("apart")[1]
+    assert "i_keep(" not in function("found")[1] and "i_move(" not in function("found")[1]
     assert "i_get(" in function("variable")[1]
     assert "i_required(" in function("scale")[1]
     assert re.search(r"=x\d+\*x\d+;", function("floats")[1])
@@ -141,6 +152,7 @@ arrays.of(5, 6)
 1234
 21
 arrays.of(1, 5)
+(2, 1, 0, 7, 1)
 (4, 5)
 1000003
 (10.0, 1.0, #False(), -5.0, 2.5)

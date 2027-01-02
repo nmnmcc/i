@@ -22,7 +22,7 @@ size : [A](Array[A], unit : Int) -> Int = @extern("number_size", pure = #True(),
 // lost returns the number that stands for a failure, without one.
 lost : () -> Int = @extern("number_lost", pure = #True(), plain = #True())
 // stored returns a value of its own.
-stored : (Float) -> (Float, Float) = @extern("number_stored", pure = #True(), plain = #True())
+stored : (Float) -> (Float, Float) = @extern("number_stored", pure = #True())
 
 from_bits : (Int) -> Float = @extern("i_n_from_bits", pure = #True(), plain = #True())
 

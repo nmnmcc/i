@@ -10,12 +10,12 @@
 	compiler/emit/arguments,
 	compiler/emit/callbacks,
 	compiler/emit/closures,
-	(#Jump, Code, Kind, Piece, Result, give, hand, lend, number, word) = compiler/emit/code,
+	(#Jump, #Lend, #Lent, Code, Kind, Piece, Result, Value, give, hand, lend, number, word) = compiler/emit/code,
 	compiler/emit/entries,
 	compiler/emit/kinds,
 	(location) = compiler/emit/literals,
 	compiler/emit/records,
-	(#Frame, #Generator, Expression, add, called, whole) = compiler/emit/storage,
+	(#Frame, #Generator, Expression, add, called, reserve, whole) = compiler/emit/storage,
 	(#Fault) = compiler/faults,
 	(#Modules) = compiler/modules,
 	(#Node, part) = compiler/syntax,
@@ -123,16 +123,24 @@ invoke = (expression : Expression, f : #Frame, x : #Node, fn : #Node, original :
 	 }
 }
 
-// lent calls a C function that takes plain values and borrows the other arguments.
+// lent calls a C function that takes plain values and borrows the other arguments. What it returns can be a part of the first
+// one that it borrows.
 lent = (f : #Frame, x : #Node, name : String, kinds : Array[Kind], result : Kind, items : Array[Result], places : Array[Int]) <- (_ : #Generator, _ : #Modules) -> Result {
-	given = arrays.fold(arrays.indexed(items), arrays.repeat[Piece]("", arrays.length(items)), (before, (i, item)) {
+	given = arrays.fold(arrays.indexed(items), arrays.repeat[(Piece, Option[Value])](("", #None()), arrays.length(items)), (before, (i, item)) {
 		index = arrays.at(places, i)
 		kind = arrays.at(kinds, index)
-		arrays.set(before, index, @if(kind == "value", lend(whole(f, item)), number(item, kind)))
+		arrays.set(before, index, @if(kind != "value", (number(item, kind), #None()), {
+			value = whole(f, item)
+			(lend(value), #Some(value))
+		}))
 	})
-	listed = arrays.skip(arrays.flat_map(given, (piece) -> Code { arrays.of(",", piece) }), 1)
+	listed = arrays.skip(arrays.flat_map(given, ((piece, _)) -> Code { arrays.of(",", piece) }), 1)
 	call = arrays.concat(arrays.of(arrays.of[Piece](name <> "("), listed, arrays.of[Piece](")")))
-	@if(result == "value", storage.temp(f, call, location(x), external = #True(), from = ""), {
+	@if(result == "value", {
+		target = #Lent(index = reserve(f), of = options.or_panic(arrays.first(arrays.choose(given, ((_, value)) { value }))))
+		add(f, #Lend(target = target, code = call, report = storage.missing <> storage.traced(location(x))))
+		target
+	}, {
 		called(f, call, location(x), "", result)
 	})
 }

@@ -149,16 +149,17 @@ that have nothing to do with each other slow each other down as well. They have 
 
   | | i | Go |
   |---|---|---|
-  | `fib(40)` | 325 | 530 |
-  | Build a tree of 262,143 nodes, and read it 200 times | 235 | 191 |
-  | Add one to 10,000 integers 2,000 times, with `arrays.map` | 55 | 29 |
-  | Make 100,000 numbers into strings and sort these, 10 times | 500 | 208 |
-  | Add 400,000 keys to a map | 717 | 40 |
-  | Add 400,000 keys to a map and read them | 757 | 48 |
+  | `fib(40)` | 400 | 583 |
+  | Build a tree of 262,143 nodes, and read it 200 times | 299 | 241 |
+  | Add one to 10,000 integers 2,000 times, with `arrays.map` | 39 | 28 |
+  | Make 100,000 numbers into strings and sort these, 10 times | 233 | 219 |
+  | Add 400,000 keys to a map | 202 | 43 |
+  | Add 400,000 keys to a map and read them | 262 | 67 |
+
+  The map of Go is a hash table. That of i keeps its keys in order, and an older version of it stays as it is.
 
 - A function that is used as a value takes a reference to each argument, even if it only reads it. So does a C function,
   unless it is declared with `plain = #True()`.
-- `arrays.set` copies the array if the same call also uses another part of the record that has the array.
 - The cost of tasks in nanoseconds: `start` starts 10,000 tasks that do nothing and waits for them, `hand over` passes a
   value to another task and back, `share` has five tasks fill a queue that five others empty, and `tree` starts ten tasks
   that each start ten, down to 100,000. The numbers are from the time when all tasks ran on one processor.

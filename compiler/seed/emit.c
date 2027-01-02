@@ -515,7 +515,8 @@ static Text foreign(Generator *g, Node *target, Node *value) {
                "const int *why=i_steady();\nI result=i_%s(%s(%s));\nif(i_fails(why))i_abandoned(i_move(&result));\n",
                plain(result), value->name, given);
     else
-        writef(&g->bodies, "I result=%s(%s%s);\n", value->name, given, direct ? "" : "s");
+        writef(&g->bodies, direct ? "I result=%s(%s);\nif(result)i_keep(result);\n" : "I result=%s(%ss);\n",
+               value->name, given);
     if (direct)
         each (i, l.fields) writef(&g->bodies, t->keys ? "i_drop(a%d);\n" : "i_drop(v[%d]);\n", i);
     writef(&g->bodies, "i_drop_services(s);\n"

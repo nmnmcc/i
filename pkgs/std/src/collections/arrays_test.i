@@ -182,10 +182,17 @@ parts_are_taken_by_a_condition = () {
 an_array_does_not_change = () {
 	xs = arrays.of(3, 1, 2)
 	testing.equal(arrays.set(xs, 1, 9), arrays.of(3, 9, 2))
+	testing.equal(arrays.insert(xs, 1, 9), arrays.of(3, 9, 1, 2))
+	testing.equal(arrays.insert(xs, 3, 9), arrays.of(3, 1, 2, 9))
+	testing.equal(arrays.remove(xs, 0), arrays.of(1, 2))
+	testing.equal(arrays.remove(arrays.of("a"), 0), arrays.of())
 	testing.equal(arrays.reverse(xs), arrays.of(2, 1, 3))
 	testing.equal(arrays.sort(xs), arrays.of(1, 2, 3))
 	testing.equal(xs, arrays.of(3, 1, 2))
 	testing.equal(testing.panics(() { arrays.set(xs, 3, 0) }), "arrays.set: the index 3 is out of range.")
+	testing.equal(testing.panics(() { arrays.insert(xs, 4, 0) }), "arrays.insert: the index 4 is out of range.")
+	testing.equal(testing.panics(() { arrays.insert(xs, -1, 0) }), "arrays.insert: the index -1 is out of range.")
+	testing.equal(testing.panics(() { arrays.remove(xs, 3) }), "arrays.remove: the index 3 is out of range.")
 }
 
 elements_are_sorted = () {
@@ -205,6 +212,11 @@ a_long_array_is_sorted = () {
 	sorted = arrays.sort(scattered)
 	testing.check(in_order(sorted), "'sort' left the numbers out of order.")
 	testing.equal(arrays.sum(sorted), arrays.sum(scattered))
+	testing.equal(arrays.sort(sorted), sorted)
+	testing.equal(arrays.sort_with(scattered, (a, b) { compare(b, a) }), arrays.sort_descending(scattered))
+	// Shorter texts are in another order than the numbers.
+	texts = arrays.map(scattered, show)
+	testing.equal(arrays.sort(texts), arrays.sort_with(texts, (a, b) { compare(strings.codes(a), strings.codes(b)) }))
 }
 
 elements_are_grouped = () {
@@ -258,6 +270,11 @@ a_failure_in_a_function_is_raised = () {
 		})
 	})
 	testing.equal(stopped, "three")
+	texts = arrays.init(1000, (i) { show(i * 7919 % 1009) })
+	late = testing.raises(() {
+		arrays.sort_with(texts, (first, second) { @if(first == "500", raise(first), compare(first, second)) })
+	})
+	testing.equal(late, "500")
 }
 
 numbers = schemas.array(schemas.int |> schemas.minimum(-50) |> schemas.maximum(50))

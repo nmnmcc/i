@@ -116,13 +116,24 @@ them, from the last to the first, decides about [ownership](src/emit/ownership.i
 is, and the last use of a slot takes its reference, so that a value with one owner can change in place. Only then do
 the steps become C.
 
+If a function gives a part of a record away and then needs only other parts of it, it [opens](src/emit/opening.i) the
+record. In `#Node(..node, keys = arrays.insert(node.keys, i, key))` nothing else may have the node. Then its parts move to
+slots, the array changes in place, and the new record takes the memory of the old one. Otherwise each part gets another
+reference, and the old record stays as it is.
+
+The type checker records which values can come to a [pattern](src/emit/patterns.i). If a value that has the constructor of
+a pattern always has its type, the test looks only at the constructor, and not at the parts.
+
 Another pass over all functions finds the parameters that they only read and [borrow](src/emit/borrowing.i). The caller
 keeps such a value until the function returns, and nobody counts a reference. A function that is used as a value takes
 a reference to each argument, because its callers do not know it.
 
 The compiler cannot see what a C function does. It owns its arguments, unless its declaration says `plain = #True()`. Then
 it borrows them in the same way. The caller asks after each call whether the function has failed, because every number can
-be a result. Clang removes the question if it puts a function in place that cannot fail.
+be a result. Clang removes the question if it puts a function in place that cannot fail. A result that is no number is a
+part of an argument, such as an element of an array. Nothing counts it as long as the argument stays where it is. If the
+function gives that argument away before the last use of the part, the part gets a reference, because the argument could
+not change in place otherwise.
 
 The steps keep integers, floating-point numbers and Booleans in variables of their own C types. A function whose
 [types](src/emit/kinds.i) say that an argument or the result is always such a number passes it as the bits of a word, and

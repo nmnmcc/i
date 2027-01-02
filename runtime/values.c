@@ -248,8 +248,11 @@ void i_drop_last(Object *last) {
         int64_t count;
         I *parts = parts_of(o, &count);
         p->dead = (Object *) parts[0];
-        for (int64_t i = 1; i < count; i++)
+        for (int64_t i = 1; i < count; i++) {
+            // An array of integers is the same as no parts.
+            while (i + 4 < count && i_is_small(parts[i] & parts[i + 1] & parts[i + 2] & parts[i + 3])) i += 4;
             if (!i_is_small(parts[i]) && lose(p, i_object(parts[i]))) bury(p, i_object(parts[i]));
+        }
         give(p, o);
     }
     p->frees = false;
@@ -439,11 +442,30 @@ static uint64_t text_hash(const String *text) {
     return hash;
 }
 
+_Static_assert(__BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__,
+               "'units_order' takes the unit in the lowest bits for the first.");
+
+// The order of four units each. A branch for each unit would often be predicted wrong.
+static inline int units_order(const uint16_t *a, const uint16_t *b) {
+    uint64_t x, y;
+    memcpy(&x, a, sizeof x);
+    memcpy(&y, b, sizeof y);
+    if (x == y) return 0;
+    int at = __builtin_ctzll(x ^ y) & ~15;
+    return (uint16_t) (x >> at) < (uint16_t) (y >> at) ? -1 : 1;
+}
+
 static int text_order(const String *a, const String *b) {
     int64_t shorter = a->length < b->length ? a->length : b->length;
-    for (int64_t i = 0; i < shorter; i++)
-        if (a->units[i] != b->units[i]) return a->units[i] < b->units[i] ? -1 : 1;
-    return (a->length > b->length) - (a->length < b->length);
+    int order = 0;
+    if (shorter >= 4) {
+        for (int64_t i = 0; !order && i + 4 < shorter; i += 4) order = units_order(a->units + i, b->units + i);
+        if (!order) order = units_order(a->units + shorter - 4, b->units + shorter - 4);
+    } else {
+        for (int64_t i = 0; !order && i < shorter; i++)
+            order = (a->units[i] > b->units[i]) - (a->units[i] < b->units[i]);
+    }
+    return order ? order : (a->length > b->length) - (a->length < b->length);
 }
 
 enum { PLACES = 1 << 12 };
@@ -1039,6 +1061,7 @@ static int shape_order(const Shape *a, const Shape *b) {
 int i_order(I a, I b) {
     // Numbers are before texts, bytes, sets, and arrays.
     static const int rank[] = {0, 0, 1, 2, 4, 3, 4, 4, 4};
+    if (i_is(a, I_STRING) && i_is(b, I_STRING)) return text_order((String *) a, (String *) b);
     Walk w;
     begin(&w);
     int order;
@@ -1185,6 +1208,16 @@ static I show_text(I out, const String *text) {
     return out;
 }
 
+static I show_integer(I out, int64_t n) {
+    uint16_t text[20]; // the longest one is that of INT64_MIN
+    int at = 20;
+    uint64_t rest = n < 0 ? 0 - (uint64_t) n : (uint64_t) n;
+    do text[--at] = (uint16_t) ('0' + rest % 10);
+    while (rest /= 10);
+    if (n < 0) text[--at] = '-';
+    return i_append(out, text + at, 20 - at);
+}
+
 I i_p_show(I value, Services *s) {
     Walk w;
     begin(&w);
@@ -1196,8 +1229,7 @@ I i_p_show(I value, Services *s) {
         const Shape *shape = 0;
         switch (i_is_small(v) ? I_INTEGER : i_object(v)->kind) {
         case I_INTEGER:
-            snprintf(text, sizeof text, "%lld", (long long) i_to_int(v));
-            out = i_append_ascii(out, text);
+            out = show_integer(out, i_to_int(v));
             break;
         case I_FLOAT:
             i_float_text(i_to_float(v), text);
@@ -1209,8 +1241,8 @@ I i_p_show(I value, Services *s) {
         case I_BYTES:
             out = i_append_ascii(out, "bytes.from_array(arrays.of(");
             for (int64_t i = 0; i < ((Bytes *) v)->length; i++) {
-                snprintf(text, sizeof text, i ? ", %d" : "%d", ((Bytes *) v)->bytes[i]);
-                out = i_append_ascii(out, text);
+                if (i) out = i_append_ascii(out, ", ");
+                out = show_integer(out, ((Bytes *) v)->bytes[i]);
             }
             out = i_append_ascii(out, "))");
             break;

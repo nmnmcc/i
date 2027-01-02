@@ -2613,12 +2613,27 @@ double sample_mean(I items,int64_t count,bool half) {
 == 6.2 ok A plain function is a value as well, and a type of literals is a number
 Side = 1 | 2
 turn : (Side, by : Int) -> Int = @extern("sample_turn", pure = #True(), plain = #True())
-name : () -> String = @extern("sample_name", pure = #True(), plain = #True())
+name : () -> String = @extern("sample_name", pure = #True())
 call = (f : (Side, Int) -> Int, text : () -> String) { (f(2, 40), text()) }
 main = () { call((side, by) { turn(side, by) }, name) == (42, "name") |> (#True()) { () } & (#False()) { panic("turn") } }
 //companion
 int64_t sample_turn(int64_t side,int64_t by) { return side+by; }
-I sample_name(void) { return i_text("name"); }
+I sample_name(Services *s) { return i_text("name"); }
+== 6.2 ok A plain function lends a part of its argument
+larger : (Array[String], Array[String]) -> String = @extern("sample_larger", pure = #True(), plain = #True())
+main = () {
+	words = arrays.of("a" <> show(1), "b" <> show(2))
+	found = larger(words, arrays.of())
+	use = (f : (Array[String], Array[String]) -> String) { f(arrays.of("c" <> show(3)), arrays.of()) }
+	(found, arrays.set(words, 1, "d"), found, use((a, b) { larger(a, b) })) == ("b2", arrays.of("a1", "d"), "b2", "c3")
+	|> (#True()) { () } & (#False()) { panic("larger") }
+}
+//companion
+I sample_larger(I items,I others) { return I_ITEM(items,((Array *) items)->length-1); }
+== 6.2 err=6.2 A plain function needs an argument that has its result
+name : () -> String = @extern("sample_name", pure = #True(), plain = #True())
+== 6.2 err=6.2 A plain function cannot make a new value from numbers
+pair : (Int, Float) -> (Int, Float) = @extern("sample_pair", pure = #True(), plain = #True())
 == 6.2 err=6.1 A plain function receives no services
 #Scale = (factor = Int)
 scaled : (Int) <- (#Scale) -> Int = @extern("sample_scaled", pure = #True(), plain = #True())

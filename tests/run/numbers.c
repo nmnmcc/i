@@ -18,7 +18,8 @@ int64_t number_size(I items, int64_t unit) { return ((Array *) items)->length * 
 
 int64_t number_lost(void) { return I_LOST; }
 
-I number_stored(double x) {
+I number_stored(I value, Services *s) {
+    double x = i_use_float(value);
     I pair = i_set(i_shape(0, NULL, 2, 0, NULL));
     I_FIELD(pair, 0) = i_float(x);
     I_FIELD(pair, 1) = i_float(-x);

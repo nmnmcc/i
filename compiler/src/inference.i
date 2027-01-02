@@ -13,6 +13,7 @@
 	compiler/check/patterns,
 	compiler/check/records,
 	compiler/check/services,
+	(kind) = compiler/emit/kinds,
 	(#Fault, fail) = compiler/faults,
 	(#Modules) = compiler/modules,
 	(#Node, part) = compiler/syntax,
@@ -147,6 +148,13 @@ operator = (c : #Context, x : #Node) <- (_ : #Bindings, _ : #Modules, pass : #Ty
 	 }
 }
 
+// lends_nothing means that a function with plain values returns a value that is no number, and has no argument with it.
+lends_nothing = (type : #Node) <- (_ : #Bindings, _ : #Fail[#Fault]) -> Bool {
+	t = expand(type)
+	counted = (x : #Node) -> Bool { x.rest != "single" || options.is_some(x.fallback) || kind(x) == "value" }
+	t.form == "arrow" && kind(part(t, 1)) == "value" && not(arrays.exists(part(t, 0).parts, counted))
+}
+
 // statement checks the binding or expression of a block. Only a top-level
 // statement can introduce an external function.
 statement = (c : #Context, s : #Node, top : Bool) <- (_ : #Bindings, _ : #Modules, pass : #Typing, _ : #Fail[#Fault]) -> () {
@@ -156,7 +164,12 @@ statement = (c : #Context, s : #Node, top : Bool) <- (_ : #Bindings, _ : #Module
 		target = part(s, 0)
 		value = part(s, 1)
 		written = options.default_value(target.annotation, none)
-		@if(value.form == "foreign", pass.types.put(target.id, written), {
+		@if(value.form == "foreign", {
+			@if(value.label == "plain" && lends_nothing(written), {
+				fail("6.2", target.token.at, "A function with plain values lends its result, so it needs an argument that can have it.")
+			}, ())
+			pass.types.put(target.id, written)
+		}, {
 			group_of(c, target.id)
 			@if(target.form == "var" && value.form == "function" && not(known(written)) && not(pass.types.has(target.id)), {
 				pass.types.put(target.id, functions.check(infer, c, value, none, #True()))

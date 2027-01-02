@@ -11,6 +11,7 @@
 	(cycles) = compiler/emit/cycles,
 	compiler/emit/entries,
 	compiler/emit/heads,
+	compiler/emit/opening,
 	(settle) = compiler/emit/ownership,
 	compiler/emit/patterns,
 	(results) = compiler/emit/results,
@@ -125,7 +126,8 @@ branches = (expression : Expression, body : #Frame, fn : #Node, result : Option[
 		#Arm(steps = steps, miss = miss)
 	})
 	body.slots.put(high.get())
-	add(body, #Arms(arms = arms, first = first, done = fresh("done")))
+	place = options.flat_map(result, (r) { r |> (#Slot(index = i)) { #Some(i) } & (_) { #None() } })
+	add(body, #Arms(arms = arms, result = place, done = fresh("done")))
 }
 
 // inline writes a function as a part of its caller, which calls it where it stands, such as the branches of a match.
@@ -186,10 +188,15 @@ variables = (f : #Function, steps : Array[Step]) -> String {
 	strings.concat(maps.values(seen.read()))
 }
 
+// A function with more slots keeps them in memory, because the C compiler would need too long to keep them in registers.
+most_registers = 100
+
 // finish writes the functions once all of them are known. It returns the steps that start the program, which call them, and
 // how functions return their results.
 finish = (start : Array[Step], slots : Int) <- (g : #Generator) -> (#Function, #Results) {
-	functions = lists.to_array(lists.reverse(g.functions.get()))
+	written = lists.to_array(lists.reverse(g.functions.get()))
+	lent = parameters(written, opening = #True())
+	functions = arrays.map(written, (f) { opening.open(f, lent, settle) })
 	all = parameters(functions)
 	kinds = results(functions)
 	repeats = cycles(functions)
@@ -205,6 +212,7 @@ finish = (start : Array[Step], slots : Int) <- (g : #Generator) -> (#Function, #
 			options.each(arrays.last(left), (last) {
 				given = arrays.init(f.arguments, (i) { @if(arrays.contains(own, i), "a" <> show(i) <> ",", "0,") })
 				out("I v[" <> show(last + 1) <> "]={" <> strings.concat(arrays.take(given, last + 1)) <> @if(last < f.arguments, "", "0") <> "};\n")
+				@if(arrays.length(left) > most_registers, out("I_IN_MEMORY(v);\n"), ())
 			})
 			out(variables(f, steps))
 			@if(f.free, out("s=0;\n"), ())

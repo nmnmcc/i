@@ -33,6 +33,8 @@
 	skip,
 	reverse,
 	set,
+	insert,
+	remove,
 	sort_with,
 	partition,
 	find_index,
@@ -128,9 +130,8 @@ sum = (items : Array[Int]) -> Int { fold(items, 0, (a, b) { a + b }) }
 // sum_float returns the sum of the numbers, 0.0 for none.
 sum_float = (items : Array[Float]) -> Float { fold(items, 0.0, (a, b) { a + b }) }
 
-arrange = [A](items : Array[A & Data]) -> Array[A] { sort_with(items, compare) }
-
-arrange_descending = [A](items : Array[A & Data]) -> Array[A] { sort_with(items, (a, b) { compare(b, a) }) }
+// arrange sorts the elements by 'compare'.
+arrange : [A](items : Array[A & Data], descending : Bool) -> Array[A] = @extern("i_p_array_sort", pure = #True())
 
 arrange_by_keys = [A](keys : Array[Data], items : Array[A]) -> Array[A] {
 	order = sort_with(range(0, length(items)), (a, b) { compare(at(keys, a), at(keys, b)) })
@@ -221,10 +222,17 @@ slice : [A](items : Array[A], start : Int, count : Int) -> Array[A] = @extern("i
 // set returns a copy with 'value' at 'index'. An index outside the array stops the program.
 set : [A](items : Array[A], index : Int, value : A) -> Array[A] = @extern("i_p_array_set", pure = #True())
 
+// insert returns the elements with 'value' before the one at 'index', or at the end if 'index' is the length. Any other
+// index outside the array stops the program.
+insert : [A](items : Array[A], index : Int, value : A) -> Array[A] = @extern("i_p_array_insert", pure = #True())
+
+// remove returns the elements without the one at 'index'. An index outside the array stops the program.
+remove : [A](items : Array[A], index : Int) -> Array[A] = @extern("i_p_array_remove", pure = #True())
+
 // sort_with returns the elements in the order that 'order' gives, which returns -1, 0, or 1. Equal elements keep their
 // order.
 sort_with : [A, N](items : Array[A], order : (A, A) <- (..N) -> Int) <- (..N) -> Array[A] =
-	@extern("i_p_array_sort", pure = #True())
+	@extern("i_p_array_sort_with", pure = #True())
 
 // is_empty reports whether the array has no elements.
 is_empty = [A](items : Array[A]) -> Bool { length(items) == 0 }
@@ -319,10 +327,10 @@ skip_while = [A, N](items : Array[A], drop : (A) <- (..N) -> Bool) -> Array[A] {
 }
 
 // sort returns the elements in the order of 'compare'. Equal elements keep their order.
-sort = [A](items : Array[A & Data]) -> Array[A] { arrange(items) }
+sort = [A](items : Array[A & Data]) -> Array[A] { arrange(items, #False()) }
 
 // sort_descending returns the elements from the greatest to the least by 'compare'. Equal elements keep their order.
-sort_descending = [A](items : Array[A & Data]) -> Array[A] { arrange_descending(items) }
+sort_descending = [A](items : Array[A & Data]) -> Array[A] { arrange(items, #True()) }
 
 // sort_by returns the elements in the order of their keys. Equal keys keep their order. It calls 'key' once for each
 // element.

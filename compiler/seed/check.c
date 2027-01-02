@@ -1290,12 +1290,38 @@ static Node *operator_type(Context *c, Node *x) {
     return named(ints ? "Int" : "Float");
 }
 
+// What C can pass instead of an 'I' for a type: INT, FLOAT, -1 for a Boolean, or 0 for nothing else.
+static int plain_kind(Node *type) {
+    Node *t = expand(type);
+    if (t->form == LITERAL) return t->token.kind == INT || t->token.kind == FLOAT ? (int) t->token.kind : 0;
+    if (t->form == NAMED && t->binding) return same(t->name, "#True") || same(t->name, "#False") ? -1 : 0;
+    if (t->form == NAMED) return same(t->name, "Int") ? INT : same(t->name, "Float") ? FLOAT : 0;
+    if (t->form == EXCEPT) return plain_kind(part(t, 0));
+    if (t->form != CHOICE && t->form != BOTH) return 0;
+    int first = plain_kind(part(t, 0)), second = plain_kind(part(t, 1));
+    return first == second || (t->form == BOTH && first) ? first : t->form == BOTH ? second : 0;
+}
+
+// A function with plain values lends any other result, which has to be a part of an argument [6.2].
+static void lends(Node *target) {
+    Node *type = expand(target->annotation), *keys = part(type, 0);
+    bool holds = plain_kind(part(type, 1));
+    each (i, keys->parts) {
+        Node *key = part(keys, i);
+        holds |= key->rest != SINGLE || key->fallback || !plain_kind(key->annotation ? key->annotation : key);
+    }
+    if (!holds)
+        error(at(target), "6.2",
+              "A function with plain values lends its result, so it needs an argument that can have it.");
+}
+
 static void statement(Context *c, Node *s, bool top) {
     if (s->form == DEFINE) return;
     if (s->form == BIND) {
         Node *target = part(s, 0), *v = part(s, 1);
         Node *written = target->annotation;
         if (v->form == FOREIGN) {
+            if (same(v->label, "plain")) lends(target);
             target->inferred = written;
             return;
         }

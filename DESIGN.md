@@ -46,7 +46,8 @@ use, and changing the convention for all external functions, because a function 
 simpler if it owns it. Every number can be a result, so none means a failure: the caller asks after the call whether
 there is one. Also decided against: a result that stands for a failure, because a C function that returns zero by
 mistake would let the program go on with a wrong number. Clang leaves the question out after a function that it puts in
-place and that cannot fail.
+place and that cannot fail. Another result is lent, because reading an element of an array would otherwise cost two
+changes of a count, which several processors have to do one after the other if they share the element.
 
 **Keep one source grammar.** A function can interpret strings and return syntax. Call it with `@` and pass its
 arguments explicitly. The lexer, formatter, and editor then see ordinary i code, and the compiler can point from
@@ -233,6 +234,16 @@ compiler emits a prototype for each external function so the C compiler checks i
 it. The compiler finds these parameters and the last use of each value, and a program has nothing to write for it. The
 price is that a value can live until a call returns, although the function that was called has finished with it earlier.
 A recursive call with a new value gives it away, so that the values of all levels do not exist at the same time.
+
+**Change in place what nobody else can see.** A program describes a new value, and if nothing else has the old one, the
+new one takes its memory and its parts. This is the same for an array, for a record, and for a record of arrays, so a
+data structure such as the map of the standard library is ordinary i code. Koka and Lean do the same. Decided against:
+values that can change as a part of the language, and a map that is written in C.
+
+**A map is a tree with many keys in each node.** The hash of a key gives its level, so the shape depends only on the keys,
+and two maps with the same content are equal however they were made. Decided against: a binary tree, which needs an
+object and a jump in memory for each key; a B-tree, whose shape depends on the order of the changes; and a hash table,
+which has no order and has to be copied as a whole when an older version is still in use.
 
 **Link the parts that are used.** Static archives let the linker leave unused objects behind. On musl a program
 with no external libraries can include libc as well. On glibc a program that can use system name services

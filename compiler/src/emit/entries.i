@@ -236,7 +236,7 @@ wrapper = (t : #Target, fn : #Node) <- (g : #Generator, _ : #Bindings, _ : #Fail
 	|> (#Some((kinds, result))) {
 		given = arrays.map_indexed(args, (i, a) { arrays.at(kinds, i) |> ("value") { a } & (k) { "i_to_" <> k <> "(" <> a <> ")" } })
 		call = fn.name <> "(" <> strings.join(given, ",") <> ")"
-		out(@if(result == "value", "I result=" <> call <> ";\n", {
+		out(@if(result == "value", "I result=" <> call <> ";\nif(result)i_keep(result);\n", {
 			"const int *why=i_steady();\nI result=i_" <> result <> "(" <> call <> ");\nif(i_fails(why))i_abandoned(i_move(&result));\n"
 		}))
 		arrays.each(args, (a) { out("i_drop(" <> a <> ");\n") })

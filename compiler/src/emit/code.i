@@ -19,6 +19,7 @@
 	#Boxed(..),
 	#Field(..),
 	#Borrowed(..),
+	#Lent(..),
 	#Self(..),
 	Value,
 	Kind,
@@ -30,10 +31,13 @@
 	Step,
 	#Do(..),
 	#Set(..),
+	#Make(..),
 	#Assign(..),
 	#Compute(..),
 	#Look(..),
+	#Lend(..),
 	#Drop(..),
+	#Open(..),
 	#Take(..),
 	#Test(..),
 	#Choose(..),
@@ -59,6 +63,7 @@
 	root,
 	reads,
 	change,
+	relocate,
 	pieces,
 	clear,
 	visit,
@@ -89,7 +94,10 @@
 // A #Borrowed value is a part of a value that stays in its place for as long as the part is used.
 #Borrowed = (index = Int, of = Place)
 
-Place = #Slot | #Argument | #Captured | #Global | #Boxed | #Field | #Borrowed | #Self
+// A #Lent value is what a C function has found in another value, which has to stay in its place for as long.
+#Lent = (index = Int, of = Value)
+
+Place = #Slot | #Argument | #Captured | #Global | #Boxed | #Field | #Borrowed | #Lent | #Self
 
 // A Value is a C expression that needs no reference, or the place of a value that is counted.
 Value = String | Place
@@ -124,6 +132,10 @@ Code = Array[Piece]
 // number itself, it is the call of a C function with plain values.
 #Set = (target = Place | #Raw, code = Code, report = String, from = String)
 
+// #Make fills a slot with a record of a shape that has this many fields, which the next steps write. 'again' can be a record
+// that was opened, whose memory the new one takes.
+#Make = (target = #Slot, shape = String, count = Int, again = Option[Piece])
+
 // #Assign puts a value into a place that is empty.
 #Assign = (target = Place, value = Piece)
 
@@ -134,8 +146,15 @@ Code = Array[Piece]
 // #Look remembers a borrowed part, to load it just once.
 #Look = (target = #Borrowed)
 
+// #Lend remembers what a C function lends. Without a result the function fails, after it has run 'report'.
+#Lend = (target = #Lent, code = Code, report = String)
+
 // #Drop ends the use of a slot.
 #Drop = (index = Int)
+
+// #Open ends the use of a record in a slot, and puts its parts into slots: each has its index in the record and the slot.
+// With 'again', a record with this many fields that nothing else had stays in its slot without them, for a #Make.
+#Open = (index = Int, parts = Array[(Int, Int)], again = Option[Int])
 
 // #Take fills slots from 'first' on with the parts of a value, or goes on with the next branch if it has other keys.
 #Take = (plan = String, from = Piece, first = Int, count = Int, miss = String)
@@ -150,9 +169,9 @@ Code = Array[Piece]
 // the function at a label of its own.
 #Arm = (steps = Array[Step], miss = String)
 
-// #Arms tries one arm after the other, until one runs to its end, and goes on at the label 'done'. An arm uses the slots
-// from 'first' on for itself.
-#Arms = (arms = Array[#Arm], first = Int, done = String)
+// #Arms tries one arm after the other, until one runs to its end, and goes on at the label 'done'. The
+// slot of the result keeps its value there, and the others that only an arm uses are empty.
+#Arms = (arms = Array[#Arm], result = Option[Int], done = String)
 
 // #Return ends the function with a result of a kind.
 #Return = (value = Piece, kind = Kind)
@@ -197,7 +216,7 @@ borrower = ("", 0)
 reads = (p : (String, Int)) -> Bool { p == borrower }
 
 // A Step is one action of a function.
-Step = #Do | #Set | #Assign | #Compute | #Look | #Drop | #Take | #Test | #Choose | #Arms | #Return | #Jump | #Enter | #Supply | #Leave
+Step = #Do | #Set | #Make | #Assign | #Compute | #Look | #Lend | #Drop | #Open | #Take | #Test | #Choose | #Arms | #Return | #Jump | #Enter | #Supply | #Leave
 
 use = (v : Value, mode : Mode, to : Option[(String, Int)] = #None()) -> Piece {
 	v |> (code : String) { code } & (place) { #Use(place = place, mode = mode, to = to, kind = "value", packed = #False()) }
@@ -250,7 +269,7 @@ text = (v : Value) -> String {
 	 & (#Global(index = i)) { "globals[" <> show(i) <> "]" }
 	 & (#Boxed(cell = place)) { "((Cell*)" <> text(place) <> ")->value" }
 	 & (#Field(of = of, index = i)) { "I_FIELD(" <> text(of) <> "," <> show(i) <> ")" }
-	 & (#Borrowed(index = i, ..)) { "b" <> show(i) }
+	 & (x : #Borrowed | #Lent) { "b" <> show(x.index) }
 	 & (#Self()) { "self" }
 }
 
@@ -260,6 +279,7 @@ root = (v : Value) -> Option[Int] {
 	|> (#Slot(index = i)) { #Some(i) }
 	 & (#Field(of = of, ..)) { root(of) }
 	 & (#Borrowed(of = of, ..)) { root(of) }
+	 & (#Lent(of = of, ..)) { root(of) }
 	 & (#Boxed(cell = cell)) { root(cell) }
 	 & (_) { #None() }
 }
@@ -271,6 +291,8 @@ change = (s : Step, by : (#Use) -> Piece) -> Step {
 	s
 	|> (x : #Do) { #Do(code = all(x.code)) }
 	 & (x : #Set) { #Set(..x, code = all(x.code)) }
+	 & (x : #Lend) { #Lend(..x, code = all(x.code)) }
+	 & (x : #Make) { #Make(..x, again = options.map(x.again, one)) }
 	 & (x : #Assign) { #Assign(..x, value = one(x.value)) }
 	 & (x : #Compute) { #Compute(..x, code = all(x.code)) }
 	 & (x : #Take) { #Take(..x, from = one(x.from)) }
@@ -282,10 +304,55 @@ change = (s : Step, by : (#Use) -> Piece) -> Step {
 	 & (x) { x }
 }
 
+// relocate follows values that have moved to slots of their own. 'slot' returns the slot, if a place has moved as a whole.
+relocate = (steps : Array[Step], slot : (Value) -> Option[Int]) -> Array[Step] {
+	place = (v : Value) -> Value {
+		slot(v)
+		|> (#Some(i)) { #Slot(index = i) }
+		 & (#None()) {
+			v
+			|> (#Field(of = of, index = k)) { #Field(of = place(of), index = k) }
+			 & (#Borrowed(index = i, of = of)) {
+				place(of) |> (s : #Slot) { s } & (inner : Place) { #Borrowed(index = i, of = inner) } & (_) { v }
+			 }
+			 & (#Lent(index = i, of = of)) { #Lent(index = i, of = place(of)) }
+			 & (#Boxed(cell = cell)) { place(cell) |> (p : Place) { #Boxed(cell = p) } & (_) { v } }
+			 & (_) { v }
+		 }
+	}
+	all = (items : Array[Step]) -> Array[Step] {
+		arrays.choose(items, (s) -> Option[Step] {
+			s
+			|> (#Look(target = target)) { place(target) |> (t : #Borrowed) { #Some(#Look(target = t)) } & (_) { #None() } }
+			 & (_) {
+				moved = change(s, (u) {
+					place(u.place)
+					|> (p : Place ? p != u.place) {
+						whole = p |> (_ : #Slot) { #True() } & (_) { #False() }
+						#Use(..u, place = p, mode = @if(u.mode == "move" || { whole && u.mode == "keep" }, "give", u.mode))
+					}
+					 & (_) { u }
+				})
+				#Some(
+					moved
+					|> (#Choose(test = test, yes = yes, no = no)) -> Step { #Choose(test = test, yes = all(yes), no = options.map(no, all)) }
+					 & (x : #Arms) { #Arms(..x, arms = arrays.map(x.arms, (arm) { #Arm(..arm, steps = all(arm.steps)) })) }
+					 & (#Lend(target = #Lent(index = i, of = of), code = code, report = report)) {
+						#Lend(target = #Lent(index = i, of = place(of)), code = code, report = report)
+					 }
+					 & (x) { x },
+				)
+			 }
+		})
+	}
+	all(steps)
+}
+
 // pieces lists what a step is made of, but not the arms of a choice.
 pieces = (s : Step) -> Code {
 	s
-	|> (x : #Do | #Set | #Compute | #Test) { x.code }
+	|> (x : #Do | #Set | #Lend | #Compute | #Test) { x.code }
+	 & (x : #Make) { options.to_array(x.again) }
 	 & (x : #Assign | #Return | #Supply) { arrays.of(x.value) }
 	 & (x : #Take) { arrays.of(x.from) }
 	 & (x : #Look) { arrays.of(read(x.target.of)) }
@@ -318,7 +385,7 @@ clear = (slots : Array[Int]) -> String {
 }
 
 // owner is the slot whose reference moves with a place. A field takes that of its record with it, so that a value which
-// only the record has can change in place. What is in a cell stays there.
+// only the record has can change in place. What is in a cell stays there, and so does what a C function lends.
 owner = (v : Value) -> Option[Int] {
 	v
 	|> (#Slot(index = i)) { #Some(i) }
@@ -358,8 +425,9 @@ write = (steps : Array[Step], given : Array[Int], slots : Int, closure : Bool, r
 		missed.put(name, filled.read())
 		filled.put(state)
 	}
-	release = (first : Int) {
-		arrays.each(arrays.reverse(arrays.filter(filled.all(), (i) { i >= first })), (i) {
+	// release empties the slots except for these.
+	release = (kept : Array[Int]) {
+		arrays.each(arrays.reverse(arrays.filter(filled.all(), (i) { not(arrays.contains(kept, i)) })), (i) {
 			add("i_release(&v[" <> show(i) <> "]);\n")
 			filled.clear(i)
 		})
@@ -420,6 +488,17 @@ write = (steps : Array[Step], given : Array[Int], slots : Int, closure : Bool, r
 				put(place)
 			 }
 		 }
+		 & (#Make(target = target, shape = shape, again = again, ..)) {
+			add(text(target) <> "=")
+			again
+			|> (#Some(p)) {
+				add("i_renew(")
+				piece(p)
+				add("," <> shape <> ");\n")
+			}
+			 & (#None()) { add("i_set(" <> shape <> ");\n") }
+			put(target)
+		 }
 		 & (#Compute(target = target, code = code, test = test, report = report)) {
 			add(@if(test == "", raw(target) <> "=", "if(!" <> test <> "("))
 			all(code)
@@ -433,16 +512,36 @@ write = (steps : Array[Step], given : Array[Int], slots : Int, closure : Bool, r
 			add(@if(shared, ");\n", ";\n"))
 			put(target)
 		 }
-		 & (#Look(target = target)) { add("I " <> text(target) <> "=" <> text(target.of) <> ";\n") }
+		 & (#Look(target = target)) { add("I_UNUSED I " <> text(target) <> "=" <> text(target.of) <> ";\n") }
+		 & (#Lend(target = target, code = code, report = report)) {
+			add("I_UNUSED I " <> text(target) <> "=")
+			all(code)
+			add(";\nif(!" <> text(target) <> ")" <> quit(report))
+		 }
 		 & (#Drop(index = i)) {
 			add("i_release(&v[" <> show(i) <> "]);\n")
 			filled.clear(i)
 		 }
+		 & (#Open(index = i, parts = parts, again = again)) {
+			all = (by : (Int, Int) -> String) -> String { strings.concat(arrays.map(parts, ((k, slot)) { by(k, slot) })) }
+			from = text(#Slot(index = i))
+			field = (k : Int) -> String { "I_FIELD(" <> from <> "," <> show(k) <> ")" }
+			add(all((k, slot) { text(#Slot(index = slot)) <> "=" <> field(k) <> ";\n" }))
+			rest = again |> (#Some(count)) { from <> "=i_emptied(" <> from <> "," <> show(count) <> ");" } & (#None()) { "" }
+			add("if(i_is_unique(" <> from <> ")){" <> all((k, _) { field(k) <> "=I_SMALL(0);" }) <> rest <> "}else{" <> all((_, slot) { "i_keep(" <> text(#Slot(index = slot)) <> ");" }) <> @if(options.is_some(again), "i_release(&" <> from <> ");}\n", "}\ni_release(&" <> from <> ");\n"))
+			@if(options.is_some(again), (), filled.clear(i))
+			arrays.each(parts, ((_, slot)) { fill(slot) })
+		 }
 		 & (#Take(plan = plan, from = from, first = first, count = count, miss = miss)) {
-			add("if(!i_take(&" <> plan <> ",")
+			// The slots stay variables that C can keep in registers, because no function gets their address.
+			add("{I taken[" <> show(count + 1) <> "];\nif(!i_take(&" <> plan <> ",")
 			piece(from)
-			add(",v+" <> show(first) <> "))goto " <> miss <> ";\n")
-			arrays.each(arrays.range(first, first + count), fill)
+			add(",taken))goto " <> miss <> ";\n")
+			arrays.each(arrays.range(0, count), (i) {
+				add(text(#Slot(index = first + i)) <> "=taken[" <> show(i) <> "];\n")
+				fill(first + i)
+			})
+			add("}\n")
 			note(miss)
 		 }
 		 & (#Test(code = code, miss = miss)) {
@@ -466,14 +565,15 @@ write = (steps : Array[Step], given : Array[Int], slots : Int, closure : Bool, r
 			filled.join(after)
 			add("}\n")
 		 }
-		 & (#Arms(arms = arms, first = first, done = done)) {
+		 & (#Arms(arms = arms, result = place, done = done)) {
+			kept = arrays.concat(arrays.of(filled.all(), options.to_array(place)))
 			after = cell(arrays.of[Array[Int]]())
 			arrays.each_indexed(arms, (i, arm) {
 				last = i == arrays.length(arms) - 1
 				add("{\n")
 				arrays.each(arm.steps, step)
 				@if(ends(arm.steps), (), {
-					release(first)
+					release(kept)
 					after.put(arrays.append(after.get(), arrays.of(filled.read())))
 					@if(last, (), add("goto " <> done <> ";\n"))
 				})
@@ -482,7 +582,7 @@ write = (steps : Array[Step], given : Array[Int], slots : Int, closure : Bool, r
 				@if(last, (), {
 					options.each(missed.find(arm.miss), filled.put)
 					add(arm.miss <> ":;\n")
-					release(first)
+					release(kept)
 				})
 			})
 			arrays.each(after.get(), filled.join)
@@ -492,7 +592,7 @@ write = (steps : Array[Step], given : Array[Int], slots : Int, closure : Bool, r
 			add("{I result=" <> @if(kind == "value", "", @if(result == "value", "i_", "i_word_") <> kind <> "("))
 			piece(value)
 			add(@if(kind == "value", ";\n", ");\n"))
-			release(0)
+			release(arrays.of())
 			add(own <> "i_drop_services(s);return result;}\n")
 			filled.reset()
 		 }

@@ -3,7 +3,7 @@
 
 (
 	std/collections/arrays,
-	(not, show) = std/core,
+	(compare, not, show) = std/core,
 	std/data/math,
 	std/data/schemas,
 	std/data/strings,
@@ -25,6 +25,7 @@
 	numbers_are_written,
 	characters_have_kinds,
 	texts_follow_their_laws,
+	the_first_difference_decides_the_order,
 	numbers_are_read_as_they_are_shown,
 )
 
@@ -44,6 +45,18 @@ characters_are_code_units = () {
 		testing.panics(() { strings.from_codes(arrays.of(65536)) }),
 		"strings.from_codes: 65536 is not the code of a character.",
 	)
+}
+
+the_first_difference_decides_the_order = () {
+	testing.each(arrays.range(0, 13), (length) {
+		text = strings.repeat("m", length)
+		testing.equal(compare(text, strings.repeat("m", length)), 0)
+		testing.equal((compare(text, text <> "a"), compare(text <> "a", text)), (-1, 1))
+		testing.each(arrays.range(0, length), (at) {
+			other = (units : String) { strings.take(text, at) <> units <> strings.repeat("z", length - at - 1) }
+			testing.equal(arrays.map(arrays.of("a", "l", "n", "😀"), (x) { compare(text, other(x)) }), arrays.of(1, 1, -1, -1))
+		})
+	})
 }
 
 // What is outside the string is left out, on both sides.

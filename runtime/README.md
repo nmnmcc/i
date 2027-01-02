@@ -43,8 +43,9 @@ panic or cancellation. Use `i_unit` for the i value `()`.
 - The caller transfers one reference per argument to an external C function. Return a reference, pass it
   on or release it with `i_drop`. Use `i_keep` when two operations need the same value.
 - A function that is declared with `plain = #True()` borrows its arguments, and takes and returns numbers and Booleans as
-  `int64_t`, `double` and `bool`. It has no `Services *` parameter. Use this form for a short function that only
-  calculates or reads. To fail, `return i_panic(...)` as elsewhere: the caller finds the reason and does not use the result. In the
+  `int64_t`, `double` and `bool`. It has no `Services *` parameter. Another result is lent: it is a part of the first
+  argument that is an `I`, and the function does not count it. Use this form for a short function that only calculates or
+  reads. To fail, `return i_panic(...)` as elsewhere: the caller finds the reason and does not use the result. In the
   runtime, the names of these functions start with `i_n_`.
 - The final `Services *` parameter of an external function is borrowed. Pass `i_keep_services(services)`
   when calling an i function with an `i_apply` helper. The helper consumes the function, arguments and
@@ -101,8 +102,7 @@ See [Section 6](../SPEC.md#6--interoperation-with-c) and the
 
 A processor is a thread that takes a ready task, runs it until it waits, and takes the next. The program starts with one,
 and starts more when tasks that take some time are ready and no processor is free. No more of them work at a time than
-the computer has, or than `I_PROCESSORS` says. With `I_PROCESSORS=1`, tasks take turns after a number of calls and not
-after a time, so what a program does without input and timers is the same each time.
+the computer has, or than `I_PROCESSORS` says.
 
 One [lock](scheduler.c) guards all that processors share. `i_lock` and `I_LOCKED` take it, and a task that waits gives it
 up until it goes on. So for code that has the lock, nothing changes between two waits. A C function of the runtime that

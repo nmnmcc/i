@@ -7,11 +7,11 @@
 	(#Bindings, binding) = compiler/bindings,
 	compiler/construction,
 	compiler/emit/arguments,
-	(#Do, #Field, #Slot, Result, Value, give, hand, member, read) = compiler/emit/code,
+	(#Do, #Field, #Make, #Slot, Result, Value, give, hand, member, read) = compiler/emit/code,
 	compiler/emit/entries,
 	(label, literal) = compiler/emit/literals,
 	(shape) = compiler/emit/shapes,
-	(#Frame, #Generator, Expression, add, fields, fresh, temp, whole) = compiler/emit/storage,
+	(#Frame, #Generator, Expression, add, fields, fresh, reserve, temp, whole) = compiler/emit/storage,
 	(#Fault) = compiler/faults,
 	(#Modules) = compiler/modules,
 	(#Node, part) = compiler/syntax,
@@ -97,7 +97,8 @@ make = (expression : Expression, f : #Frame, keys : #Node, id : Int) <- (_ : #Ge
 			l = fields(x)
 			values = arguments.evaluate(expression, f, keys, args)
 			@if(l.rest != 0, build(f, x, id, values), {
-				result = temp(f, arrays.of("i_set(" <> shape(id, l) <> ")"))
+				result = #Slot(index = reserve(f))
+				add(f, #Make(target = result, shape = shape(id, l), count = arrays.length(l.items), again = #None()))
 				arrays.each_indexed(values, (i, v) {
 					add(f, #Do(code = arrays.of(read(#Field(of = result, index = arguments.offset(l, i))), "=", give(v), ";\n")))
 				})

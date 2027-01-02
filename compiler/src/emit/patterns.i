@@ -4,6 +4,7 @@
 // after a branch matches. An alternative overload can need different services.
 
 (
+	(fits) = compiler/algebra,
 	(#Bindings, binding) = compiler/bindings,
 	(offset) = compiler/emit/arguments,
 	(#Assign, #Borrowed, #Choose, #Look, #Raw, #Slot, #Take, #Test, Result, Value, give, member, number, read) = compiler/emit/code,
@@ -15,7 +16,7 @@
 	(#Fault, fail) = compiler/faults,
 	(#Modules) = compiler/modules,
 	(#Node, part) = compiler/syntax,
-	(expand, key) = compiler/types,
+	(atom, constructor, expand, key, unknown) = compiler/types,
 	(destinations) = compiler/types/placements,
 	(#Typing, inferred, known, position_names) = compiler/typing,
 )
@@ -37,13 +38,73 @@ bind = (f : #Frame, id : Int, v : Result) <- (_ : #Bindings, _ : #Generator) -> 
 	}, f.bindings.put(id, v))
 }
 
-// check goes on with the next branch if a value that exists does not have a type.
-check = (f : #Frame, subject : Result, type : #Node, miss : String) <- (_ : #Generator, _ : #Bindings, _ : #Fail[#Fault]) -> () {
+// alternatives lists the types of which a value has one.
+alternatives = (type : #Node) <- (_ : #Bindings, _ : #Fail[#Fault]) -> Array[#Node] {
+	t = expand(type)
+	t.form
+	|> ("choice") { arrays.append(alternatives(part(t, 0)), alternatives(part(t, 1))) }
+	 & ("except") { alternatives(part(t, 0)) }
+	 & (_) { arrays.of(t) }
+}
+
+// came returns the alternatives for the values that come to a pattern, or none if the type checker does not know them.
+came = (pat : #Node) <- (pass : #Typing, _ : #Bindings, _ : #Fail[#Fault]) -> Array[#Node] {
+	pass.subjects.find(pat.id) |> (#Some(type) ? known(type)) { alternatives(type) } & (_) { arrays.of() }
+}
+
+// A value shows which constructor made it, and whether it is an array, without a look at its parts.
+head = (t : #Node) <- (_ : #Bindings) -> String {
+	t.form
+	|> ("named" ? constructor(t)) { show(t.binding) }
+	 & ("named" ? t.binding == 0 && not(unknown(t) || atom(t, "Any") || atom(t, "Data"))) { t.name }
+	 & ("literal") { "literal" }
+	 & ("keys") { "0" }
+	 & (_) { "" }
+}
+
+// made begins the C test for a constructor. If every value that can come is a set, there is only its shape to compare.
+made = (pat : #Node) <- (_ : #Typing, _ : #Bindings, _ : #Fail[#Fault]) -> String {
+	all = came(pat)
+	sets = not(arrays.is_empty(all)) && arrays.all(all, (t) { t.form == "keys" || { t.form == "named" && constructor(t) } })
+	@if(sets, "i_made(", "i_has(")
+}
+
+// enough returns the C test that decides whether a value has a type. If the values that come to the pattern have it as soon
+// as they have its constructor, the test does not look at their parts, which can be many.
+enough = (pat : #Node, type : #Node) <- (_ : #Generator, _ : #Bindings, _ : #Typing, _ : #Fail[#Fault]) -> (String, String) {
+	all = came(pat)
+	t = expand(type)
+	kind = head(t)
+	simple = { constructor(t) || atom(t, "Array") } && not(arrays.is_empty(all)) && arrays.all(all, (a) {
+		other = head(a)
+		other != "" && { other != kind || fits(a, t) }
+	})
+	@if(not(simple), (test(type) <> "(", ")"), @if(atom(t, "Array"), ("i_is(", ",I_ARRAY)"), {
+		(made(pat), "," <> shape(t.binding, fields(part(binding(t.binding).target, 0))) <> ")")
+	}))
+}
+
+// check goes on with the next branch if a value that exists does not have a type. With a pattern, the test can look at less.
+check = (f : #Frame, subject : Result, type : #Node, miss : String, pat : Option[#Node] = #None()) <- (_ : #Generator, _ : #Bindings, _ : #Typing, _ : #Fail[#Fault]) -> () {
 	sure = subject |> (r : #Raw) { kinds.covers(type, r.kind) } & (_) { #False() }
 	@if(sure, (), {
+		(before, after) = pat |> (#Some(p)) { enough(p, type) } & (#None()) { (test(type) <> "(", ")") }
 		v = read(whole(f, subject))
-		add(f, #Test(code = arrays.of(v, "&&!" <> test(type) <> "(", v, ")"), miss = miss))
+		add(f, #Test(code = arrays.of(v, "&&!" <> before, v, after), miss = miss))
 	})
+}
+
+// fixed returns the keys of a set without a constructor if its type says which these are, and the pattern names each of its
+// parts.
+fixed = (pat : #Node) <- (_ : #Typing, _ : #Bindings, _ : #Fail[#Fault]) -> Option[#Node] {
+	single = (items : Array[#Node]) -> Bool { arrays.all(items, (item) { item.rest == "single" && options.is_none(item.fallback) }) }
+	came(pat)
+	|> (all ? arrays.length(all) == 1 && arrays.at(all, 0).form == "keys") {
+		t = arrays.at(all, 0)
+		asked = arrays.filter(pat.parts, (item) { item.rest != "others" })
+		options.filter(#Some(t), (_) { single(asked) && single(t.parts) })
+	}
+	 & (_) { #None() }
 }
 
 services = (f : #Frame, pat : #Node, l : #Fields, subjects : Array[Result], miss : String) <- (_ : #Generator, _ : #Bindings, _ : #Typing, _ : #Fail[#Fault]) -> () {
@@ -92,13 +153,16 @@ items = (expression : Expression, f : #Frame, pat : #Node, l : #Fields, subjects
 	})
 }
 
-take = (f : #Frame, pat : #Node, l : #Fields, start : Int, value : Value, names : Array[String], miss : String, certain : Bool) <- (_ : #Generator, _ : #Bindings, _ : #Fail[#Fault]) -> Array[Value] {
+take = (f : #Frame, pat : #Node, l : #Fields, start : Int, value : Value, names : Array[String], miss : String, certain : Bool) <- (_ : #Generator, _ : #Bindings, _ : #Typing, _ : #Fail[#Fault]) -> Array[Value] {
 	slots = arrays.map(arrays.range(start, start + arrays.length(l.items)), (i) -> Value { #Slot(index = i) })
-	@if(pat.binding != 0, {
-		given = part(binding(pat.binding).target, 0)
+	type = @if(pat.binding == 0, fixed(pat), #Some(part(binding(pat.binding).target, 0)))
+	asked = arrays.filter(arrays.range(0, arrays.length(pat.parts)), (i) { part(pat, i).rest != "others" })
+	type
+	|> (#Some(given) ? pat.binding != 0 || arrays.all(asked, (i) { arrays.contains(destinations(pat, given, names), i) })) {
 		from = fields(given)
 		dest = destinations(pat, given, names)
-		@if(certain, (), add(f, #Test(code = arrays.of("!i_has(", read(value), "," <> shape(pat.binding, from) <> ")"), miss = miss)))
+		sure = certain || pat.binding == 0 || { came(pat) |> (all) { arrays.length(all) == 1 && arrays.at(all, 0).binding == pat.binding } }
+		@if(sure, (), add(f, #Test(code = arrays.of("!" <> made(pat), read(value), "," <> shape(pat.binding, from) <> ")"), miss = miss)))
 		arrays.fold(arrays.indexed(dest), slots, (before, (i, n)) {
 			@if(n < 0, before, {
 				at = offset(l, n)
@@ -111,11 +175,12 @@ take = (f : #Frame, pat : #Node, l : #Fields, start : Int, value : Value, names 
 				 }
 			})
 		})
-	}, {
+	}
+	 & (_) {
 		place = plan(0, l, names)
 		add(f, #Take(plan = place, from = read(value), first = start, count = arrays.length(l.items), miss = miss))
 		slots
-	})
+	 }
 }
 
 // match tests a borrowed subject and binds its names. A proof of exhaustiveness
@@ -132,7 +197,7 @@ match = (expression : Expression, f : #Frame, pat : #Node, subject : Result, mis
 	 }
 	 & ("var") {
 		@if(certain, (), options.each(pat.annotation, (type) {
-			@if(pat.rest == "single", check(f, subject, type, miss), {
+			@if(pat.rest == "single", check(f, subject, type, miss, #Some(pat)), {
 				v = read(whole(f, subject))
 				add(f, #Test(code = arrays.of(v, "&&!i_every(", v, "," <> test(type) <> ")"), miss = miss))
 			})

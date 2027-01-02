@@ -57,17 +57,44 @@ I i_p_bound(I function, Services *services);
 I i_p_set_values(I set, Services *services);
 I i_p_set_labels(I set, Services *services);
 
+// Keeps the slots of a long function in memory. Each place where a function can fail leads to code that releases all slots.
+// If they were in registers, the C compiler would merge each of them there, for each of these places.
+#define I_IN_MEMORY(slots) __asm__ volatile("" : : "r"(slots) : "memory")
+
 // Not every path through a function looks at each number that it has.
 #define I_UNUSED __attribute__((unused))
 
-static inline I i_move(I *slot) {
+// These two have to be a part of their caller. Otherwise all its slots would be in memory instead of registers.
+__attribute__((always_inline)) static inline I i_move(I *slot) {
     I result = *slot;
     *slot = 0;
     return result;
 }
 
-static inline void i_release(I *slot) {
+__attribute__((always_inline)) static inline void i_release(I *slot) {
     if (*slot) i_drop(i_move(slot));
+}
+
+// A new record, in the memory of one that 'i_emptied' has returned, if there is one.
+static inline I i_renew(I before, const Shape *shape) {
+    if (!before) return i_set(shape);
+    ((Set *) before)->shape = shape;
+    return before;
+}
+
+// Releases what is in a record that nothing else has, and returns its memory if it has this many fields, or 0.
+static inline I i_emptied(I record, int count) {
+    Set *set = (Set *) record;
+    if (I_UNLIKELY(set->shape->count != count)) {
+        i_drop(record);
+        return 0;
+    }
+    for (int k = 0; k < count; k++) {
+        I value = set->fields[k];
+        set->fields[k] = I_SMALL(0);
+        i_drop(value);
+    }
+    return record;
 }
 
 // The way out of a function that fails releases each slot that can have a value. It is rare, so the release is not inline.
@@ -99,6 +126,12 @@ static inline I i_call(I f, I args, Services *s) {
 I i_no_index(int64_t index, const char *function); // panics, and returns no value
 int64_t i_no_places(int64_t places, const char *function);
 
+// An array has no empty place, so the caller needs no test for one.
+static inline I i_present(I item) {
+    if (!item) __builtin_unreachable();
+    return item;
+}
+
 #define I_SEQUENCE(TYPE, LENGTH, AT, FUNCTION, RESULT, ITEM)                                                           \
     static inline int64_t i_n_##LENGTH(I items) { return ((TYPE *) items)->length; }                                   \
     static inline RESULT i_n_##AT(I items, int64_t index) {                                                            \
@@ -108,7 +141,7 @@ int64_t i_no_places(int64_t places, const char *function);
     }
 I_SEQUENCE(String, string_length, string_code, "strings.code_at", int64_t, from->units[index])
 I_SEQUENCE(Bytes, bytes_length, bytes_at, "bytes.at", int64_t, from->bytes[index])
-I_SEQUENCE(Array, array_length, array_at, "arrays.at", I, i_keep(from->items[index]))
+I_SEQUENCE(Array, array_length, array_at, "arrays.at", I, i_present(from->items[index]))
 #undef I_SEQUENCE
 
 int64_t i_n_hash(I value);

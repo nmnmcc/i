@@ -35,6 +35,7 @@
 	reserve,
 	within,
 	missing,
+	traced,
 	temp,
 	store,
 	compute,
@@ -216,10 +217,13 @@ reserve = (f : #Frame, count : Int = 1) -> Int {
 // missing reports a broken C binding that returns neither a value nor an error.
 missing = "if(i_leaving.why==I_STAYS)i_panic(\"A C function returned no value.\");\n"
 
+// traced reports where a call has failed, if the place is known.
+traced = (site : String) -> String { @if(site == "", "", "i_trace(" <> site <> ");") }
+
 // temp stores a result. On failure a common exit drops everything still in the frame.
 temp = (f : #Frame, code : Code, site : String = "", external : Bool = #False(), from : String = @if(external, "?", "")) -> Place {
 	target = #Slot(index = reserve(f))
-	report = @if(external, missing, "") <> @if(site == "", "", "i_trace(" <> site <> ");")
+	report = @if(external, missing, "") <> traced(site)
 	add(f, #Set(target = target, code = code, report = report, from = from))
 	target
 }
@@ -234,7 +238,7 @@ store = (f : #Frame, target : Place | #Raw, value : Result) -> () {
 // compute puts a number or a Boolean into a variable of its own. A 'test' is a C function that can fail.
 compute = (f : #Frame, kind : Kind, code : Code, test : String = "", site : String = "") -> Result {
 	target = #Raw(index = reserve(f), kind = kind)
-	add(f, #Compute(target = target, code = code, test = test, report = @if(site == "", "", "i_trace(" <> site <> ");")))
+	add(f, #Compute(target = target, code = code, test = test, report = traced(site)))
 	target
 }
 
@@ -242,7 +246,7 @@ compute = (f : #Frame, kind : Kind, code : Code, test : String = "", site : Stri
 called = (f : #Frame, code : Code, site : String, from : String = "?", kind : Kind = "value") -> Result {
 	index = reserve(f)
 	target = @if(kind == "value", #Slot(index = index), #Raw(index = index, kind = kind))
-	add(f, #Set(target = target, code = code, report = @if(site == "", "", "i_trace(" <> site <> ");"), from = from))
+	add(f, #Set(target = target, code = code, report = traced(site), from = from))
 	target
 }
 

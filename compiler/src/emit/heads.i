@@ -49,16 +49,16 @@ divide = (steps : Array[Step]) -> Option[(Array[Step], Array[Step])] {
 				})
 			})
 		}
-		 & (#Arms(arms = arms, first = first, done = done)) {
-			arm = arrays.at(arms, 0)
-			@if(arrays.length(arms) == 1, {
+		 & (x : #Arms) {
+			arm = arrays.at(x.arms, 0)
+			@if(arrays.length(x.arms) == 1, {
 				options.map(divide(arm.steps), ((head, rest)) {
-					inner = arrays.of[Step](#Arms(arms = arrays.of(#Arm(..arm, steps = rest)), first = first, done = done))
+					inner = arrays.of[Step](#Arms(..x, arms = arrays.of(#Arm(..arm, steps = rest))))
 					(arrays.append(before, head), arrays.append(before, inner))
 				})
 			}, @if(not(simple(arm.steps)), #None(), {
 				label = arrays.of[Step](#Do(code = arrays.of(arm.miss <> ":;\n")))
-				others = arrays.of[Step](#Arms(arms = arrays.skip(arms, 1), first = first, done = done))
+				others = arrays.of[Step](#Arms(..x, arms = arrays.skip(x.arms, 1)))
 				#Some((arrays.concat(arrays.of(before, arm.steps, label)), arrays.append(before, others)))
 			}))
 		 }

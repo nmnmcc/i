@@ -1065,8 +1065,10 @@ In particular it cannot change the items of a shared array or the bytes of a sha
 With `plain = #True()`, numbers and Booleans pass as they are in C. An argument or a result has the C type `int64_t`,
 `double` or `bool` if its type contains only values of `Int`, of `Float` or of `Bool`. Every other argument, including
 one that can be omitted, and every other result is an `I`. The function borrows its arguments for the duration of the
-call, and it receives no services, so its type MUST NOT have needs other than `#Foreign`. A result of type `I` is a
-reference that the caller owns. For example, the following declaration has the definition below it.
+call, and it receives no services, so its type MUST NOT have needs other than `#Foreign`. It lends a result of type `I`:
+the result MUST be a part of the first argument of type `I`, or a value that is never released, and the caller keeps that
+argument for as long as it uses the result. So a function with such a result MUST have an argument of type `I`, and one
+that makes a new value takes no plain values. For example, the following declaration has the definition below it.
 
 ```
 hypotenuse : (x : Float, y : Float) -> Float = @extern("example_hypotenuse", pure = #True(), plain = #True())

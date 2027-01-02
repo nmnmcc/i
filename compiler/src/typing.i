@@ -39,9 +39,11 @@
 	branches   = #Table[Int, Array[#Node]],
 	numeric    = #Table[Int, "int" | "float"],
 	exhaustive = #Table[Int, ()],
-	checking   = #Table[Int, ()],
-	estimated  = #Table[Int, ()],
-	unused     = #State[Option[#Node]],
+	// By pattern: the type of the values that come to it.
+	subjects  = #Table[Int, #Node],
+	checking  = #Table[Int, ()],
+	estimated = #Table[Int, ()],
+	unused    = #State[Option[#Node]],
 	// By file: the interface of a module, and whether only the types of its definitions are known, from an earlier check.
 	interfaces = #Table[Int, String],
 	recorded   = #Table[Int, ()],
@@ -56,7 +58,7 @@ Infer = (#Context, #Node, #Node) <- (#Bindings, #Modules, #Typing, #Fail[#Fault]
 
 // create starts a pass with no answers.
 create = () -> #Typing {
-	#Typing(types = dense(), branches = dense(), numeric = dense(), exhaustive = dense(), checking = dense(), estimated = dense(), interfaces = table(), recorded = table(), unused = cell(#None()))
+	#Typing(types = dense(), branches = dense(), numeric = dense(), exhaustive = dense(), subjects = dense(), checking = dense(), estimated = dense(), interfaces = table(), recorded = table(), unused = cell(#None()))
 }
 
 // context starts a top-level statement.

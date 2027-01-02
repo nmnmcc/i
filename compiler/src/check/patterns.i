@@ -190,7 +190,8 @@ constructed = (pat : #Node, result : #Node) <- (_ : #Bindings, _ : #Fail[#Fault]
 
 // check binds the names of a pattern and returns its input type. A signature
 // pass leaves defaults and the rest of the function body for the full check.
-check = (infer : Infer, c : #Context, pat : #Node, expected : #Node, names : Array[String], signature : Bool) <- (_ : #Bindings, _ : #Modules, _ : #Typing, _ : #Fail[#Fault]) -> #Node {
+check = (infer : Infer, c : #Context, pat : #Node, expected : #Node, names : Array[String], signature : Bool) <- (_ : #Bindings, _ : #Modules, pass : #Typing, _ : #Fail[#Fault]) -> #Node {
+	@if(signature || pat.id == 0, (), pass.subjects.put(pat.id, expected))
 	pat.form
 	|> ("literal") { pat }
 	 & ("var") { variable(infer, c, pat, expected, signature) }

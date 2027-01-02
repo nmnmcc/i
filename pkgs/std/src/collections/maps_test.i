@@ -22,6 +22,7 @@
 	maps_are_combined,
 	the_least_and_the_greatest_key_are_found,
 	every_order_of_changes_makes_the_same_map,
+	an_older_map_keeps_its_keys,
 	a_large_map_has_every_key,
 	a_map_is_like_pairs,
 	a_map_is_shown_as_its_source,
@@ -103,6 +104,21 @@ every_order_of_changes_makes_the_same_map = () {
 		testing.equal(even, expected)
 		testing.equal(compare(even, expected), 0)
 	})
+}
+
+// The older map shares most of its tree with the newer ones, which change in place only what is theirs alone.
+an_older_map_keeps_its_keys = () {
+	old = maps.from_array(arrays.init(3000, (i) { (i * 2, i) }))
+	pairs = maps.to_array(old)
+	more = arrays.fold(arrays.range(0, 3000), old, (map, i) { maps.insert(map, i * 2 + 1, i) })
+	fewer = arrays.fold(arrays.range(0, 3000), old, (map, i) { @if(i % 3 == 0, map, maps.remove(map, i * 2)) })
+	changed = maps.map(old, (value) { value + 1 })
+	testing.equal(maps.to_array(old), pairs)
+	testing.equal(maps.keys(more), arrays.range(0, 6000))
+	testing.equal(maps.keys(fewer), arrays.init(1000, (i) { i * 6 }))
+	testing.equal((maps.size(more), maps.size(fewer)), (6000, 1000))
+	testing.equal(maps.get(changed, 10), #Some(6))
+	testing.equal(arrays.fold(arrays.range(0, 3000), more, (map, i) { maps.remove(map, i * 2 + 1) }), old)
 }
 
 a_large_map_has_every_key = () {

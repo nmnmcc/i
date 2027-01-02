@@ -496,6 +496,9 @@ bool i_take(Plan *plan, I set, I *values);
 // Whether 'v' is a set with exactly this shape.
 static inline bool i_has(I v, const Shape *shape) { return i_is(v, I_SET) && ((Set *) v)->shape == shape; }
 
+// The same for a value that is a set in any case.
+static inline bool i_made(I v, const Shape *shape) { return ((Set *) v)->shape == shape; }
+
 // Builds a set from items when its keys are known only when the program runs: 'i_start', and then for each item, in order,
 // one of the others, which take what they are given, and then 'i_finish'.
 typedef struct Building Building;

@@ -134,47 +134,121 @@ I i_p_array_set(I items, I index, I value, Services *s) {
     return (I) a;
 }
 
-// Stable merge sort. Until the last pass, each element remains owned by the input.
-I i_p_array_sort(I items, I order, Services *s) {
-    Array *a = (Array *) items;
-    int64_t n = a->length;
-    I first = i_array(0, n), second = i_array(0, n);
-    I *source = a->items, *destination = ((Array *) first)->items;
-    for (int64_t width = 1; width < n; width *= 2) {
-        for (int64_t i = 0; i < n; i += width * 2) {
-            int64_t left = i, mid = i + width < n ? i + width : n, right = mid,
-                    limit = mid + width < n ? mid + width : n;
-            for (int64_t j = i; j < limit; j++) {
-                bool before = right == limit;
-                if (!before && left < mid) {
-                    I compared =
-                        i_apply2(i_keep(order), i_keep(source[left]), i_keep(source[right]), i_keep_services(s));
-                    if (!compared) {
-                        i_drop(first);
-                        i_drop(second);
-                        i_drop(items);
-                        i_drop(order);
-                        return 0;
-                    }
-                    before = i_to_int(compared) <= 0;
-                    i_drop(compared);
-                }
-                destination[j] = before ? source[left++] : source[right++];
-            }
-        }
-        source = destination;
-        destination = source == ((Array *) first)->items ? ((Array *) second)->items : ((Array *) first)->items;
-    }
-    I result = items;
-    if (n >= 2) {
-        result = source == ((Array *) first)->items ? first : second;
-        ((Array *) result)->length = n;
-        for (int64_t i = 0; i < n; i++) i_keep(source[i]);
+I i_p_array_insert(I items, I index, I value, Services *s) {
+    int64_t n = i_to_int(index), length = ((Array *) items)->length;
+    if (n < 0 || n > length) {
+        i_drop(value);
         i_drop(items);
+        return i_no_item(index, "arrays.insert");
     }
-    if (result != first) i_drop(first);
-    if (result != second) i_drop(second);
-    i_drop(order);
+    i_drop(index);
+    I result = i_p_array_push(items, value, s);
+    if (!result) return 0;
+    I *at = ((Array *) result)->items + n;
+    memmove(at + 1, at, sizeof(I) * (size_t) (length - n));
+    *at = value;
+    return result;
+}
+
+I i_p_array_remove(I items, I index, Services *s) {
+    Array *a = (Array *) items;
+    int64_t n = i_to_int(index);
+    if (n < 0 || n >= a->length) {
+        i_drop(items);
+        return i_no_item(index, "arrays.remove");
+    }
+    i_drop(index);
+    int64_t rest = a->length - n - 1;
+    if (i_is_unique(items)) {
+        I value = a->items[n];
+        memmove(a->items + n, a->items + n + 1, sizeof(I) * (size_t) rest);
+        a->length--;
+        i_drop(value);
+        return items;
+    }
+    Array *other = (Array *) i_array(a->length - 1, a->length - 1);
+    for (int64_t i = 0; i < n; i++) other->items[i] = i_keep(a->items[i]);
+    for (int64_t i = n; i < n + rest; i++) other->items[i] = i_keep(a->items[i + 1]);
+    i_drop(items);
+    return (I) other;
+}
+
+// ---- Sorting ----
+
+// How to compare two elements: with the function 'by', or without one as 'compare' does.
+typedef struct {
+    I by;
+    bool descending;
+    Services *services;
+} Order;
+
+typedef enum { IN_ORDER, OUT_OF_ORDER, NO_ORDER } Found; // without an order, a comparison has failed
+
+// Tells whether two neighbors can stay as they are.
+static inline Found compare(const Order *order, I a, I b) {
+    if (!order->by) return (order->descending ? i_n_order(b, a) : i_n_order(a, b)) <= 0 ? IN_ORDER : OUT_OF_ORDER;
+    I compared = i_apply2(i_keep(order->by), i_keep(a), i_keep(b), i_keep_services(order->services));
+    return compared ? i_use_int(compared) <= 0 ? IN_ORDER : OUT_OF_ORDER : NO_ORDER;
+}
+
+// A stable merge sort. It finishes one half before it begins with the other, so that most of its work is on elements that
+// are in the cache. 'spare' has room for half of the elements. After a failure, 'items' still has each element once.
+static bool merge_sort(I *items, int64_t n, I *spare, const Order *order) {
+    if (n <= 6) {
+        for (int64_t i = 1; i < n; i++) {
+            I item = items[i];
+            int64_t j = i;
+            Found found = IN_ORDER;
+            while (j > 0 && (found = compare(order, items[j - 1], item)) == OUT_OF_ORDER) {
+                items[j] = items[j - 1];
+                j--;
+            }
+            items[j] = item;
+            if (found == NO_ORDER) return false;
+        }
+        return true;
+    }
+    if (I_UNLIKELY(i_asked) && !i_answer()) return false;
+    int64_t half = n / 2;
+    if (!merge_sort(items, half, spare, order) || !merge_sort(items + half, n - half, spare, order)) return false;
+    Found found = compare(order, items[half - 1], items[half]);
+    if (found != OUT_OF_ORDER) return found == IN_ORDER;
+    memcpy(spare, items, sizeof(I) * (size_t) half);
+    I *left = spare, *left_end = spare + half, *right = items + half, *right_end = items + n, *to = items;
+    while (left < left_end && right < right_end) {
+        found = compare(order, *left, *right);
+        if (found == NO_ORDER) break;
+        *to++ = found == IN_ORDER ? *left++ : *right++;
+    }
+    memcpy(to, left, sizeof(I) * (size_t) (left_end - left));
+    return found != NO_ORDER;
+}
+
+// Takes the array.
+static I sorted(I items, Order order) {
+    int64_t n = ((Array *) items)->length;
+    if (n < 2) return items;
+    if (!i_is_unique(items)) {
+        Array *from = (Array *) items, *copy = (Array *) i_array(n, n);
+        for (int64_t i = 0; i < n; i++) copy->items[i] = i_keep(from->items[i]);
+        i_drop(items);
+        items = (I) copy;
+    }
+    I spare = i_array(0, n / 2);
+    bool done = merge_sort(((Array *) items)->items, n, ((Array *) spare)->items, &order);
+    i_drop(spare);
+    if (done) return items;
+    i_drop(items);
+    return 0;
+}
+
+I i_p_array_sort(I items, I descending, Services *s) {
+    return sorted(items, (Order) {.descending = i_use_bool(descending), .services = s});
+}
+
+I i_p_array_sort_with(I items, I by, Services *s) {
+    I result = sorted(items, (Order) {.by = by, .services = s});
+    i_drop(by);
     return result;
 }
 
