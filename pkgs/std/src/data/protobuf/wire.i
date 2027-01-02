@@ -24,4 +24,4 @@ eight_bytes : (Int) -> Bytes = @extern("i_p_eight_bytes", pure = #True())
 // tagged adds a field number, wire type, and for wire type 2 the length of the value.
 tagged : (Int, Int, Bytes) -> Bytes = @extern("i_p_tagged", pure = #True())
 // bits_of returns the 64 bits of a floating-point number.
-bits_of : (Float) -> Int = @extern("i_p_float_bits", pure = #True())
+bits_of : (Float) -> Int = @extern("i_n_float_bits", pure = #True(), plain = #True())

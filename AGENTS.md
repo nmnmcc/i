@@ -5,7 +5,7 @@
 - **Simplicity first.** Prefer removing a concept to adding one. A feature that can be a library function is one. Choose
   the data structures first: with the right ones, special cases disappear.
 - **Measure.** State performance claims with the numbers that support them. Write the simple version, measure it, and only
-  then make it faster. i has to be fast enough, not the fastest.
+  then make it faster. Go is the standard: no program should be slower in i than in Go, least of all with one processor.
 - **Be exact.** Report what works, what does not, and what was not tried.
 - **Read the source of truth.** The specification defines behavior; the code and the tests must agree with it.
 - **Know the reasons.** [`DESIGN.md`](DESIGN.md) says why i is as it is, and what was decided against. Check a proposal

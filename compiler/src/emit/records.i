@@ -7,11 +7,11 @@
 	(#Bindings, binding) = compiler/bindings,
 	compiler/construction,
 	compiler/emit/arguments,
-	(#Do, #Field, #Slot, Value, give, hand, member, read) = compiler/emit/code,
+	(#Do, #Field, #Slot, Result, Value, give, hand, member, read) = compiler/emit/code,
 	compiler/emit/entries,
 	(label, literal) = compiler/emit/literals,
 	(shape) = compiler/emit/shapes,
-	(#Frame, #Generator, Expression, add, fields, fresh, temp) = compiler/emit/storage,
+	(#Frame, #Generator, Expression, add, fields, fresh, temp, whole) = compiler/emit/storage,
 	(#Fault) = compiler/faults,
 	(#Modules) = compiler/modules,
 	(#Node, part) = compiler/syntax,
@@ -70,10 +70,10 @@ same_constructor = (type : #Node, id : Int) <- (_ : #Bindings, _ : #Fail[#Fault]
 	 & (_) { #False() }
 }
 
-build = (f : #Frame, x : #Node, id : Int, values : Array[Value]) <- (_ : #Generator, _ : #Bindings, _ : #Fail[#Fault]) -> Value {
+build = (f : #Frame, x : #Node, id : Int, values : Array[Result]) <- (_ : #Generator, _ : #Bindings, _ : #Fail[#Fault]) -> Value {
 	name = fresh("set")
 	tag = @if(id == 0, 0, binding(id).constructor)
-	out = (before : String, value : Value, after : String) { add(f, #Do(code = arrays.of(before, give(value), after))) }
+	out = (before : String, value : Result, after : String) { add(f, #Do(code = arrays.of(before, give(value), after))) }
 	add(f, #Do(code = arrays.of("Building *" <> name <> "=i_start(" <> show(tag) <> ");\n")))
 	arrays.each_indexed(x.parts, (i, item) {
 		value = arrays.at(values, i)
@@ -88,7 +88,7 @@ build = (f : #Frame, x : #Node, id : Int, values : Array[Value]) <- (_ : #Genera
 }
 
 // make evaluates the fields in source order, then moves them into place.
-make = (expression : Expression, f : #Frame, keys : #Node, id : Int) <- (_ : #Generator, _ : #Bindings, _ : #Typing, _ : #Modules, _ : #Fail[#Fault]) -> Value {
+make = (expression : Expression, f : #Frame, keys : #Node, id : Int) <- (_ : #Generator, _ : #Bindings, _ : #Typing, _ : #Modules, _ : #Fail[#Fault]) -> Result {
 	@if(construction.kind(keys, #False()) == "constant", constant_set(keys, id), {
 		forward = arrays.length(keys.parts) == 1 && part(keys, 0).rest != "single" && same_constructor(inferred(part(keys, 0)), id)
 		@if(forward, expression(f, part(keys, 0), #False()), {
@@ -124,7 +124,7 @@ known_offset = (type : #Node, name : String) <- (_ : #Bindings, _ : #Fail[#Fault
 
 // get selects a field by offset whenever the type fixes its location.
 get = (expression : Expression, f : #Frame, x : #Node) <- (_ : #Generator, _ : #Bindings, _ : #Typing, _ : #Modules, _ : #Fail[#Fault]) -> Value {
-	from = expression(f, part(x, 0), #False())
+	from = whole(f, expression(f, part(x, 0), #False()))
 	i = @if(x.token.kind == "int", options.or_panic(strings.parse_int(x.name)), known_offset(inferred(part(x, 0)), x.name))
 	@if(i < 0, temp(f, arrays.of("i_get(", give(from), ",-1," <> label(x.name) <> ")")), {
 		from

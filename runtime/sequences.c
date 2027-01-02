@@ -89,6 +89,14 @@ I i_p_array_init(I count, I make, Services *s) {
     return (I) out;
 }
 
+// An empty array with room for what 'arrays.init' and 'arrays.map' are about to add.
+I i_p_array_room(I count, Services *s) {
+    int64_t n = i_to_int(count);
+    i_drop(count);
+    if (n < 0 || n > INT32_MAX) return i_panic("arrays.init: an array cannot have %lld elements.", (long long) n);
+    return i_array(0, n);
+}
+
 I i_p_array_join(I parts, Services *s) {
     Array *a = (Array *) parts;
     int64_t n = 0;

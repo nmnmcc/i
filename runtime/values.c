@@ -1101,7 +1101,7 @@ static uint64_t mix(uint64_t hash, uint64_t part) {
     return x ^ x >> 31;
 }
 
-I i_r_hash(I value, Services *s) {
+int64_t i_n_hash(I value) {
     Walk w;
     begin(&w);
     uint64_t hash = 0x9E3779B97F4A7C15u, bits;
@@ -1150,7 +1150,7 @@ I i_r_hash(I value, Services *s) {
         if (l->at == 0) w.count--;
     }
     end(&w);
-    return i_int((int64_t) hash);
+    return (int64_t) hash;
 }
 
 static I show_text(I out, const String *text) {

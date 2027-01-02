@@ -42,8 +42,10 @@ panic or cancellation. Use `i_unit` for the i value `()`.
 
 - The caller transfers one reference per argument to an external C function. Return a reference, pass it
   on or release it with `i_drop`. Use `i_keep` when two operations need the same value.
-- The compiler calls a function of the runtime whose name starts with `i_r_` in place of its twin with `i_p_`. It borrows
-  the value that it reads. This is a convention between the compiler and the runtime, not for other C functions.
+- A function that is declared with `plain = #True()` borrows its arguments, and takes and returns numbers and Booleans as
+  `int64_t`, `double` and `bool`. It has no `Services *` parameter. Use this form for a short function that only
+  calculates or reads. To fail, `return i_panic(...)` as elsewhere: the caller finds the reason and does not use the result. In the
+  runtime, the names of these functions start with `i_n_`.
 - The final `Services *` parameter of an external function is borrowed. Pass `i_keep_services(services)`
   when calling an i function with an `i_apply` helper. The helper consumes the function, arguments and
   services.

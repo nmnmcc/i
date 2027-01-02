@@ -24,14 +24,15 @@ symbol = (x : #Node, library : Bool) <- (_ : #Fail[#Fault]) -> String {
 	@if(regex.is_match(name, pattern), name, fail("6.1", x.token.at, "Invalid " <> kind <> "."))
 }
 
-purity = (arg : #Node) <- (_ : #Fail[#Fault]) -> Bool {
-	invalid = () -> Never { fail("6.1", arg.token.at, "Expected #True() or #False() for 'pure'.") }
+// option reads the value of a labeled argument.
+option = (arg : #Node) <- (_ : #Fail[#Fault]) -> Option[Bool] {
+	invalid = () -> Never { fail("6.1", arg.token.at, "Expected #True() or #False() for '" <> arg.label <> "'.") }
 	@if(arg.form == "call" && arrays.is_empty(arg.arguments) && arrays.is_empty(part(arg, 1).parts), (), invalid())
 	fn = part(arg, 0)
 	@if(fn.form == "var" && arrays.is_empty(fn.arguments), (), invalid())
 	fn.name
-	|> ("#True") { #True() }
-	 & ("#False") { #False() }
+	|> ("#True") { #Some(#True()) }
+	 & ("#False") { #Some(#False()) }
 	 & (_) { invalid() }
 }
 
@@ -40,7 +41,8 @@ single = (arg : #Node) <- (_ : #Fail[#Fault]) -> () {
 }
 
 // declaration returns the binding and the libraries it needs. Add only the implicit service.
-// A pure declaration can still have an explicit #Foreign need in its type.
+// A pure declaration can still have an explicit #Foreign need in its type. The label of the value says whether the C
+// function takes plain values [6.2].
 declaration = (statement : #Node) <- (_ : #Fail[#Fault]) -> (#Node, Array[String]) {
 	target = part(statement, 0)
 	call = part(statement, 1)
@@ -54,19 +56,22 @@ declaration = (statement : #Node) <- (_ : #Fail[#Fault]) -> (#Node, Array[String
 		 & (_) { fail("6.1", call.token.at, "Expected a C symbol as the first argument.") }
 	single(first)
 	name = symbol(first, #False())
-	(libraries, pure) = arrays.fold(arrays.skip(args, 1), (arrays.of(), #None()), ((libraries : Array[String], pure : Option[Bool]), arg) {
+	(libraries, pure, plain) = arrays.fold(arrays.skip(args, 1), (arrays.of(), #None(), #None()), ((libraries : Array[String], pure : Option[Bool], plain : Option[Bool]), arg) {
 		single(arg)
 		arg.label
-		|> ("") { (arrays.append(libraries, arrays.of(symbol(arg, #True()))), pure) }
-		 & ("pure" ? options.is_none(pure)) { (libraries, #Some(purity(arg))) }
-		 & (_) { fail("6.1", arg.token.at, "Expected a single 'pure' argument.") }
+		|> ("") { (arrays.append(libraries, arrays.of(symbol(arg, #True()))), pure, plain) }
+		 & ("pure") { (libraries, option(arg), plain) }
+		 & ("plain") { (libraries, pure, option(arg)) }
+		 & (_) { fail("6.1", arg.token.at, "The optional arguments are 'pure' and 'plain'.") }
 	})
-	explicit = arrays.exists(type.needs, (need) { need.form == "named" && need.name == "#Foreign" })
+	foreign = (need : #Node) -> Bool { need.form == "named" && need.name == "#Foreign" }
+	explicit = arrays.exists(type.needs, foreign)
+	direct = plain == #Some(#True())
+	@if(direct && not(arrays.all(type.needs, foreign)), fail("6.1", call.token.at, "A function with plain values cannot need services."), ())
 	signature = @if(pure == #Some(#True()) || explicit, type, {
-		foreign = node("named", call.token, "#Foreign")
-		#Node(..type, needs = arrays.append(type.needs, arrays.of(foreign)))
+		#Node(..type, needs = arrays.append(type.needs, arrays.of(node("named", call.token, "#Foreign"))))
 	})
 	binding = #Node(..target, annotation = #Some(signature))
-	value = #Node(..call, form = "foreign", name = name)
+	value = #Node(..call, form = "foreign", name = name, label = @if(direct, "plain", ""))
 	(#Node(..statement, parts = arrays.of(binding, value)), arrays.distinct(libraries))
 }

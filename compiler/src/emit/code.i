@@ -21,6 +21,9 @@
 	#Borrowed(..),
 	#Self(..),
 	Value,
+	Kind,
+	#Raw(..),
+	Result,
 	#Use(..),
 	Piece,
 	Code,
@@ -28,6 +31,7 @@
 	#Do(..),
 	#Set(..),
 	#Assign(..),
+	#Compute(..),
 	#Look(..),
 	#Drop(..),
 	#Take(..),
@@ -41,20 +45,23 @@
 	#Supply(..),
 	#Leave(..),
 	#Function(..),
+	#Results(..),
 	read,
 	give,
 	hand,
 	lend,
 	number,
+	word,
 	owner,
 	member,
+	raw,
 	text,
 	root,
 	reads,
-	reader,
 	change,
 	pieces,
 	clear,
+	visit,
 	write,
 )
 
@@ -87,9 +94,19 @@ Place = #Slot | #Argument | #Captured | #Global | #Boxed | #Field | #Borrowed | 
 // A Value is a C expression that needs no reference, or the place of a value that is counted.
 Value = String | Place
 
+// A Kind says what a word holds: a counted value, or an integer, a floating-point number or a Boolean itself.
+Kind = "value" | "int" | "float" | "bool"
+
+// A #Raw result is a number or a Boolean in a C variable of its own, which needs no memory and no reference.
+#Raw = (index = Int, kind = Kind)
+
+// A Result is what an expression leaves.
+Result = Value | #Raw
+
 // A #Use says what happens to the reference in a place. 'to' is the function and the parameter that a call gives it to.
-// With a 'number', only the "int" or the "float" that the value stands for is needed.
-#Use = (place = Place, mode = Mode, to = Option[(String, Int)], number = String)
+// If 'kind' is not "value", only the number or the Boolean that the value stands for is needed. 'packed' puts that into a
+// word, as an argument.
+#Use = (place = Place, mode = Mode, to = Option[(String, Int)], kind = Kind, packed = Bool)
 
 Mode = "read" | "keep" | "give" | "move"
 
@@ -102,11 +119,17 @@ Code = Array[Piece]
 // #Do runs code that always continues with the next step, or fails by itself.
 #Do = (code = Code)
 
-// #Set fills a slot. Without a result the function fails, after it has run 'report'.
-#Set = (target = Place, code = Code, report = String)
+// #Set fills a slot. Without a result the function fails, after it has run 'report'. 'from' is the entry of i that the
+// code calls, "?" for an unknown one, and "" if the code cannot come back to i. If it has a
+// number itself, it is the call of a C function with plain values.
+#Set = (target = Place | #Raw, code = Code, report = String, from = String)
 
 // #Assign puts a value into a place that is empty.
 #Assign = (target = Place, value = Piece)
+
+// #Compute puts a number or a Boolean into a variable. With the name of a 'test', that C function computes it from the
+// code, or fails.
+#Compute = (target = #Raw, code = Code, test = String, report = String)
 
 // #Look remembers a borrowed part, to load it just once.
 #Look = (target = #Borrowed)
@@ -131,11 +154,12 @@ Code = Array[Piece]
 // from 'first' on for itself.
 #Arms = (arms = Array[#Arm], first = Int, done = String)
 
-// #Return ends the function with a result.
-#Return = (value = Piece)
+// #Return ends the function with a result of a kind.
+#Return = (value = Piece, kind = Kind)
 
-// #Jump calls a function in place of this one.
-#Jump = (site = Int, id = String, self = Piece, values = Array[Piece])
+// #Jump calls a function in place of this one. 'free' means that it needs no services, and 'never' that it does not return
+// a result.
+#Jump = (site = Int, id = String, self = Piece, values = Array[Piece], free = Bool, never = Bool)
 
 // #Enter begins to change the services. It stores those of before in a slot, unless the function ends with them.
 #Enter = (before = Option[Place])
@@ -148,57 +172,66 @@ Code = Array[Piece]
 
 // A #Function has all its steps, but is not C yet. 'id' is its entry. The first slots are its arguments. An open function
 // can also be called as a value, by code that gives a reference to each argument. 'closure' means that it has captures,
-// which it releases with itself.
-#Function = (id = String, name = String, arguments = Int, slots = Int, steps = Array[Step], open = Bool, closure = Bool)
-
-// The arguments that C functions of the runtime borrow, by name and position. A function whose name starts with "i_r_" has a
-// twin that starts with "i_p_", and owns its arguments as other C functions do.
-readers = arrays.of(
-	("i_equal", 0),
-	("i_equal", 1),
-	("i_r_array_at", 0),
-	("i_r_array_length", 0),
-	("i_r_bytes_at", 0),
-	("i_r_bytes_length", 0),
-	("i_r_hash", 0),
-	("i_r_order", 0),
-	("i_r_order", 1),
-	("i_r_string_code", 0),
-	("i_r_string_length", 0),
+// which it releases with itself. 'free' means that it needs no services. 'kinds' are those of its arguments, and 'result'
+// is the kind that its type allows for its result.
+#Function = (
+	id        = String,
+	name      = String,
+	arguments = Int,
+	slots     = Int,
+	steps     = Array[Step],
+	open      = Bool,
+	closure   = Bool,
+	free      = Bool,
+	kinds     = Array[Kind],
+	result    = Kind,
 )
 
-// reads answers whether a C function of the runtime borrows an argument.
-reads = (name : String, index : Int) -> Bool { arrays.contains(readers, (name, index)) }
+// #Results answers in which kind a function returns its result.
+#Results = (kind = (String) -> Kind)
 
-// reader is the name of the C function to call for an external one.
-reader = (native : String) -> String {
-	name = strings.replace(native, "i_p_", "i_r_")
-	@if(reads(name, 0), name, native)
-}
+// A #Use names this parameter if it lends a value to a C function.
+borrower = ("", 0)
+
+// reads answers whether a parameter belongs to a C function that borrows it.
+reads = (p : (String, Int)) -> Bool { p == borrower }
 
 // A Step is one action of a function.
-Step = #Do | #Set | #Assign | #Look | #Drop | #Take | #Test | #Choose | #Arms | #Return | #Jump | #Enter | #Supply | #Leave
+Step = #Do | #Set | #Assign | #Compute | #Look | #Drop | #Take | #Test | #Choose | #Arms | #Return | #Jump | #Enter | #Supply | #Leave
 
 use = (v : Value, mode : Mode, to : Option[(String, Int)] = #None()) -> Piece {
-	v |> (code : String) { code } & (place) { #Use(place = place, mode = mode, to = to, number = "") }
+	v |> (code : String) { code } & (place) { #Use(place = place, mode = mode, to = to, kind = "value", packed = #False()) }
 }
+
+// raw names the variable of a number or a Boolean.
+raw = (r : #Raw) -> String { @if(r.kind == "int", "n", @if(r.kind == "float", "x", "t")) <> show(r.index) }
+
+// boxed makes a value of a number or a Boolean. It is a new reference.
+boxed = (r : #Raw) -> String { "i_" <> r.kind <> "(" <> raw(r) <> ")" }
 
 // read looks at a value.
 read = (v : Value) -> Piece { use(v, "read") }
 
 // give hands over a reference to a value. A part of a record stays in the record, which can need it again.
-give = (v : Value) -> Piece { v |> (_ : #Slot) { use(v, "give") } & (_) { use(v, "keep") } }
+give = (v : Result) -> Piece { v |> (r : #Raw) { boxed(r) } & (s : #Slot) { use(s, "give") } & (other) { use(other, "keep") } }
 
 // hand gives a value to code that can change it in place if nothing else has it. So the last use of a part of a record
 // takes the record apart.
-hand = (v : Value, to : Option[(String, Int)] = #None()) -> Piece { use(v, "give", to) }
+hand = (v : Result, to : Option[(String, Int)] = #None()) -> Piece { v |> (r : #Raw) { boxed(r) } & (other) { use(other, "give", to) } }
 
-// lend shows a value to a C function of the runtime that borrows this argument.
-lend = (v : Value, name : String, index : Int) -> Piece { hand(v, to = #Some((name, index))) }
+// lend shows a value to a C function that borrows it.
+lend = (v : Value) -> Piece { hand(v, to = #Some(borrower)) }
 
-// number reads the number that a value stands for, and needs no reference.
-number = (v : Value, kind : String) -> Piece {
-	give(v) |> (code : String) { "i_to_" <> kind <> "(" <> code <> ")" } & (u) { #Use(..u, number = kind) }
+// number reads the number or the Boolean that a value stands for, and needs no reference.
+number = (v : Result, kind : Kind) -> Piece {
+	v
+	|> (r : #Raw) { raw(r) }
+	 & (other) { give(other) |> (code : String) { "i_to_" <> kind <> "(" <> code <> ")" } & (u) { #Use(..u, kind = kind) } }
+}
+
+// word gives an argument of a kind.
+word = (v : Result, kind : Kind) -> Piece {
+	number(v, kind) |> (code : String) { "i_word_" <> kind <> "(" <> code <> ")" } & (u) { #Use(..u, packed = #True()) }
 }
 
 // member is a field of a value that stays in its place.
@@ -239,10 +272,11 @@ change = (s : Step, by : (#Use) -> Piece) -> Step {
 	|> (x : #Do) { #Do(code = all(x.code)) }
 	 & (x : #Set) { #Set(..x, code = all(x.code)) }
 	 & (x : #Assign) { #Assign(..x, value = one(x.value)) }
+	 & (x : #Compute) { #Compute(..x, code = all(x.code)) }
 	 & (x : #Take) { #Take(..x, from = one(x.from)) }
 	 & (x : #Test) { #Test(..x, code = all(x.code)) }
 	 & (x : #Choose) { #Choose(..x, test = all(x.test)) }
-	 & (x : #Return) { #Return(value = one(x.value)) }
+	 & (x : #Return) { #Return(..x, value = one(x.value)) }
 	 & (x : #Jump) { #Jump(..x, self = one(x.self), values = all(x.values)) }
 	 & (x : #Supply) { #Supply(..x, value = one(x.value)) }
 	 & (x) { x }
@@ -251,13 +285,27 @@ change = (s : Step, by : (#Use) -> Piece) -> Step {
 // pieces lists what a step is made of, but not the arms of a choice.
 pieces = (s : Step) -> Code {
 	s
-	|> (x : #Do | #Set | #Test) { x.code }
+	|> (x : #Do | #Set | #Compute | #Test) { x.code }
 	 & (x : #Assign | #Return | #Supply) { arrays.of(x.value) }
 	 & (x : #Take) { arrays.of(x.from) }
 	 & (x : #Look) { arrays.of(read(x.target.of)) }
 	 & (x : #Choose) { x.test }
 	 & (x : #Jump) { arrays.append(x.values, arrays.of(x.self)) }
 	 & (_) { arrays.of() }
+}
+
+// visit goes through the steps of a function, including those in arms.
+visit = (steps : Array[Step], by : (Step) -> ()) -> () {
+	arrays.each(steps, (s) {
+		by(s)
+		s
+		|> (#Choose(yes = yes, no = no, ..)) {
+			visit(yes, by)
+			options.each(no, (items) { visit(items, by) })
+		}
+		 & (#Arms(arms = arms, ..)) { arrays.each(arms, (arm) { visit(arm.steps, by) }) }
+		 & (_) { () }
+	})
 }
 
 // clear releases the indicated slots in the same order as i_clear.
@@ -286,7 +334,7 @@ taken = (v : Value) -> String {
 	 & (_) { "i_move(&" <> text(v) <> ")" }
 }
 
-slot = (target : Place) -> Option[Int] { target |> (#Slot(index = i)) { #Some(i) } & (_) { #None() } }
+slot = (target : Place | #Raw) -> Option[Int] { target |> (#Slot(index = i)) { #Some(i) } & (_) { #None() } }
 
 // ends means that nothing comes after these steps, because the function ends with them.
 ends = (steps : Array[Step]) -> Bool {
@@ -299,7 +347,7 @@ ends = (steps : Array[Step]) -> Bool {
 
 // write turns steps into C. The slots of 'given' have values when the steps begin. A function that returns or jumps
 // releases exactly the slots that can have a value there. It returns the slots that a failure can leave behind.
-write = (steps : Array[Step], given : Array[Int], slots : Int, closure : Bool, add : (String) -> ()) -> Array[Int] {
+write = (steps : Array[Step], given : Array[Int], slots : Int, closure : Bool, result : Kind, results : #Results, add : (String) -> ()) -> Array[Int] {
 	// The slots that can have a value at this point, on any path to it. After the end of the function there are none.
 	filled = flags(slots)
 	used = flags(slots)
@@ -321,13 +369,18 @@ write = (steps : Array[Step], given : Array[Int], slots : Int, closure : Bool, a
 		filled.set(i)
 	}
 	own = @if(closure, "i_drop(self);", "")
-	put = (target : Place) { options.each(slot(target), fill) }
+	put = (target : Place | #Raw) { options.each(slot(target), fill) }
 	piece = (p : Piece) -> () {
 		p
 		|> (code : String) { add(code) }
-		 & (#Use(place = place, mode = mode, number = kind, ..) ? kind != "") {
-			add(@if(mode == "move", "i_use_", "i_to_") <> kind <> "(")
-			piece(#Use(place = place, mode = @if(mode == "move", "move", "read"), to = #None(), number = ""))
+		 & (u : #Use ? u.packed) {
+			add("i_word_" <> u.kind <> "(")
+			piece(#Use(..u, packed = #False()))
+			add(")")
+		 }
+		 & (u : #Use ? u.kind != "value") {
+			add(@if(u.mode == "move", "i_use_", "i_to_") <> u.kind <> "(")
+			piece(#Use(..u, mode = @if(u.mode == "move", "move", "read"), kind = "value"))
 			add(")")
 		 }
 		 & (#Use(place = place, mode = mode, ..)) {
@@ -342,15 +395,35 @@ write = (steps : Array[Step], given : Array[Int], slots : Int, closure : Bool, a
 		 }
 	}
 	all = (code : Code) -> () { arrays.each(code, piece) }
+	// How a caller that expects a word of a kind sees that a call has failed.
+	lost = (kind : Kind) -> String { @if(kind == "value", "0", "I_LOST") }
+	gone = (name : String, kind : Kind) -> String { @if(kind == "value", "!" <> name, "i_gone(" <> name <> ")") }
+	quit = (report : String) -> String { @if(report == "", "goto failed;\n", "{" <> report <> "goto failed;}\n") }
 	step = (s : Step) -> () {
 		s
 		|> (#Do(code = code)) { all(code) }
-		 & (#Set(target = target, code = code, report = report)) {
-			name = text(target)
-			add(name <> "=")
+		 & (#Set(target = target, code = code, report = report, from = from)) {
+			target
+			|> (r : #Raw) {
+				kind = results.kind(from)
+				(before, after) = @if(from == "", ("const int *why=i_steady();\n" <> raw(r) <> "=", "i_fails(why)"), ("I w=", gone("w", kind)))
+				add("{" <> before)
+				all(code)
+				add(";\nif(" <> after <> ")" <> quit(report))
+				add(@if(from == "", "}\n", raw(r) <> "=" <> @if(kind == "value", "i_use_", "i_raw_") <> r.kind <> "(w);}\n"))
+			}
+			 & (place) {
+				name = text(place)
+				add(name <> "=")
+				all(code)
+				add(";\nif(!" <> name <> ")" <> quit(report))
+				put(place)
+			 }
+		 }
+		 & (#Compute(target = target, code = code, test = test, report = report)) {
+			add(@if(test == "", raw(target) <> "=", "if(!" <> test <> "("))
 			all(code)
-			add(";\nif(!" <> name <> ")" <> @if(report == "", "goto failed;\n", "{" <> report <> "goto failed;}\n"))
-			put(target)
+			add(@if(test == "", ";\n", ",&" <> raw(target) <> "))" <> quit(report)))
 		 }
 		 & (#Assign(target = target, value = value)) {
 			// Tasks can run already while the program makes its constants.
@@ -415,15 +488,15 @@ write = (steps : Array[Step], given : Array[Int], slots : Int, closure : Bool, a
 			arrays.each(after.get(), filled.join)
 			@if(arrays.length(after.get()) == 0, (), add(done <> ":;\n"))
 		 }
-		 & (#Return(value = value)) {
-			add("{I result=")
+		 & (#Return(value = value, kind = kind)) {
+			add("{I result=" <> @if(kind == "value", "", @if(result == "value", "i_", "i_word_") <> kind <> "("))
 			piece(value)
-			add(";\n")
+			add(@if(kind == "value", ";\n", ");\n"))
 			release(0)
 			add(own <> "i_drop_services(s);return result;}\n")
 			filled.reset()
 		 }
-		 & (#Jump(site = site, id = id, self = self, values = values)) {
+		 & (#Jump(site = site, id = id, self = self, values = values, free = free, ..)) {
 			@if(site == 0, (), add("sites=(sites<<32)|" <> show(site) <> "u;\n"))
 			add("{I callee=")
 			piece(self)
@@ -431,8 +504,15 @@ write = (steps : Array[Step], given : Array[Int], slots : Int, closure : Bool, a
 				add(",p" <> show(i) <> "=")
 				piece(value)
 			})
-			add(";\n" <> clear(filled.all()) <> own <> "\n")
-			add("I_TAIL " <> id <> "(callee,p0,p1,p2,p3,s,sites);}\n")
+			add(";\n" <> clear(filled.all()) <> own <> @if(free, "i_drop_services(s);", "") <> "\n")
+			call = id <> "(callee,p0,p1,p2,p3," <> @if(free, "0", "s") <> ",sites)"
+			kind = results.kind(id)
+			// A function whose result is another kind of word never comes back to this one in place of itself, so calling
+			// it adds one frame at most.
+			@if(kind == result, add("I_TAIL " <> call <> ";}\n"), {
+				back = @if(result == "value", "i_" <> kind <> "(i_raw_" <> kind <> "(w))", "I_LOST")
+				add("I w=" <> call <> ";\nreturn " <> gone("w", kind) <> "?" <> lost(result) <> ":" <> back <> ";}\n")
+			})
 			filled.reset()
 		 }
 		 & (#Enter(before = before)) {

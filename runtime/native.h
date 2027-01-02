@@ -4,6 +4,7 @@
 #define I_NATIVE_H
 #include "i.h"
 #include <errno.h>
+#include <math.h>
 #include <stdio.h>
 
 // A task can go on in another thread after it has waited. So its C code must not keep the address of 'errno', which the
@@ -56,6 +57,9 @@ I i_p_bound(I function, Services *services);
 I i_p_set_values(I set, Services *services);
 I i_p_set_labels(I set, Services *services);
 
+// Not every path through a function looks at each number that it has.
+#define I_UNUSED __attribute__((unused))
+
 static inline I i_move(I *slot) {
     I result = *slot;
     *slot = 0;
@@ -86,6 +90,90 @@ static inline I i_call(I f, I args, Services *s) {
     }
     return ((Function *) f)->code->any(f, args, 0, 0, 0, s, 0);
 }
+
+// ---- Primitives with plain values ----
+
+// A function whose name starts with 'i_n_' takes and returns numbers and Booleans themselves, and borrows its other
+// arguments. The ones that are called most are written here, so that the C compiler can put them where they are called.
+
+I i_no_index(int64_t index, const char *function); // panics, and returns no value
+int64_t i_no_places(int64_t places, const char *function);
+
+#define I_SEQUENCE(TYPE, LENGTH, AT, FUNCTION, RESULT, ITEM)                                                           \
+    static inline int64_t i_n_##LENGTH(I items) { return ((TYPE *) items)->length; }                                   \
+    static inline RESULT i_n_##AT(I items, int64_t index) {                                                            \
+        TYPE *from = (TYPE *) items;                                                                                   \
+        if (I_UNLIKELY((uint64_t) index >= (uint64_t) from->length)) return (RESULT) i_no_index(index, FUNCTION);      \
+        return ITEM;                                                                                                   \
+    }
+I_SEQUENCE(String, string_length, string_code, "strings.code_at", int64_t, from->units[index])
+I_SEQUENCE(Bytes, bytes_length, bytes_at, "bytes.at", int64_t, from->bytes[index])
+I_SEQUENCE(Array, array_length, array_at, "arrays.at", I, i_keep(from->items[index]))
+#undef I_SEQUENCE
+
+int64_t i_n_hash(I value);
+
+static inline int64_t i_n_order(I a, I b) {
+    if (I_LIKELY(a & b & 1)) return ((int64_t) a > (int64_t) b) - ((int64_t) a < (int64_t) b);
+    return i_order(a, b);
+}
+
+static inline int64_t i_n_bit_and(int64_t a, int64_t b) { return a & b; }
+
+static inline int64_t i_n_bit_or(int64_t a, int64_t b) { return a | b; }
+
+static inline int64_t i_n_bit_xor(int64_t a, int64_t b) { return a ^ b; }
+
+static inline int64_t i_n_bit_not(int64_t a) { return ~a; }
+
+static inline int64_t i_n_wrapping_add(int64_t a, int64_t b) { return (int64_t) ((uint64_t) a + (uint64_t) b); }
+
+static inline int64_t i_n_wrapping_multiply(int64_t a, int64_t b) { return (int64_t) ((uint64_t) a * (uint64_t) b); }
+
+static inline int64_t i_n_shift_left(int64_t a, int64_t places) {
+    return I_LIKELY((uint64_t) places < 64) ? (int64_t) ((uint64_t) a << places) : i_no_places(places, "shift_left");
+}
+
+static inline int64_t i_n_shift_right(int64_t a, int64_t places) {
+    return I_LIKELY((uint64_t) places < 64) ? (int64_t) ((uint64_t) a >> places) : i_no_places(places, "shift_right");
+}
+
+static inline double i_n_to_float(int64_t a) { return (double) a; }
+
+int64_t i_n_truncate(double x);
+
+static inline int64_t i_n_float_bits(double x) { return i_raw_int(i_word_float(x)); }
+
+static inline double i_n_from_bits(int64_t bits) { return i_raw_float(i_word_int(bits)); }
+
+#define I_MATH(NAME, TYPE, RESULT)                                                                                     \
+    static inline TYPE i_n_##NAME(double x) { return RESULT; }
+I_MATH(abs_float, double, fabs(x))
+I_MATH(sqrt, double, sqrt(x))
+I_MATH(exp, double, exp(x))
+I_MATH(log, double, log(x))
+I_MATH(log2, double, log2(x))
+I_MATH(log10, double, log10(x))
+I_MATH(sin, double, sin(x))
+I_MATH(cos, double, cos(x))
+I_MATH(tan, double, tan(x))
+I_MATH(asin, double, asin(x))
+I_MATH(acos, double, acos(x))
+I_MATH(atan, double, atan(x))
+I_MATH(floor, double, floor(x))
+I_MATH(ceil, double, ceil(x))
+I_MATH(round, double, nearbyint(x))
+I_MATH(is_nan, bool, isnan(x))
+I_MATH(is_infinite, bool, isinf(x))
+#undef I_MATH
+
+static inline double i_n_pow_float(double x, double y) { return pow(x, y); }
+
+static inline double i_n_atan2(double y, double x) { return atan2(y, x); }
+
+static inline double i_n_min_float(double x, double y) { return isnan(x) || isnan(y) ? NAN : fmin(x, y); }
+
+static inline double i_n_max_float(double x, double y) { return isnan(x) || isnan(y) ? NAN : fmax(x, y); }
 
 static inline I i_get(I value, int index, I label) {
     I found = 0;

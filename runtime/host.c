@@ -4,21 +4,11 @@
 #include <math.h>
 #include <stdio.h>
 
-I i_p_to_float(I value, Services *s) {
-    double x = (double) i_to_int(value);
-    i_drop(value);
-    return i_float(x);
-}
-
-I i_p_truncate(I value, Services *s) {
-    double x = i_to_float(value);
-    i_drop(value);
-    if (!(x >= -0x1p63 && x < 0x1p63)) {
-        char text[32];
-        i_float_text(x, text);
-        return i_panic("core.to_int: %s is not in the range of Int.", text);
-    }
-    return i_int((int64_t) x);
+int64_t i_n_truncate(double x) {
+    if (x >= -0x1p63 && x < 0x1p63) return (int64_t) x;
+    char text[32];
+    i_float_text(x, text);
+    return (int64_t) i_panic("core.to_int: %s is not in the range of Int.", text);
 }
 
 #include <stdlib.h>

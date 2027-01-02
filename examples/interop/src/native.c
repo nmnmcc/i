@@ -3,22 +3,11 @@
 #include <math.h>
 #include <stdlib.h>
 
-I sample_root(I value, Services *services) {
-    double x = i_to_float(value);
-    i_drop(value);
-    return i_float(sqrt(x));
-}
+double sample_root(double x) { return sqrt(x); }
 
-I sample_greater(I a, I b, Services *services) {
-    if (i_to_int(a) > i_to_int(b)) {
-        i_drop(b);
-        return a;
-    }
-    i_drop(a);
-    return b;
-}
+int64_t sample_greater(int64_t a, int64_t b) { return a > b ? a : b; }
 
-I sample_pi(Services *services) { return i_float(acos(-1)); }
+double sample_pi(void) { return acos(-1); }
 
 // The last reference to the handle releases its storage, including the last string.
 static void release(void *pointer) {

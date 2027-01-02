@@ -25,6 +25,7 @@
 	tasks_share_a_queue,
 	a_pipeline_has_several_stages,
 	a_cancelled_task_takes_nothing,
+	a_cancelled_task_loses_nothing,
 	the_first_queue_with_a_value_is_chosen,
 	what_follows_the_choice_is_not_disturbed,
 	an_option_that_is_not_chosen_cleans_up,
@@ -161,6 +162,26 @@ the_first_queue_with_a_value_is_chosen = () <- (clock : #Clock) {
 	full.close()
 	testing.equal(queues.drain(full), arrays.of(1))
 	testing.equal(queues.select(arrays.of(numbers.take, full.take)), #None())
+}
+
+// The task is cancelled at any moment. It has taken the value and gives it back, or it has not taken it.
+a_cancelled_task_loses_nothing = () {
+	arrays.each(arrays.range(0, 2000), (_) {
+		queue = queues.bounded[Int](1)
+		queue.offer(1)
+		scopes.run(() {
+			taker = tasks.start(() {
+				scopes.uncancellable(() {
+					scopes.cancellable(queue.take) |> (#Some(value)) { queue.offer(value) } & (#None()) { () }
+				})
+			})
+			_ = tasks.start(taker.cancel)
+			_ = taker.await()
+			()
+		})
+		queue.close()
+		testing.equal(queues.drain(queue), arrays.of(1))
+	})
 }
 
 // It can use queues as well.

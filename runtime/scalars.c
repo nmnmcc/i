@@ -179,15 +179,22 @@ I i_slow_arithmetic(int op, I a, I b) {
     return i_panic("Integer overflow.");
 }
 
+bool i_no_integer(int operation, int64_t a, int64_t b) {
+    i_panic(operation >= 3 && !b ? "Cannot divide an integer by zero." : "Integer overflow.");
+    return false;
+}
+
 I i_no_item(I index, const char *function) {
     int64_t n = i_to_int(index);
     i_drop(index);
     return i_panic("%s: the index %lld is out of range.", function, (long long) n);
 }
 
-I i_no_shift(I a, I b, const char *function) {
-    int64_t places = i_to_int(b);
-    i_drop(a);
-    i_drop(b);
-    return places < 0 ? i_panic("math.%s: the number of places must not be negative.", function) : i_int(0);
+I i_no_index(int64_t index, const char *function) {
+    return i_panic("%s: the index %lld is out of range.", function, (long long) index);
+}
+
+int64_t i_no_places(int64_t places, const char *function) {
+    if (places >= 0) return 0;
+    return (int64_t) i_panic("math.%s: the number of places must not be negative.", function);
 }

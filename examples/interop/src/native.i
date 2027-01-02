@@ -25,11 +25,11 @@
 Builder = Handle[#Buffer]
 
 // sqrt returns the square root of a number.
-sqrt : (Float) -> Float = @extern("sample_root", pure = #True())
+sqrt : (Float) -> Float = @extern("sample_root", pure = #True(), plain = #True())
 // max returns the greater integer.
-max : (Int, Int) -> Int = @extern("sample_greater", pure = #True())
+max : (Int, Int) -> Int = @extern("sample_greater", pure = #True(), plain = #True())
 // pi returns the ratio of circumference to diameter.
-pi : () -> Float = @extern("sample_pi", pure = #True())
+pi : () -> Float = @extern("sample_pi", pure = #True(), plain = #True())
 
 // builder returns an empty buffer.
 builder : () -> Builder = @extern("sample_buffer")

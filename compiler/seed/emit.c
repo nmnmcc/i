@@ -445,6 +445,19 @@ static Text function_value(Target *t, int captures) {
     return captures ? fmt("i_function(&%s_code)", t->id) : fmt("((I)&%s_value)", t->id);
 }
 
+// How C writes a plain value of a type. The modules that this compiler reads write Int, Float and Bool as they are.
+static Text plain(Node *type) {
+    return atom(type, "Int")                                 ? "int"
+           : atom(type, "Float")                             ? "float"
+           : type->form == NAMED && same(type->name, "Bool") ? "bool"
+                                                             : NULL;
+}
+
+static Text c_type(Node *type) {
+    Text name = plain(type);
+    return !name ? "I" : *name == 'i' ? "int64_t" : *name == 'f' ? "double" : "bool";
+}
+
 static Text foreign(Generator *g, Node *target, Node *value) {
     // These entry points pull in the system resolver through tcp.c.
     if (same(value->name, "i_p_http_client") || same(value->name, "i_p_http_request") ||
@@ -456,12 +469,23 @@ static Text foreign(Generator *g, Node *target, Node *value) {
     entry(g, t, 0);
     Buffer args = {0};
     Buffer prototype = {0};
-    writef(&prototype, "extern I %s(", value->name);
+    bool direct = same(value->label, "plain");
+    Node *type = target->annotation, *result = part(type, 1);
+    writef(&prototype, "extern %s %s(%s", direct ? c_type(result) : "I", value->name,
+           direct && !l.fields.len ? "void" : "");
     each (i, l.fields) {
-        writef(&prototype, "I,");
-        writef(&args, t->keys ? "a%d," : "v[%d],", i);
+        Text arg = fmt(t->keys ? "a%d" : "v[%d]", i);
+        if (direct) {
+            Node *key = part(part(type, 0), i);
+            Node *of = key->annotation ? key->annotation : key;
+            writef(&prototype, "%s%s", i ? "," : "", c_type(of));
+            writef(&args, plain(of) ? "%si_to_%s(%s)" : "%s%.0s%s", i ? "," : "", plain(of) ? plain(of) : "", arg);
+        } else {
+            writef(&prototype, "I,");
+            writef(&args, "%s,", arg);
+        }
     }
-    writef(&prototype, "Services *);\n");
+    writef(&prototype, direct ? ");\n" : "Services *);\n");
     writef(&g->declarations, "%s", prototype.data);
     Program *p = g->program;
     each (i, target->module->libraries) {
@@ -485,11 +509,18 @@ static Text foreign(Generator *g, Node *target, Node *value) {
                "i_drop(a0);\n",
                l.fields.len + 1, place, target->name);
     }
-    writef(&g->bodies,
-           "I result=%s(%ss);\ni_drop_services(s);\n"
-           "if(!result){if(i_leaving.why==I_STAYS)i_panic(\"A C function returned no value.\");\n"
-           "trace_tail(sites);}\nreturn result;\n}\n",
-           value->name, args.data ? args.data : "");
+    Text given = args.data ? args.data : "";
+    if (direct && plain(result))
+        writef(&g->bodies,
+               "const int *why=i_steady();\nI result=i_%s(%s(%s));\nif(i_fails(why))i_abandoned(i_move(&result));\n",
+               plain(result), value->name, given);
+    else
+        writef(&g->bodies, "I result=%s(%s%s);\n", value->name, given, direct ? "" : "s");
+    if (direct)
+        each (i, l.fields) writef(&g->bodies, t->keys ? "i_drop(a%d);\n" : "i_drop(v[%d]);\n", i);
+    writef(&g->bodies, "i_drop_services(s);\n"
+                       "if(!result){if(i_leaving.why==I_STAYS)i_panic(\"A C function returned no value.\");\n"
+                       "trace_tail(sites);}\nreturn result;\n}\n");
     return function_value(t, 0);
 }
 
@@ -1042,7 +1073,37 @@ static bool direct_arguments(Target *t, Node *keys, int places[4]) {
     return true;
 }
 
+// Counts the places in a tail call that read a slot, and remembers the last one. Another name can stand for the same slot,
+// or for a part of it. A local function that does not exist yet can read anything.
+static int reads(Frame *f, Node *x, Text slot, Node **found) {
+    if (!x) return 0;
+    if (x->form == VAR && x->binding) {
+        each (i, f->bindings)
+            if (x->binding == f->bindings.items[i]) {
+                Text code = f->values.items[i].code;
+                if (!code || !strstr(code, slot)) return 0;
+                *found = same(code, slot) ? x : NULL;
+                return *found ? 1 : 2;
+            }
+        return x->binding->value && x->binding->value->form == FUNCTION && !x->binding->global ? 2 : 0;
+    }
+    int count = reads(f, x->guard, slot, found) + reads(f, x->fallback, slot, found);
+    each (i, x->parts) count += reads(f, part(x, i), slot, found);
+    // A function inside the call captures the value, and can run many times.
+    return x->form == FUNCTION && count ? 2 : count;
+}
+
+// The only place in a tail call that reads a slot takes the value. An array that a loop builds then stays unshared.
+static void take_last(Frame *f, Node *x) {
+    each (i, f->bindings) {
+        Text code = f->values.items[i].code;
+        Node *found = NULL;
+        if (code && !strncmp(code, "v[", 2) && reads(f, x, code, &found) == 1) found->last = true;
+    }
+}
+
 static Value call(Frame *f, Node *x, bool tail) {
+    if (tail) take_last(f, x);
     Node *value = constant_call(f->g, x);
     if (value) return expression(f, value, false);
     Node *function = callee(x), *keys = part(x, 1);
@@ -1137,7 +1198,7 @@ static Value expression(Frame *f, Node *x, bool tail) {
                 value = bound;
             else {
                 Text source = x->binding->forward ? fmt("((Cell*)%s)->value", bound.code) : bound.code;
-                value = temp(f, fmt("i_keep(%s)", source));
+                value = temp(f, fmt(x->last && !x->binding->forward ? "i_move(&%s)" : "i_keep(%s)", source));
             }
         } else {
             Value from = expression(f, part(x, 0), false);

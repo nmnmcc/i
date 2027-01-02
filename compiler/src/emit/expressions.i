@@ -8,17 +8,18 @@
 	compiler/construction,
 	compiler/emit/calls,
 	compiler/emit/closures,
-	(#Assign, #Boxed, #Choose, #Do, #Global, #Return, #Slot, Code, Piece, Value, give, hand, lend, number, read) = compiler/emit/code,
+	(#Boxed, #Choose, #Do, #Global, #Raw, #Return, #Slot, Piece, Result, give, hand, lend, number) = compiler/emit/code,
 	compiler/emit/entries,
-	(checked, literal) = compiler/emit/literals,
+	compiler/emit/kinds,
+	(literal, location) = compiler/emit/literals,
 	compiler/emit/patterns,
 	compiler/emit/records,
 	compiler/emit/services,
-	(#Frame, #Generator, add, reserve, temp, within) = compiler/emit/storage,
+	(#Frame, #Generator, add, called, compute, reserve, store, temp, whole, within) = compiler/emit/storage,
 	(#Fault, fail) = compiler/faults,
 	(#Modules) = compiler/modules,
 	(#Node, part) = compiler/syntax,
-	(#Typing, known, none, position_names) = compiler/typing,
+	(#Typing, inferred, known, none, position_names) = compiler/typing,
 )
 
 (
@@ -27,45 +28,57 @@
 	hit,
 )
 
-operation = (x : #Node, values : Array[Value]) <- (pass : #Typing, _ : #Fail[#Fault]) -> Code {
+operation = (f : #Frame, x : #Node, values : Array[Result]) <- (pass : #Typing, _ : #Generator, _ : #Modules, _ : #Fail[#Fault]) -> Result {
 	op = x.name
 	first = arrays.at(values, 0)
 	unary = arrays.length(values) == 1
 	second = @if(unary, "", arrays.at(values, 1))
-	call = (name : String, a : Piece) -> Code { arrays.of(name <> "(", a, ",", give(second), ",s)") }
 	// A frozen data value can contain -math.infinity, which is already
 	// typed when the evaluator writes it.
 	numeric = @if(x.generated && op == "negate", #Some("float"), pass.numeric.find(x.id))
 	equal = op == "==" || op == "!="
 	comparison = equal || strings.starts_with(op, "<") || strings.starts_with(op, ">")
 	numeric
-	|> (_ ? op == "<>") { call("i_p_concat", hand(first)) }
-	 & (#Some(kind) ? comparison) { arrays.of("i_bool(", number(first, kind), op, number(second, kind), ")") }
-	 & (_ ? equal) { arrays.of("i_bool(" <> @if(op == "==", "", "!") <> "i_equal(", lend(first, "i_equal", 0), ",", lend(second, "i_equal", 1), "))") }
+	|> (_ ? op == "<>") { called(f, arrays.of("i_p_concat(", hand(first), ",", give(second), ",s)"), location(x), "") }
+	 & (#Some(kind) ? comparison) { compute(f, "bool", arrays.of(number(first, kind), op, number(second, kind))) }
+	 & (_ ? equal) {
+		a = whole(f, first)
+		b = whole(f, second)
+		compute(f, "bool", arrays.of(@if(op == "==", "", "!") <> "i_equal(", lend(a), ",", lend(b), ")"))
+	 }
 	 & (#Some("float")) {
 		a = number(first, "float")
 		b = number(second, "float")
-		op
-		|> (_ ? unary) { arrays.of("i_float(-", a, ")") }
-		 & ("%") { arrays.of("i_float(fmod(", a, ",", b, "))") }
-		 & (_) { arrays.of("i_float(", a, op, b, ")") }
+		compute(
+			f,
+			"float",
+			op
+			|> (_ ? unary) { arrays.of[Piece]("-", a) }
+			 & ("%") { arrays.of("fmod(", a, ",", b, ")") }
+			 & (_) { arrays.of(a, op, b) },
+		)
 	 }
-	 & (#Some("int") ? unary) { arrays.of("i_p_subtract(i_int(0),", give(first), ",s)") }
 	 & (#Some("int")) {
-		name = op |> ("+") { "add" } & ("-") { "subtract" } & ("*") { "multiply" } & ("/") { "divide" } & (_) { "remainder" }
-		call("i_p_" <> name, give(first))
+		name = op |> ("+") { "add" } & (_ : "-" | "negate") { "subtract" } & ("*") { "multiply" } & ("/") { "divide" } & (_) { "remainder" }
+		(a, b) = @if(unary, ("0", first), (number(first, "int"), second))
+		compute(f, "int", arrays.of(a, ",", number(b, "int")), "i_int_" <> name, location(x))
 	 }
 	 & (#None()) { fail("4.5", x.token.at, "Cannot determine the numeric type of '" <> op <> "'.") }
 }
 
-conditional = (f : #Frame, condition : #Node, yes : #Node, no : #Node, tail : Bool) <- (_ : #Generator, _ : #Bindings, _ : #Typing, _ : #Modules, _ : #Fail[#Fault]) -> Value {
-	test = arrays.of(read(expression(f, condition, #False())), "==i_true")
-	result = #Slot(index = @if(tail, 0, reserve(f)))
+// finish ends the function with a result.
+finish = (f : #Frame, value : Result) -> () {
+	add(f, #Return(value = @if(f.result == "value", give(value), number(value, f.result)), kind = f.result))
+}
+
+conditional = (f : #Frame, x : #Node, condition : #Node, yes : #Node, no : #Node, tail : Bool) <- (_ : #Generator, _ : #Bindings, _ : #Typing, _ : #Modules, _ : #Fail[#Fault]) -> Result {
+	test = arrays.of(number(expression(f, condition, #False()), "bool"))
+	kind = kinds.kind(inferred(x))
+	index = @if(tail, 0, reserve(f))
+	result = @if(kind == "value", #Slot(index = index), #Raw(index = index, kind = kind))
 	arm = (x : #Node, constant : String) {
 		value = @if(known(x), expression(f, x, tail), constant)
-		@if(not(tail), add(f, #Assign(target = result, value = give(value))), {
-			@if(known(x), (), add(f, #Return(value = constant)))
-		})
+		@if(not(tail), store(f, result, value), @if(known(x), (), finish(f, constant)))
 	}
 	first = within(f, () { arm(yes, "i_true") })
 	second = within(f, () { arm(no, "i_false") })
@@ -92,8 +105,8 @@ statement = (f : #Frame, s : #Node) <- (_ : #Generator, _ : #Bindings, _ : #Typi
 	})
 }
 
-block = (f : #Frame, x : #Node, tail : Bool) <- (_ : #Generator, _ : #Bindings, _ : #Typing, _ : #Modules, _ : #Fail[#Fault]) -> Value {
-	at = (i : Int) -> Value {
+block = (f : #Frame, x : #Node, tail : Bool) <- (_ : #Generator, _ : #Bindings, _ : #Typing, _ : #Modules, _ : #Fail[#Fault]) -> Result {
+	at = (i : Int) -> Result {
 		arrays.get(x.parts, i)
 		|> (#None()) { fail("3.12", x.token.at, "A block must end with an expression.") }
 		 & (#Some(item)) {
@@ -107,14 +120,14 @@ block = (f : #Frame, x : #Node, tail : Bool) <- (_ : #Generator, _ : #Bindings, 
 	at(0)
 }
 
-evaluate = (f : #Frame, x : #Node, tail : Bool) <- (g : #Generator, _ : #Bindings, _ : #Typing, _ : #Modules, _ : #Fail[#Fault]) -> Value {
+evaluate = (f : #Frame, x : #Node, tail : Bool) <- (g : #Generator, _ : #Bindings, _ : #Typing, _ : #Modules, _ : #Fail[#Fault]) -> Result {
 	x.form
 	|> ("input") { temp(f, arrays.of("i_compiler_input()")) }
 	 & ("literal") { literal(x) }
 	 & (_ : "var" | "get") {
 		@if(x.binding == 0, records.get(expression, f, x), {
 			closures.lookup(expression, f, x.binding)
-			|> (code : String) { code }
+			|> (known : String | #Raw) { known }
 			 & (place ? g.forward.has(x.binding)) { temp(f, arrays.of(give(#Boxed(cell = place)))) }
 			 // A global without a value yet ends the program here.
 			 & (place : #Global) { temp(f, arrays.of(give(place))) }
@@ -130,30 +143,30 @@ evaluate = (f : #Frame, x : #Node, tail : Bool) <- (g : #Generator, _ : #Binding
 	 & ("call") { calls.call(expression, f, x, tail) }
 	 & ("op") {
 		values = arrays.map(x.parts, (item) { expression(f, item, #False()) })
-		checked(f, x, operation(x, values))
+		operation(f, x, values)
 	 }
 	 & (_) { fail("7.2", x.token.at, "Unexpected syntax in the generated program.") }
 }
 
 // expression passes the tail position through blocks, provisions and
 // short-circuit operations. Ordinary results go to the common exit.
-expression = (f : #Frame, x : #Node, tail : Bool) <- (_ : #Generator, _ : #Bindings, _ : #Typing, _ : #Modules, _ : #Fail[#Fault]) -> Value {
+expression = (f : #Frame, x : #Node, tail : Bool) <- (_ : #Generator, _ : #Bindings, _ : #Typing, _ : #Modules, _ : #Fail[#Fault]) -> Result {
 	hit(f, x)
 	x.form
 	|> ("frozen") { expression(f, part(x, 0), tail) }
 	 & ("block") { block(f, x, tail) }
 	 & ("provide") { services.provide(expression, f, x, tail) }
-	 & ("op" ? x.name == "&&") { conditional(f, part(x, 0), part(x, 1), none, tail) }
-	 & ("op" ? x.name == "||") { conditional(f, part(x, 0), none, part(x, 1), tail) }
+	 & ("op" ? x.name == "&&") { conditional(f, x, part(x, 0), part(x, 1), none, tail) }
+	 & ("op" ? x.name == "||") { conditional(f, x, part(x, 0), none, part(x, 1), tail) }
 	 & ("macro") {
 		args = part(x, 0)
-		@if(x.name == "if" && arrays.length(args.parts) == 3, conditional(f, part(args, 0), part(args, 1), part(args, 2), tail), {
+		@if(x.name == "if" && arrays.length(args.parts) == 3, conditional(f, x, part(args, 0), part(args, 1), part(args, 2), tail), {
 			fail("7.1", x.token.at, "Cannot expand '@" <> x.name <> "'.")
 		})
 	 }
 	 & (_) {
 		value = evaluate(f, x, tail)
-		@if(tail && value != "", add(f, #Return(value = give(value))), ())
+		@if(tail && value != "", finish(f, value), ())
 		value
 	 }
 }

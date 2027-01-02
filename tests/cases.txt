@@ -2487,6 +2487,12 @@ seven : () -> Int = @extern(symbol = "sample_seven")
 seven : () -> Int = @extern(..("sample_seven"))
 == 6.1 err Only a Boolean literal can assert purity
 seven : () -> Int = @extern("sample_seven", pure = "yes")
+== 6.1 err=3.8 A declaration says only once whether it is pure
+seven : () -> Int = @extern("sample_seven", pure = #True(), pure = #True())
+== 6.1 err Another label has no meaning
+seven : () -> Int = @extern("sample_seven", fast = #True())
+== 6.1 err Only a Boolean literal selects plain values
+seven : () -> Int = @extern("sample_seven", plain = 1)
 == 6.1 err A promise about effects must be explicit
 claim = #True()
 seven : () -> Int = @extern("sample_seven", pure = claim)
@@ -2592,6 +2598,39 @@ invalid : () -> Int = @extern("sample_nothing", pure = #True())
 main = () { invalid() }
 //companion
 I sample_nothing(Services *s) { return 0; }
+== 6.2 ok Plain numbers and Booleans pass as they are in C
+mean : (Array[Float], count : Int, half : Bool) -> Float = @extern("sample_mean", pure = #True(), plain = #True())
+main = () {
+	items = arrays.of(1.0, 2.0, 6.0)
+	(mean(items, 3, #False()), mean(half = #True(), items, count = 3)) == (3.0, 1.5) |> (#True()) { () } & (#False()) { panic("mean") }
+}
+//companion
+double sample_mean(I items,int64_t count,bool half) {
+    double sum=0;
+    for (int i=0;i<count;i++) sum+=i_to_float(I_ITEM(items,i));
+    return sum/count/(half?2:1);
+}
+== 6.2 ok A plain function is a value as well, and a type of literals is a number
+Side = 1 | 2
+turn : (Side, by : Int) -> Int = @extern("sample_turn", pure = #True(), plain = #True())
+name : () -> String = @extern("sample_name", pure = #True(), plain = #True())
+call = (f : (Side, Int) -> Int, text : () -> String) { (f(2, 40), text()) }
+main = () { call((side, by) { turn(side, by) }, name) == (42, "name") |> (#True()) { () } & (#False()) { panic("turn") } }
+//companion
+int64_t sample_turn(int64_t side,int64_t by) { return side+by; }
+I sample_name(void) { return i_text("name"); }
+== 6.2 err=6.1 A plain function receives no services
+#Scale = (factor = Int)
+scaled : (Int) <- (#Scale) -> Int = @extern("sample_scaled", pure = #True(), plain = #True())
+== 6.4 stop=too large The result of a plain function has no meaning after a panic
+limited : (Int) -> Int = @extern("sample_limited", pure = #True(), plain = #True())
+main = () { _ = limited(1) + limited(3); () }
+//companion
+int64_t sample_limited(int64_t n) {
+    if (n<3) return n;
+    i_panic("too large");
+    return 0;
+}
 == 6.3 ok A handle owns its storage until the last reference is dropped
 #Buffer = ()
 store : (String) -> Handle[#Buffer] = @extern("sample_store", pure = #True())

@@ -38,6 +38,16 @@ use the same interface as any package. The signature and the promise about effec
 Clang checks the implementation against a generated prototype. A macro can produce the same definition through
 `#Compiler.parse`.
 
+**A C function that calculates takes C numbers.** With `plain = #True()` an external function takes an `int64_t`, a
+`double` or a `bool`, and borrows everything else. The functions of `std` on numbers, and those that read the length or
+an element of a sequence, are declared in this way, as those of any package can be. So the compiler treats no C function
+specially by its name. Decided against: a list of such functions in the compiler, which only the standard library could
+use, and changing the convention for all external functions, because a function that keeps or returns an argument is
+simpler if it owns it. Every number can be a result, so none means a failure: the caller asks after the call whether
+there is one. Also decided against: a result that stands for a failure, because a C function that returns zero by
+mistake would let the program go on with a wrong number. Clang leaves the question out after a function that it puts in
+place and that cannot fail.
+
 **Keep one source grammar.** A function can interpret strings and return syntax. Call it with `@` and pass its
 arguments explicitly. The lexer, formatter, and editor then see ordinary i code, and the compiler can point from
 generated syntax back into string arguments. This removes the need for delimiters that switch languages.

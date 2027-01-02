@@ -120,84 +120,84 @@ sign_float = (value : Float) -> Int {
 	@if(is_nan(value), panic("math.sign: nan has no sign."), @if(value < 0.0, -1, @if(value == 0.0, 0, 1)))
 }
 
-abs_float : (value : Float) -> Float = @extern("i_p_abs_float", pure = #True())
+abs_float : (value : Float) -> Float = @extern("i_n_abs_float", pure = #True(), plain = #True())
 
 // sqrt returns the square root, or 'nan' for a negative number.
-sqrt : (value : Float) -> Float = @extern("i_p_sqrt", pure = #True())
+sqrt : (value : Float) -> Float = @extern("i_n_sqrt", pure = #True(), plain = #True())
 
 // exp returns 'e' to the power of 'value'.
-exp : (value : Float) -> Float = @extern("i_p_exp", pure = #True())
+exp : (value : Float) -> Float = @extern("i_n_exp", pure = #True(), plain = #True())
 
 // log returns the natural logarithm.
-log : (value : Float) -> Float = @extern("i_p_log", pure = #True())
+log : (value : Float) -> Float = @extern("i_n_log", pure = #True(), plain = #True())
 
 // log2 returns the logarithm to base 2.
-log2 : (value : Float) -> Float = @extern("i_p_log2", pure = #True())
+log2 : (value : Float) -> Float = @extern("i_n_log2", pure = #True(), plain = #True())
 
 // log10 returns the logarithm to base 10.
-log10 : (value : Float) -> Float = @extern("i_p_log10", pure = #True())
+log10 : (value : Float) -> Float = @extern("i_n_log10", pure = #True(), plain = #True())
 
 // sin returns the sine of an angle in radians.
-sin : (value : Float) -> Float = @extern("i_p_sin", pure = #True())
+sin : (value : Float) -> Float = @extern("i_n_sin", pure = #True(), plain = #True())
 
 // cos returns the cosine of an angle in radians.
-cos : (value : Float) -> Float = @extern("i_p_cos", pure = #True())
+cos : (value : Float) -> Float = @extern("i_n_cos", pure = #True(), plain = #True())
 
 // tan returns the tangent of an angle in radians.
-tan : (value : Float) -> Float = @extern("i_p_tan", pure = #True())
+tan : (value : Float) -> Float = @extern("i_n_tan", pure = #True(), plain = #True())
 
 // asin returns the angle in radians whose sine is 'value'.
-asin : (value : Float) -> Float = @extern("i_p_asin", pure = #True())
+asin : (value : Float) -> Float = @extern("i_n_asin", pure = #True(), plain = #True())
 
 // acos returns the angle in radians whose cosine is 'value'.
-acos : (value : Float) -> Float = @extern("i_p_acos", pure = #True())
+acos : (value : Float) -> Float = @extern("i_n_acos", pure = #True(), plain = #True())
 
 // atan returns the angle in radians whose tangent is 'value'.
-atan : (value : Float) -> Float = @extern("i_p_atan", pure = #True())
+atan : (value : Float) -> Float = @extern("i_n_atan", pure = #True(), plain = #True())
 
 // floor returns the greatest whole number that is not above 'value'.
-floor : (value : Float) -> Float = @extern("i_p_floor", pure = #True())
+floor : (value : Float) -> Float = @extern("i_n_floor", pure = #True(), plain = #True())
 
 // ceil returns the least whole number that is not below 'value'.
-ceil : (value : Float) -> Float = @extern("i_p_ceil", pure = #True())
+ceil : (value : Float) -> Float = @extern("i_n_ceil", pure = #True(), plain = #True())
 
 // round returns the nearest whole number. A value halfway between two goes to the even one.
-round : (value : Float) -> Float = @extern("i_p_round", pure = #True())
+round : (value : Float) -> Float = @extern("i_n_round", pure = #True(), plain = #True())
 
 // is_nan reports whether the value is 'nan'.
-is_nan : (value : Float) -> Bool = @extern("i_p_is_nan", pure = #True())
+is_nan : (value : Float) -> Bool = @extern("i_n_is_nan", pure = #True(), plain = #True())
 
 // is_infinite reports whether the value is positive or negative infinity.
-is_infinite : (value : Float) -> Bool = @extern("i_p_is_infinite", pure = #True())
-min_float : (Float, Float) -> Float = @extern("i_p_min_float", pure = #True())
-max_float : (Float, Float) -> Float = @extern("i_p_max_float", pure = #True())
-pow_float : (Float, Float) -> Float = @extern("i_p_pow_float", pure = #True())
+is_infinite : (value : Float) -> Bool = @extern("i_n_is_infinite", pure = #True(), plain = #True())
+min_float : (Float, Float) -> Float = @extern("i_n_min_float", pure = #True(), plain = #True())
+max_float : (Float, Float) -> Float = @extern("i_n_max_float", pure = #True(), plain = #True())
+pow_float : (Float, Float) -> Float = @extern("i_n_pow_float", pure = #True(), plain = #True())
 
 // atan2 returns the angle in radians from the positive x axis to the point ('x', 'y').
-atan2 : (Float, Float) -> Float = @extern("i_p_atan2", pure = #True())
+atan2 : (Float, Float) -> Float = @extern("i_n_atan2", pure = #True(), plain = #True())
 
 // bit_and returns the bits that are set in both numbers.
-bit_and : (Int, Int) -> Int = @extern("i_p_bit_and", pure = #True())
+bit_and : (Int, Int) -> Int = @extern("i_n_bit_and", pure = #True(), plain = #True())
 
 // bit_or returns the bits that are set in either number.
-bit_or : (Int, Int) -> Int = @extern("i_p_bit_or", pure = #True())
+bit_or : (Int, Int) -> Int = @extern("i_n_bit_or", pure = #True(), plain = #True())
 
 // bit_xor returns the bits that are set in exactly one of the numbers.
-bit_xor : (Int, Int) -> Int = @extern("i_p_bit_xor", pure = #True())
+bit_xor : (Int, Int) -> Int = @extern("i_n_bit_xor", pure = #True(), plain = #True())
 
 // shift_left returns the bits moved to the left by 'places' places, as if by one place at a time, so that 64 places or
 // more leave none. It stops the program if 'places' is negative.
-shift_left : (Int, Int) -> Int = @extern("i_p_shift_left", pure = #True())
+shift_left : (Int, Int) -> Int = @extern("i_n_shift_left", pure = #True(), plain = #True())
 
 // shift_right returns the bits moved to the right by 'places' places, with zeros from the left, as if by one place at a
 // time. It stops the program if 'places' is negative.
-shift_right : (Int, Int) -> Int = @extern("i_p_shift_right", pure = #True())
+shift_right : (Int, Int) -> Int = @extern("i_n_shift_right", pure = #True(), plain = #True())
 
 // wrapping_add returns the low 64 bits of the sum.
-wrapping_add : (Int, Int) -> Int = @extern("i_p_wrapping_add", pure = #True())
+wrapping_add : (Int, Int) -> Int = @extern("i_n_wrapping_add", pure = #True(), plain = #True())
 
 // wrapping_multiply returns the low 64 bits of the product.
-wrapping_multiply : (Int, Int) -> Int = @extern("i_p_wrapping_multiply", pure = #True())
+wrapping_multiply : (Int, Int) -> Int = @extern("i_n_wrapping_multiply", pure = #True(), plain = #True())
 
 // bit_not returns the bits of 'value', each inverted.
-bit_not : (Int) -> Int = @extern("i_p_bit_not", pure = #True())
+bit_not : (Int) -> Int = @extern("i_n_bit_not", pure = #True(), plain = #True())

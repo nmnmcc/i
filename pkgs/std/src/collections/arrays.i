@@ -77,7 +77,11 @@ of = [A](..items : A) -> Array[A] { values[A](items) }
 
 // map returns the results of 'change' for each element, in order.
 map = [A, B, N](items : Array[A], change : (A) <- (..N) -> B) -> Array[B] {
-	init(length(items), (index) { change(at(items, index)) })
+	map_from(items, change, 0, room(length(items)))
+}
+
+map_from = [A, B, N](items : Array[A], change : (A) <- (..N) -> B, index : Int, result : Array[B]) -> Array[B] {
+	@if(index == length(items), result, map_from(items, change, index + 1, array_push(result, change(at(items, index)))))
 }
 
 // flat_map returns the arrays that 'expand' makes of each element, joined in order.
@@ -87,7 +91,14 @@ flat_map = [A, B, N](items : Array[A], expand : (A) <- (..N) -> Array[B]) -> Arr
 
 // each calls 'action' for each element, in order.
 each = [A, N](items : Array[A], action : (A) <- (..N) -> ()) -> () {
-	fold(items, (), (_, item) { action(item) })
+	each_from(items, action, 0)
+}
+
+each_from = [A, N](items : Array[A], action : (A) <- (..N) -> (), index : Int) -> () {
+	@if(index == length(items), (), {
+		action(at(items, index))
+		each_from(items, action, index + 1)
+	})
 }
 
 // append returns the elements of 'first', and then those of 'second'.
@@ -149,16 +160,23 @@ partition = [A, N](items : Array[A], keep : (A) <- (..N) -> Bool) -> (Array[A], 
 values : [A]((..A)) -> Array[A] = @extern("i_p_set_values", pure = #True())
 
 // length returns the number of elements.
-length : [A](items : Array[A]) -> Int = @extern("i_p_array_length", pure = #True())
+length : [A](items : Array[A]) -> Int = @extern("i_n_array_length", pure = #True(), plain = #True())
 
 // at returns the element at 'index', which counts from 0. An index outside the array stops the program.
-at : [A](items : Array[A], index : Int) -> A = @extern("i_p_array_at", pure = #True())
+at : [A](items : Array[A], index : Int) -> A = @extern("i_n_array_at", pure = #True(), plain = #True())
 // range returns the integers from first up to but excluding last.
 range : (first : Int, last : Int) -> Array[Int] = @extern("i_p_array_range", pure = #True())
 
 // init returns an array of 'count' elements, each made by 'make' from its index, in order. A 'count' below 0 stops the
 // program.
-init : [A, N](count : Int, make : (Int) <- (..N) -> A) <- (..N) -> Array[A] = @extern("i_p_array_init", pure = #True())
+init = [A, N](count : Int, make : (Int) <- (..N) -> A) -> Array[A] { init_from(count, make, 0, room(count)) }
+
+init_from = [A, N](count : Int, make : (Int) <- (..N) -> A, index : Int, result : Array[A]) -> Array[A] {
+	@if(index == count, result, init_from(count, make, index + 1, array_push(result, make(index))))
+}
+
+// room returns an empty array that can receive 'count' elements without moving.
+room : [A](count : Int) -> Array[A] = @extern("i_p_array_room", pure = #True())
 
 // filter returns the elements that satisfy 'keep', in order.
 filter = [A, N](items : Array[A], keep : (A) <- (..N) -> Bool) -> Array[A] {
@@ -227,7 +245,14 @@ repeat = [A](value : A, count : Int) -> Array[A] { init(count, (_) { value }) }
 
 // map_indexed is 'map' with the index of each element.
 map_indexed = [A, B, N](items : Array[A], change : (Int, A) <- (..N) -> B) -> Array[B] {
-	init(length(items), (index) { change(index, at(items, index)) })
+	map_indexed_from(items, change, 0, room(length(items)))
+}
+
+map_indexed_from = [A, B, N](items : Array[A], change : (Int, A) <- (..N) -> B, index : Int, result : Array[B]) -> Array[B] {
+	@if(index == length(items), result, {
+		next = array_push(result, change(index, at(items, index)))
+		map_indexed_from(items, change, index + 1, next)
+	})
 }
 
 // choose returns the values that 'pick' finds in the elements, in order.

@@ -1,44 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-i-runtime-exception
 // See RUNTIME-EXCEPTION for the additional permission for your programs.
 #include "native.h"
-#include <math.h>
 #include <unistd.h>
 #include <sys/random.h>
-
-#define UNARY(name, expression)                                                                                        \
-    I i_p_##name(I value, Services *s) {                                                                               \
-        double x = i_to_float(value);                                                                                  \
-        i_drop(value);                                                                                                 \
-        return (expression);                                                                                           \
-    }
-#define BINARY(name, expression)                                                                                       \
-    I i_p_##name(I a, I b, Services *s) {                                                                              \
-        double x = i_to_float(a), y = i_to_float(b);                                                                   \
-        i_drop(a);                                                                                                     \
-        i_drop(b);                                                                                                     \
-        return i_float(expression);                                                                                    \
-    }
-UNARY(abs_float, i_float(fabs(x)))
-UNARY(sqrt, i_float(sqrt(x)))
-UNARY(exp, i_float(exp(x)))
-UNARY(log, i_float(log(x)))
-UNARY(log2, i_float(log2(x)))
-UNARY(log10, i_float(log10(x)))
-UNARY(sin, i_float(sin(x)))
-UNARY(cos, i_float(cos(x)))
-UNARY(tan, i_float(tan(x)))
-UNARY(asin, i_float(asin(x)))
-UNARY(acos, i_float(acos(x)))
-UNARY(atan, i_float(atan(x)))
-UNARY(floor, i_float(floor(x)))
-UNARY(ceil, i_float(ceil(x)))
-UNARY(round, i_float(nearbyint(x)))
-UNARY(is_nan, i_bool(isnan(x)))
-UNARY(is_infinite, i_bool(isinf(x)))
-BINARY(pow_float, pow(x, y))
-BINARY(atan2, atan2(x, y))
-BINARY(min_float, isnan(x) || isnan(y) ? NAN : fmin(x, y))
-BINARY(max_float, isnan(x) || isnan(y) ? NAN : fmax(x, y))
 
 // SplitMix64 is used only for reproducible, explicitly seeded computations.
 I i_p_advance(I state, Services *s) {

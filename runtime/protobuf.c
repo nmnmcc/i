@@ -71,21 +71,6 @@ I i_p_as_i32(I value, Services *s) { return i_int((int32_t) integer(value)); }
 
 I i_p_as_u32(I value, Services *s) { return i_int((uint32_t) integer(value)); }
 
-I i_p_float_bits(I value, Services *s) {
-    double number = i_to_float(value);
-    i_drop(value);
-    int64_t bits;
-    memcpy(&bits, &number, 8);
-    return i_int(bits);
-}
-
-I i_p_from_bits(I value, Services *s) {
-    int64_t bits = integer(value);
-    double number;
-    memcpy(&number, &bits, 8);
-    return i_float(number);
-}
-
 I i_p_small_bits(I value, Services *s) {
     float number = (float) i_to_float(value);
     i_drop(value);

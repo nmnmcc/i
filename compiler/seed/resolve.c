@@ -519,7 +519,7 @@ static void external(Module *m, Node *target, Node *call) {
         error(at(target), "6.1", "An external declaration needs a name and a function type.");
     if (call->arguments.len) error(at(call), "6.1", "Declare type parameters in the function type.");
     if (!args->parts.len || part(args, 0)->label) error(at(call), "6.1", "Expected a C symbol as the first argument.");
-    bool pure = false, specified = false;
+    bool pure = false, plain = false;
     each (i, args->parts) {
         Node *arg = part(args, i);
         if (arg->rest != SINGLE) error(at(arg), "6.1", "An argument to @extern cannot be spread.");
@@ -529,14 +529,21 @@ static void external(Module *m, Node *target, Node *call) {
             Text library = external_name(arg, true);
             if (index_of(m->libraries, library) < 0) push(m->libraries, library);
         } else {
-            if (!same(arg->label, "pure") || specified) error(at(arg), "6.1", "Expected a single 'pure' argument.");
+            bool first = same(arg->label, "pure");
+            if (!first && !same(arg->label, "plain"))
+                error(at(arg), "6.1", "The optional arguments are 'pure' and 'plain'.");
             Node *fn = arg->form == CALL ? part(arg, 0) : NULL;
             if (!fn || fn->form != VAR || fn->arguments.len || arg->arguments.len || part(arg, 1)->parts.len ||
                 (!same(fn->name, "#True") && !same(fn->name, "#False")))
-                error(at(arg), "6.1", "Expected #True() or #False() for 'pure'.");
-            pure = same(fn->name, "#True");
-            specified = true;
+                error(at(arg), "6.1", "Expected #True() or #False() for '%s'.", arg->label);
+            *(first ? &pure : &plain) = same(fn->name, "#True");
         }
+    }
+    if (plain) {
+        each (i, type->needs)
+            if (!atom(type->needs.items[i], "#Foreign"))
+                error(at(call), "6.1", "A function with plain values cannot need services.");
+        call->label = "plain";
     }
     call->form = FOREIGN;
     if (!pure) {

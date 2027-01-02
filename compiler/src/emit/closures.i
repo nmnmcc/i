@@ -7,15 +7,18 @@
 	(#Bindings, binding) = compiler/bindings,
 	(borrow, parameters) = compiler/emit/borrowing,
 	compiler/emit/callbacks,
-	(#Arm, #Arms, #Assign, #Boxed, #Captured, #Do, #Function, #Self, #Slot, #Test, Place, Step, Value, give, read, write) = compiler/emit/code,
+	(#Arm, #Arms, #Assign, #Boxed, #Captured, #Compute, #Do, #Function, #Raw, #Results, #Self, #Set, #Slot, #Test, Kind, Place, Result, Step, Value, give, number, raw, read, visit, write) = compiler/emit/code,
+	(cycles) = compiler/emit/cycles,
 	compiler/emit/entries,
+	compiler/emit/heads,
 	(settle) = compiler/emit/ownership,
 	compiler/emit/patterns,
-	(#Frame, #Generator, Expression, add, buffer, fields, frame, fresh, global, reserve, temp, within) = compiler/emit/storage,
+	(results) = compiler/emit/results,
+	(#Frame, #Generator, Expression, add, buffer, fields, frame, fresh, global, reserve, store, temp, within) = compiler/emit/storage,
 	(#Fault, fail) = compiler/faults,
 	(#Modules) = compiler/modules,
 	(#Node, part) = compiler/syntax,
-	(cell) = compiler/tables,
+	(cell, table) = compiler/tables,
 	(#Typing, known, none, specialized) = compiler/typing,
 )
 
@@ -25,13 +28,14 @@
 	closure,
 	inline,
 	variants,
+	variables,
 	finish,
 )
 
 owns = (f : #Frame, owner : Int) -> Bool { owner == f.fn.id || lists.exists(f.inside, (id) { id == owner }) }
 
 // lookup finds a borrowed value. Constants need no place in the environment.
-lookup = (expression : Expression, f : #Frame, id : Int) <- (g : #Generator, _ : #Bindings, _ : #Typing, _ : #Modules, _ : #Fail[#Fault]) -> Value {
+lookup = (expression : Expression, f : #Frame, id : Int) <- (g : #Generator, _ : #Bindings, _ : #Typing, _ : #Modules, _ : #Fail[#Fault]) -> Result {
 	b = binding(id)
 	fn = options.default_value(b.value, none)
 	@if(b.global != 0, global(id), {
@@ -50,7 +54,7 @@ lookup = (expression : Expression, f : #Frame, id : Int) <- (g : #Generator, _ :
 					g.active.remove(id)
 					@if(g.forward.has(id), {
 						f.bindings.get(id)
-						|> (_ : String) { panic("A cell is not a constant.") }
+						|> (_ : String | #Raw) { panic("A cell is not a constant.") }
 						 & (cell) {
 							add(f, #Assign(target = #Boxed(cell = cell), value = give(value)))
 							cell
@@ -101,7 +105,7 @@ prepare = (expression : Expression, f : #Frame, block : #Node, x : #Node) <- (g 
 
 // branches writes the branches of a function into a frame. 'enter' matches the arguments of one. Without a place for the
 // result, the branches end the function.
-branches = (expression : Expression, body : #Frame, fn : #Node, result : Option[Place], enter : (#Frame, #Node, String, Bool) <- (#Generator, #Bindings, #Typing, #Modules, #Fail[#Fault]) -> ()) <- (_ : #Generator, _ : #Bindings, pass : #Typing, _ : #Modules, _ : #Fail[#Fault]) -> () {
+branches = (expression : Expression, body : #Frame, fn : #Node, result : Option[Place | #Raw], enter : (#Frame, #Node, String, Bool) <- (#Generator, #Bindings, #Typing, #Modules, #Fail[#Fault]) -> ()) <- (_ : #Generator, _ : #Bindings, pass : #Typing, _ : #Modules, _ : #Fail[#Fault]) -> () {
 	count = arrays.length(fn.parts)
 	first = body.slots.get()
 	high = cell(first)
@@ -113,9 +117,9 @@ branches = (expression : Expression, body : #Frame, fn : #Node, result : Option[
 		certain = { count == 1 && options.is_none(keys.guard) } || { i == count - 1 && pass.exhaustive.has(keys.id) }
 		steps = within(f, () {
 			enter(f, keys, miss, certain)
-			options.each(keys.guard, (x) { add(f, #Test(code = arrays.of(read(expression(f, x, #False())), "!=i_true"), miss = miss)) })
+			options.each(keys.guard, (x) { add(f, #Test(code = arrays.of("!", number(expression(f, x, #False()), "bool")), miss = miss)) })
 			value = expression(f, part(branch, 1), options.is_none(result))
-			options.each(result, (place) { add(f, #Assign(target = place, value = give(value))) })
+			options.each(result, (place) { store(f, place, value) })
 		})
 		high.put(math.max(high.get(), f.slots.get()))
 		#Arm(steps = steps, miss = miss)
@@ -125,18 +129,25 @@ branches = (expression : Expression, body : #Frame, fn : #Node, result : Option[
 }
 
 // inline writes a function as a part of its caller, which calls it where it stands, such as the branches of a match.
-inline = (expression : Expression, f : #Frame, fn : #Node, subjects : Array[Value], tail : Bool) <- (_ : #Generator, _ : #Bindings, _ : #Typing, _ : #Modules, _ : #Fail[#Fault]) -> Value {
-	result = @if(tail, #None(), #Some(#Slot(index = reserve(f))))
+inline = (expression : Expression, f : #Frame, fn : #Node, subjects : Array[Result], kind : Kind, tail : Bool) <- (_ : #Generator, _ : #Bindings, _ : #Typing, _ : #Modules, _ : #Fail[#Fault]) -> Result {
+	result = @if(tail, #None(), {
+		index = reserve(f)
+		#Some(@if(kind == "value", #Slot(index = index), #Raw(index = index, kind = kind)))
+	})
 	inner = #Frame(..f, inside = #Cons(fn.id, f.inside))
 	branches(expression, inner, fn, result, (b, keys, miss, certain) { patterns.items(expression, b, keys, fields(keys), subjects, miss, certain) })
 	result |> (#Some(place)) { place } & (#None()) { "" }
 }
 
-body = (expression : Expression, outer : #Frame, fn : #Node, t : storage.#Target, variant : Option[storage.#Variant]) <- (g : #Generator, _ : #Bindings, _ : #Typing, _ : #Modules, _ : #Fail[#Fault]) -> Array[Value] {
+body = (expression : Expression, outer : #Frame, fn : #Node, t : storage.#Target, variant : Option[storage.#Variant]) <- (g : #Generator, _ : #Bindings, _ : #Typing, _ : #Modules, _ : #Fail[#Fault]) -> Array[Result] {
 	callbacks = variant |> (#Some(v)) { v.callbacks } & (#None()) { maps.empty[Int, #Node]() }
-	f = #Frame(..frame(#Some(outer), fn), callbacks = callbacks)
+	f = #Frame(..frame(#Some(outer), fn, t.result), callbacks = callbacks)
 	arguments = @if(known(t.keys), arrays.length(t.layout.items), 1)
-	given = arrays.init(reserve(f, arguments) + arguments, (i) -> Value { #Slot(index = i) })
+	types = @if(known(t.keys), t.kinds, arrays.of("value"))
+	given = arrays.init(reserve(f, arguments) + arguments, (i) -> Result {
+		kind = arrays.at(types, i)
+		@if(kind == "value", #Slot(index = i), #Raw(index = i, kind = kind))
+	})
 	branches(expression, f, fn, #None(), (b, keys, miss, certain) {
 		@if(known(t.keys), patterns.items(expression, b, keys, fields(keys), given, miss, certain), {
 			patterns.match(expression, b, keys, #Slot(index = 0), miss, t.names, certain)
@@ -152,32 +163,86 @@ body = (expression : Expression, outer : #Frame, fn : #Node, t : storage.#Target
 			entries.adapter(t, count)
 			(t.id, entries.open(t))
 		 }
-	function = #Function(id = id, name = t.name, arguments = arguments, slots = slots, steps = steps, open = open, closure = count != 0)
+	function = #Function(id = id, name = t.name, arguments = arguments, slots = slots, steps = steps, open = open, closure = count != 0, free = t.free, kinds = types, result = t.result)
 	g.functions.put(#Cons(function, g.functions.get()))
 	captures
 }
 
-// finish writes the functions once all of them are known. It returns the steps that start the program, which call them.
-finish = (start : Array[Step], slots : Int) <- (g : #Generator) -> Array[Step] {
+// The variables of the numbers and the Booleans in a function. Those that are not arguments begin with 0.
+variables = (f : #Function, steps : Array[Step]) -> String {
+	seen = table[String, String]()
+	note = (r : #Raw, value : String) {
+		type = "I_UNUSED " <> { r.kind |> ("int") { "int64_t " } & ("float") { "double " } & (_) { "bool " } }
+		@if(seen.has(raw(r)), (), seen.put(raw(r), type <> raw(r) <> "=" <> value <> ";\n"))
+	}
+	arrays.each_indexed(f.kinds, (i, k) {
+		@if(k == "value", (), note(#Raw(index = i, kind = k), "i_raw_" <> k <> "(a" <> show(i) <> ")"))
+	})
+	visit(steps, (s) {
+		s
+		|> (x : #Set | #Compute) { x.target |> (r : #Raw) { note(r, "0") } & (_) { () } }
+		 & (_) { () }
+	})
+	strings.concat(maps.values(seen.read()))
+}
+
+// finish writes the functions once all of them are known. It returns the steps that start the program, which call them, and
+// how functions return their results.
+finish = (start : Array[Step], slots : Int) <- (g : #Generator) -> (#Function, #Results) {
 	functions = lists.to_array(lists.reverse(g.functions.get()))
 	all = parameters(functions)
+	kinds = results(functions)
+	repeats = cycles(functions)
 	out = g.bodies.add
 	arrays.each(functions, (f) {
-		own = arrays.filter(arrays.range(0, f.arguments), (i) { not(all.borrowed((f.id, i))) })
-		text = buffer()
-		left = write(borrow(f, all), own, f.slots, f.closure, text.add)
-		entries.begin(f.id)
-		options.each(arrays.last(left), (last) {
-			given = arrays.init(f.arguments, (i) { @if(arrays.contains(own, i), "a" <> show(i) <> ",", "0,") })
-			out("I v[" <> show(last + 1) <> "]={" <> strings.concat(arrays.take(given, last + 1)) <> @if(last < f.arguments, "", "0") <> "};\n")
-		})
-		out("if(I_UNLIKELY(i_asked)&&!i_answer())goto failed;\n")
-		out(text.text())
+		result = kinds.kind(f.id)
+		own = arrays.filter(arrays.range(0, f.arguments), (i) { arrays.at(f.kinds, i) == "value" && not(all.borrowed((f.id, i))) })
+		// define writes an entry up to its last step, and returns the slots that a failure can leave behind.
+		define = (id : String, steps : Array[Step], asks : Bool) -> Array[Int] {
+			text = buffer()
+			left = write(steps, own, f.slots, f.closure, result, kinds, text.add)
+			entries.begin(id)
+			options.each(arrays.last(left), (last) {
+				given = arrays.init(f.arguments, (i) { @if(arrays.contains(own, i), "a" <> show(i) <> ",", "0,") })
+				out("I v[" <> show(last + 1) <> "]={" <> strings.concat(arrays.take(given, last + 1)) <> @if(last < f.arguments, "", "0") <> "};\n")
+			})
+			out(variables(f, steps))
+			@if(f.free, out("s=0;\n"), ())
+			@if(asks, out("if(I_UNLIKELY(i_asked)&&!i_answer())goto failed;\n"), ())
+			out(text.text())
+			left
+		}
+		steps = borrow(f, all)
+		asks = repeats(f.id)
+		entries.outer(f, result)
+		(id, rest) = @if(asks, heads.divide(steps), #None())
+			|> (#None()) { (f.id, steps) }
+			 & (#Some((head, rest))) {
+				id = f.id <> "_rest"
+				g.declarations.add("static Entry " <> id <> ";\n")
+				out("__attribute__((always_inline)) inline ")
+				_ = define(f.id, head, #False())
+				out("I_TAIL " <> id <> "(self,a0,a1,a2,a3,s,sites);\n}\n")
+				(id, rest)
+			 }
+		left = define(id, rest, asks)
 		out("invalid:i_panic(\"No matching pattern in " <> f.name <> ".\");\nfailed:;\n")
 		arrays.each(arrays.reverse(left), (i) { out("i_abandoned(v[" <> show(i) <> "]);\n") })
-		out(@if(f.closure, "i_abandoned(self);\n", "") <> "i_abandoned((I)s);trace_tail(sites);return 0;\n}\n")
+		out(@if(f.closure, "i_abandoned(self);\n", "") <> "i_abandoned((I)s);trace_tail(sites);return " <> @if(result == "value", "0", "I_LOST") <> ";\n}\n")
 	})
-	borrow(#Function(id = "start", name = "start", arguments = 0, slots = slots, steps = settle(start, slots), open = #True(), closure = #False()), all)
+	first = #Function(
+		id        = "start",
+		name      = "start",
+		arguments = 0,
+		slots     = slots,
+		steps     = settle(start, slots),
+		open      = #True(),
+		closure   = #False(),
+		free      = #False(),
+		kinds     = arrays.of(),
+		result    = "value",
+	)
+	(#Function(..first, steps = borrow(first, all)), kinds)
 }
 
 // variants drains the work list. Each body can call other functions
@@ -191,7 +256,7 @@ variants = (expression : Expression, outer : #Frame) <- (g : #Generator, _ : #Bi
 			fn = specialized(options.or_panic(binding(v.target.binding).value))
 			_ = body(expression, outer, fn, v.target, #Some(v))
 			()
-		}, entries.wrapper(v.target, v.target.native))
+		}, entries.wrapper(v.target, options.or_panic(binding(v.target.binding).value)))
 		variants(expression, outer)
 	 }
 }

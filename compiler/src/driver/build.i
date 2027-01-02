@@ -95,7 +95,8 @@ arguments = (tc : #Toolchain, job : #Build, flags : Array[String]) -> Array[Stri
 		add("-Wno-unused-label")
 		add("-I")
 		add(paths.join(tc.root, "runtime"))
-		@if(release, add("-O2"), ())
+		// A short function that calls itself can take a tenth longer if it does not begin at a multiple of 32. Go does the same.
+		@if(release, arrays.each(arrays.of("-O2", "-falign-functions=32"), add), ())
 		@if(arrays.is_empty(job.link.companions), (), {
 			add("-I")
 			add(paths.join(tc.root, "bin/openssl/include"))

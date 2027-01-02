@@ -120,8 +120,24 @@ Another pass over all functions finds the parameters that they only read and [bo
 keeps such a value until the function returns, and nobody counts a reference. A function that is used as a value takes
 a reference to each argument, because its callers do not know it.
 
-Some C functions of the runtime only read an argument, such as the length of an array or a comparison. They borrow it in
-the same way. [code.i](src/emit/code.i) lists them, because the compiler cannot see what a C function does.
+The compiler cannot see what a C function does. It owns its arguments, unless its declaration says `plain = #True()`. Then
+it borrows them in the same way. The caller asks after each call whether the function has failed, because every number can
+be a result. Clang removes the question if it puts a function in place that cannot fail.
+
+The steps keep integers, floating-point numbers and Booleans in variables of their own C types. A function whose
+[types](src/emit/kinds.i) say that an argument or the result is always such a number passes it as the bits of a word, and
+nothing has to be allocated or checked. For a result this is not enough: a tail call passes on what another function returns.
+So a [pass over all functions](src/emit/results.i) finds those that can only return numbers. `I_LOST` is the word that
+such a function returns when it fails. It can also be a result, and then `i_leaving` tells the two apart. Callers that do
+not know a function use a general entry, which converts the arguments and the result. A function that needs no services
+gets none.
+
+A recursive function often begins with a simple case. If this case takes only a few steps, they become a
+[head](src/emit/heads.i), which C puts where the function is called, so that only the other cases need a call.
+
+A function that [can come to call itself](src/emit/cycles.i) asks at its start whether another task waits or whether its
+task is cancelled. The others do not ask, because they end soon, and a task must not end between two functions of which one
+has taken a value and the other one returns it.
 
 A function that returns releases exactly the slots that can have a value at that point. Only the way out of a function
 that fails looks at all of them.

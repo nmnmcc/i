@@ -508,6 +508,85 @@ void i_abandon(Building *b); // drops what has been added
 
 // ---- Operators and primitives ----
 
+// A function whose type says that an argument is an integer, a floating-point number or a Boolean takes it itself, as the
+// bits of a word. It returns such a result in the same way. I_LOST then says that the function may have been left, which
+// `i_leaving` confirms. It is the least likely word that an instruction can compare with, and as a float it is no number.
+#define I_LOST ((I) (int64_t) -2147483647)
+
+// Not inline, and without an effect on the registers of the caller, because it almost never runs.
+#if defined(__clang__) && (defined(__x86_64__) || defined(__aarch64__))
+__attribute__((preserve_most))
+#endif
+__attribute__((noinline, cold, unused)) static bool i_left(void) {
+    return i_leaving.why != I_STAYS;
+}
+
+static inline bool i_gone(I word) { return I_UNLIKELY(word == I_LOST) && i_left(); }
+
+static inline I i_word_int(int64_t n) { return (I) n; }
+
+static inline I i_word_bool(bool b) { return b; }
+
+static inline I i_word_float(double n) {
+    I word;
+    __builtin_memcpy(&word, &n, sizeof word);
+    return word;
+}
+
+// A C function with plain values has no result to spare for a failure. So its caller asks 'i_leaving' after the call. No
+// failure can be pending before it, and saying so lets Clang leave out the question after a function that it has put in
+// place and that cannot fail.
+static inline const int *i_steady(void) {
+    const int *why = &i_leaving.why;
+    if (*why != I_STAYS) __builtin_unreachable();
+    return why;
+}
+
+static inline bool i_fails(const int *why) { return I_UNLIKELY(*why != I_STAYS); }
+
+static inline int64_t i_raw_int(I word) { return (int64_t) word; }
+
+static inline bool i_raw_bool(I word) { return word; }
+
+static inline double i_raw_float(I word) {
+    double n;
+    __builtin_memcpy(&n, &word, sizeof n);
+    return n;
+}
+
+static inline bool i_is_int(I v) { return i_is_small(v) || i_is(v, I_INTEGER); }
+
+static inline bool i_is_float(I v) { return i_is(v, I_FLOAT); }
+
+static inline bool i_is_bool(I v) { return v == i_true || v == i_false; }
+
+static inline bool i_to_bool(I v) { return v == i_true; }
+
+static inline bool i_use_bool(I v) { return v == i_true; } // neither constant is ever freed
+
+// Arithmetic on integers themselves. It is false if the program panics.
+bool i_no_integer(int operation, int64_t a, int64_t b);
+#define I_CHECKED(NAME, OPERATION, BUILTIN)                                                                            \
+    static inline bool i_int_##NAME(int64_t a, int64_t b, int64_t *result) {                                           \
+        return I_LIKELY(!BUILTIN(a, b, result)) || i_no_integer(OPERATION, a, b);                                      \
+    }
+I_CHECKED(add, 0, __builtin_add_overflow)
+I_CHECKED(subtract, 1, __builtin_sub_overflow)
+I_CHECKED(multiply, 2, __builtin_mul_overflow)
+#undef I_CHECKED
+
+// By 0 and by -1 are the special cases of division.
+static inline bool i_int_divide(int64_t a, int64_t b, int64_t *result) {
+    if (I_LIKELY((uint64_t) b + 1 > 1)) return *result = a / b, true;
+    return b ? i_int_subtract(0, a, result) : i_no_integer(3, a, b);
+}
+
+static inline bool i_int_remainder(int64_t a, int64_t b, int64_t *result) {
+    if (I_LIKELY((uint64_t) b + 1 > 1)) return *result = a % b, true;
+    *result = 0;
+    return b || i_no_integer(4, a, b);
+}
+
 // Primitives take their value arguments and borrow their services. The
 // compiler selects the integer or floating-point operations at each site.
 static inline int64_t i_use_int(I a) {
@@ -574,83 +653,7 @@ I i_p_concat(I a, I b, Services *s);
 I i_p_panic(I message, Services *s);
 bool i_is_data(I v); // borrows
 
-// The primitives that are called most are written here, so that the C compiler can put them where they are called.
-#define I_BITS(NAME, BOTH_SMALL, ALWAYS)                                                                               \
-    static inline I i_p_##NAME(I a, I b, Services *s) {                                                                \
-        if (I_LIKELY(a & b & 1)) return BOTH_SMALL;                                                                    \
-        uint64_t x = (uint64_t) i_to_int(a), y = (uint64_t) i_to_int(b);                                               \
-        i_drop(a);                                                                                                     \
-        i_drop(b);                                                                                                     \
-        return i_int((int64_t) (ALWAYS));                                                                              \
-    }
-I_BITS(bit_and, a &b, x &y)
-I_BITS(bit_or, a | b, x | y)
-I_BITS(bit_xor, (a ^ b) | 1, x ^ y)
-I_BITS(wrapping_add, i_int(((int64_t) a >> 1) + ((int64_t) b >> 1)), x + y)
-I_BITS(wrapping_multiply, i_int((int64_t) ((uint64_t) ((int64_t) a >> 1) * (uint64_t) ((int64_t) b >> 1))), x *y)
-#undef I_BITS
-
-static inline I i_p_bit_not(I a, Services *s) {
-    int64_t x = i_to_int(a);
-    i_drop(a);
-    return i_int(~x);
-}
-
-I i_no_shift(I value, I places, const char *function);
 I i_no_item(I index, const char *function);
-#define I_SHIFT(NAME, SHIFTED)                                                                                         \
-    static inline I i_p_##NAME(I value, I places, Services *s) {                                                       \
-        if (I_UNLIKELY(places > (63 << 1 | 1) || !i_is_small(places))) return i_no_shift(value, places, #NAME);        \
-        uint64_t x = (uint64_t) i_to_int(value);                                                                       \
-        int n = (int) (places >> 1);                                                                                   \
-        i_drop(value);                                                                                                 \
-        return i_int((int64_t) (SHIFTED));                                                                             \
-    }
-I_SHIFT(shift_left, x << n)
-I_SHIFT(shift_right, x >> n)
-#undef I_SHIFT
-
-// A function whose name starts with 'i_r_' borrows the value that it reads. The compiler calls it instead of the one that
-// starts with 'i_p_', which owns its arguments, as an external function does.
-#define I_READER(NAME)                                                                                                 \
-    static inline I i_p_##NAME(I value, Services *s) {                                                                 \
-        I result = i_r_##NAME(value, s);                                                                               \
-        i_drop(value);                                                                                                 \
-        return result;                                                                                                 \
-    }
-
-// How the parts of a sequence are read: 'NAME_length' and 'NAME_at' of a string, bytes, or an array.
-#define I_SEQUENCE(TYPE, LENGTH, AT, FUNCTION, ITEM)                                                                   \
-    static inline I i_r_##LENGTH(I items, Services *s) { return i_int(((TYPE *) items)->length); }                     \
-    I_READER(LENGTH)                                                                                                   \
-    static inline I i_r_##AT(I items, I index, Services *s) {                                                          \
-        TYPE *from = (TYPE *) items;                                                                                   \
-        int64_t i = (int64_t) index >> 1;                                                                              \
-        if (I_UNLIKELY(!i_is_small(index) || (uint64_t) i >= (uint64_t) from->length))                                 \
-            return i_no_item(index, FUNCTION);                                                                         \
-        return ITEM;                                                                                                   \
-    }                                                                                                                  \
-    static inline I i_p_##AT(I items, I index, Services *s) {                                                          \
-        I item = i_r_##AT(items, index, s);                                                                            \
-        i_drop(items);                                                                                                 \
-        return item;                                                                                                   \
-    }
-I_SEQUENCE(String, string_length, string_code, "strings.code_at", i_int(from->units[i]))
-I_SEQUENCE(Bytes, bytes_length, bytes_at, "bytes.at", i_int(from->bytes[i]))
-I_SEQUENCE(Array, array_length, array_at, "arrays.at", i_keep(from->items[i]))
-#undef I_SEQUENCE
-
-I i_r_hash(I value, Services *s);
-I_READER(hash)
-
-static inline I i_r_order(I a, I b, Services *s) { return i_int(i_order(a, b)); }
-
-static inline I i_p_order(I a, I b, Services *s) {
-    I order = i_r_order(a, b, s);
-    i_drop(a);
-    i_drop(b);
-    return order;
-}
 
 I i_push(I items, I value); // for an array that others have as well, or that has no room
 

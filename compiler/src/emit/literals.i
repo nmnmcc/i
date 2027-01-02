@@ -4,8 +4,7 @@
 // hexadecimal floats, preserving the binary64 value chosen by i [3.2].
 
 (
-	(Code, Place) = compiler/emit/code,
-	(#Frame, #Generator, temp) = compiler/emit/storage,
+	(#Generator) = compiler/emit/storage,
 	(#Fault) = compiler/faults,
 	(unescape) = compiler/literals,
 	(#Modules) = compiler/modules,
@@ -19,7 +18,6 @@
 	literal,
 	label,
 	location,
-	checked,
 )
 
 digit = (n : Int) -> String { strings.at("0123456789abcdef", n) }
@@ -112,9 +110,4 @@ location = (x : #Node) <- (g : #Generator, _ : #Modules, _ : #Fail[#Fault]) -> S
 			label(relative(path) <> "(" <> show(at.line) <> "," <> show(at.column) <> ")")
 		})
 	})
-}
-
-// checked records the call site only if evaluating the expression fails.
-checked = (f : #Frame, x : #Node, code : Code) <- (_ : #Generator, _ : #Modules, _ : #Fail[#Fault]) -> Place {
-	temp(f, code, location(x))
 }

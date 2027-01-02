@@ -45,7 +45,7 @@ zigzag : (Int) -> Int = @extern("i_p_zigzag", pure = #True())
 unzigzag : (Int) -> Int = @extern("i_p_unzigzag", pure = #True())
 signed : (Int) -> Int = @extern("i_p_as_i32", pure = #True())
 unsigned : (Int) -> Int = @extern("i_p_as_u32", pure = #True())
-real_of : (Int) -> Float = @extern("i_p_from_bits", pure = #True())
+real_of : (Int) -> Float = @extern("i_n_from_bits", pure = #True(), plain = #True())
 small_bits_of : (Float) -> Int = @extern("i_p_small_bits", pure = #True())
 small_real_of : (Int) -> Float = @extern("i_p_from_small_bits", pure = #True())
 

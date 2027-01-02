@@ -31,7 +31,7 @@ advance : (Int) -> Int = @extern("i_p_advance", pure = #True())
 mix : (Int) -> Int = @extern("i_p_mix", pure = #True())
 scaled : (Int, Int) -> Int = @extern("i_p_scaled", pure = #True())
 distance : (Int, Int) -> Int = @extern("i_p_distance", pure = #True())
-moved : (Int, Int) -> Int = @extern("i_p_wrapping_add", pure = #True())
+moved : (Int, Int) -> Int = @extern("i_n_wrapping_add", pure = #True(), plain = #True())
 drawn : (Int) <- (#Foreign) -> Int = @extern("i_p_drawn", pure = #True())
 shuffled : [A](Array[A], (Int) -> Int) -> Array[A] = @extern("i_p_shuffled", pure = #True())
 

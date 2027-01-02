@@ -8,7 +8,7 @@
 	compiler/checking,
 	(#Coverage) = compiler/coverage,
 	compiler/emit/closures,
-	(#Do, Code, Step, give, write) = compiler/emit/code,
+	(#Do, #Function, #Results, Code, give, write) = compiler/emit/code,
 	compiler/emit/entries,
 	(expression, hit, statement) = compiler/emit/expressions,
 	(label, location) = compiler/emit/literals,
@@ -119,7 +119,7 @@ start = (f : #Frame, evaluation : Option[#Node]) <- (g : #Generator, _ : #Bindin
 	out(arrays.of("goto failed;\ninvalid:i_panic(\"Invalid binding.\");\nfailed:i_clear(v," <> show(f.slots.get()) <> ");i_drop_services(s);return result;\n"))
 }
 
-unit = (f : #Frame, steps : Array[Step]) <- (g : #Generator, _ : #Modules) -> #Output {
+unit = (f : #Frame, first : #Function, results : #Results) <- (g : #Generator, _ : #Modules) -> #Output {
 	out = buffer()
 	out.add("// SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-i-runtime-exception\n")
 	out.add("#include \"native.h\"\n#include <string.h>\n#include <math.h>\n")
@@ -133,7 +133,8 @@ unit = (f : #Frame, steps : Array[Step]) <- (g : #Generator, _ : #Modules) -> #O
 	out.add("\nstatic I start(void){\nI v[" <> show(f.slots.get() + 1) <> "]={0},result=0;\nServices *s=NULL;\n")
 	out.add(g.init.text())
 	out.add("\n")
-	_ = write(steps, arrays.of(), f.slots.get(), #False(), out.add)
+	out.add(closures.variables(first, first.steps))
+	_ = write(first.steps, arrays.of(), f.slots.get(), #False(), "value", results, out.add)
 	testing = @if(options.is_some(modules.find("std/$runner")), "true", "false")
 	alone = @if(g.evaluation, "i_alone=true;", "")
 	out.add("\n}\nint main(int argc,char **argv){i_testing=" <> testing <> ";" <> alone <> "return i_run(argc,argv,start,globals," <> show(count) <> ");}\n")
@@ -154,7 +155,8 @@ generate = (evaluation : Option[#Node], points : Option[#Coverage]) <- (g : #Gen
 	start(f, evaluation)
 	closures.variants(expression, f)
 	shapes.finish()
-	unit(f, closures.finish(lists.to_array(lists.reverse(f.steps.get())), f.slots.get()))
+	(first, results) = closures.finish(lists.to_array(lists.reverse(f.steps.get())), f.slots.get())
+	unit(f, first, results)
 }
 
 // emit writes one program or a single compile-time evaluator.

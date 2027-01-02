@@ -54,10 +54,10 @@
 )
 
 // length returns the number of code units.
-length : (text : String) -> Int = @extern("i_p_string_length", pure = #True())
+length : (text : String) -> Int = @extern("i_n_string_length", pure = #True(), plain = #True())
 
 // code_at returns the code of the character at 'index'. An index outside the string stops the program.
-code_at : (text : String, index : Int) -> Int = @extern("i_p_string_code", pure = #True())
+code_at : (text : String, index : Int) -> Int = @extern("i_n_string_code", pure = #True(), plain = #True())
 
 // slice returns up to 'count' characters from the index 'start'. Parts outside the string are left out.
 slice : (text : String, start : Int, count : Int) -> String = @extern("i_p_string_slice", pure = #True())

@@ -54,10 +54,10 @@ from_array : (values : Array[Int]) -> Bytes = @extern("i_p_bytes_of", pure = #Tr
 to_array : (data : Bytes) -> Array[Int] = @extern("i_p_bytes_to_array", pure = #True())
 
 // length returns the number of bytes.
-length : (data : Bytes) -> Int = @extern("i_p_bytes_length", pure = #True())
+length : (data : Bytes) -> Int = @extern("i_n_bytes_length", pure = #True(), plain = #True())
 
 // at returns the byte at 'index'. It stops the program if there is none.
-at : (data : Bytes, index : Int) -> Int = @extern("i_p_bytes_at", pure = #True())
+at : (data : Bytes, index : Int) -> Int = @extern("i_n_bytes_at", pure = #True(), plain = #True())
 
 // slice returns up to 'count' bytes from the index 'start'. Parts outside the sequence are left out, as for arrays.
 slice : (data : Bytes, start : Int, count : Int) -> Bytes = @extern("i_p_bytes_slice", pure = #True())

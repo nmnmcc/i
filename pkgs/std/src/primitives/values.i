@@ -68,89 +68,89 @@
 )
 
 // bit_and returns the bits that are set in both numbers.
-bit_and : (first : Int, second : Int) -> Int = @extern("i_p_bit_and", pure = #True())
+bit_and : (first : Int, second : Int) -> Int = @extern("i_n_bit_and", pure = #True(), plain = #True())
 
 // bit_or returns the bits that are set in either number.
-bit_or : (first : Int, second : Int) -> Int = @extern("i_p_bit_or", pure = #True())
+bit_or : (first : Int, second : Int) -> Int = @extern("i_n_bit_or", pure = #True(), plain = #True())
 
 // bit_xor returns the bits that are set in exactly one of the numbers.
-bit_xor : (first : Int, second : Int) -> Int = @extern("i_p_bit_xor", pure = #True())
+bit_xor : (first : Int, second : Int) -> Int = @extern("i_n_bit_xor", pure = #True(), plain = #True())
 
 // bit_not returns the bits of 'value', each inverted.
-bit_not : (value : Int) -> Int = @extern("i_p_bit_not", pure = #True())
+bit_not : (value : Int) -> Int = @extern("i_n_bit_not", pure = #True(), plain = #True())
 
 // shift_left returns the bits moved to the left by 'places' places, from 0 to 63.
-shift_left : (value : Int, places : Int) -> Int = @extern("i_p_shift_left", pure = #True())
+shift_left : (value : Int, places : Int) -> Int = @extern("i_n_shift_left", pure = #True(), plain = #True())
 
 // shift_right returns the bits moved to the right by 'places' places, from 0 to 63, with zeros from the left.
-shift_right : (value : Int, places : Int) -> Int = @extern("i_p_shift_right", pure = #True())
+shift_right : (value : Int, places : Int) -> Int = @extern("i_n_shift_right", pure = #True(), plain = #True())
 
 // wrapping_add returns the low 64 bits of the sum.
-wrapping_add : (first : Int, second : Int) -> Int = @extern("i_p_wrapping_add", pure = #True())
+wrapping_add : (first : Int, second : Int) -> Int = @extern("i_n_wrapping_add", pure = #True(), plain = #True())
 
 // wrapping_multiply returns the low 64 bits of the product.
-wrapping_multiply : (first : Int, second : Int) -> Int = @extern("i_p_wrapping_multiply", pure = #True())
+wrapping_multiply : (first : Int, second : Int) -> Int = @extern("i_n_wrapping_multiply", pure = #True(), plain = #True())
 
 // to_float returns the Float that is nearest to 'value'.
-to_float : (value : Int) -> Float = @extern("i_p_to_float", pure = #True())
+to_float : (value : Int) -> Float = @extern("i_n_to_float", pure = #True(), plain = #True())
 
 // truncate returns the integer part of 'value', rounded toward zero. A value that is not in the range of Int stops the
 // program.
-truncate : (value : Float) -> Int = @extern("i_p_truncate", pure = #True())
+truncate : (value : Float) -> Int = @extern("i_n_truncate", pure = #True(), plain = #True())
 
 // float_bits returns the bits that a Float consists of, as an integer.
-float_bits : (value : Float) -> Int = @extern("i_p_float_bits", pure = #True())
+float_bits : (value : Float) -> Int = @extern("i_n_float_bits", pure = #True(), plain = #True())
 
 // float_from_bits returns the Float that consists of these bits.
-float_from_bits : (bits : Int) -> Float = @extern("i_p_from_bits", pure = #True())
+float_from_bits : (bits : Int) -> Float = @extern("i_n_from_bits", pure = #True(), plain = #True())
 
 // floor returns the greatest whole number that is not above 'value'.
-floor : (value : Float) -> Float = @extern("i_p_floor", pure = #True())
+floor : (value : Float) -> Float = @extern("i_n_floor", pure = #True(), plain = #True())
 
 // ceil returns the least whole number that is not below 'value'.
-ceil : (value : Float) -> Float = @extern("i_p_ceil", pure = #True())
+ceil : (value : Float) -> Float = @extern("i_n_ceil", pure = #True(), plain = #True())
 
 // round_even returns the nearest whole number. A value halfway between two goes to the even one.
-round_even : (value : Float) -> Float = @extern("i_p_round", pure = #True())
+round_even : (value : Float) -> Float = @extern("i_n_round", pure = #True(), plain = #True())
 
 // sqrt returns the square root, or what is not a number for a negative number.
-sqrt : (value : Float) -> Float = @extern("i_p_sqrt", pure = #True())
+sqrt : (value : Float) -> Float = @extern("i_n_sqrt", pure = #True(), plain = #True())
 
 // exp returns 'e' to the power of 'value'.
-exp : (value : Float) -> Float = @extern("i_p_exp", pure = #True())
+exp : (value : Float) -> Float = @extern("i_n_exp", pure = #True(), plain = #True())
 
 // log returns the natural logarithm.
-log : (value : Float) -> Float = @extern("i_p_log", pure = #True())
+log : (value : Float) -> Float = @extern("i_n_log", pure = #True(), plain = #True())
 
 // log2 returns the logarithm to base 2.
-log2 : (value : Float) -> Float = @extern("i_p_log2", pure = #True())
+log2 : (value : Float) -> Float = @extern("i_n_log2", pure = #True(), plain = #True())
 
 // log10 returns the logarithm to base 10.
-log10 : (value : Float) -> Float = @extern("i_p_log10", pure = #True())
+log10 : (value : Float) -> Float = @extern("i_n_log10", pure = #True(), plain = #True())
 
 // sin returns the sine of an angle in radians.
-sin : (value : Float) -> Float = @extern("i_p_sin", pure = #True())
+sin : (value : Float) -> Float = @extern("i_n_sin", pure = #True(), plain = #True())
 
 // cos returns the cosine of an angle in radians.
-cos : (value : Float) -> Float = @extern("i_p_cos", pure = #True())
+cos : (value : Float) -> Float = @extern("i_n_cos", pure = #True(), plain = #True())
 
 // tan returns the tangent of an angle in radians.
-tan : (value : Float) -> Float = @extern("i_p_tan", pure = #True())
+tan : (value : Float) -> Float = @extern("i_n_tan", pure = #True(), plain = #True())
 
 // asin returns the angle in radians whose sine is 'value'.
-asin : (value : Float) -> Float = @extern("i_p_asin", pure = #True())
+asin : (value : Float) -> Float = @extern("i_n_asin", pure = #True(), plain = #True())
 
 // acos returns the angle in radians whose cosine is 'value'.
-acos : (value : Float) -> Float = @extern("i_p_acos", pure = #True())
+acos : (value : Float) -> Float = @extern("i_n_acos", pure = #True(), plain = #True())
 
 // atan returns the angle in radians whose tangent is 'value'.
-atan : (value : Float) -> Float = @extern("i_p_atan", pure = #True())
+atan : (value : Float) -> Float = @extern("i_n_atan", pure = #True(), plain = #True())
 
 // pow returns 'base' to the power of 'exponent'.
-pow : (base : Float, exponent : Float) -> Float = @extern("i_p_pow_float", pure = #True())
+pow : (base : Float, exponent : Float) -> Float = @extern("i_n_pow_float", pure = #True(), plain = #True())
 
 // atan2 returns the angle in radians from the positive x axis to the point ('x', 'y').
-atan2 : (y : Float, x : Float) -> Float = @extern("i_p_atan2", pure = #True())
+atan2 : (y : Float, x : Float) -> Float = @extern("i_n_atan2", pure = #True(), plain = #True())
 
 // float_text returns the shortest text that 'parse_float' reads back as 'value', as 'show' writes it.
 float_text : (value : Float) -> String = @extern("i_p_show", pure = #True())
@@ -164,10 +164,10 @@ float_fixed : (value : Float, places : Int) -> String = @extern("i_p_float_fixed
 parse_float : (text : String) -> Array[Float] = @extern("i_p_parse_float", pure = #True())
 
 // string_length returns the number of code units.
-string_length : (text : String) -> Int = @extern("i_p_string_length", pure = #True())
+string_length : (text : String) -> Int = @extern("i_n_string_length", pure = #True(), plain = #True())
 
 // string_code returns the code unit at 'index', which counts from 0.
-string_code : (text : String, index : Int) -> Int = @extern("i_p_string_code", pure = #True())
+string_code : (text : String, index : Int) -> Int = @extern("i_n_string_code", pure = #True(), plain = #True())
 
 // string_slice returns up to 'count' code units from the index 'start'. Parts outside the text are left out.
 string_slice : (text : String, start : Int, count : Int) -> String = @extern("i_p_string_slice", pure = #True())
@@ -198,10 +198,10 @@ unicode_lower : (code : Int) -> Int = @extern("i_p_unicode_lower", pure = #True(
 unicode_category : (code : Int) -> Int = @extern("i_p_unicode_category", pure = #True())
 
 // bytes_length returns the number of bytes.
-bytes_length : (data : ByteSequence) -> Int = @extern("i_p_bytes_length", pure = #True())
+bytes_length : (data : ByteSequence) -> Int = @extern("i_n_bytes_length", pure = #True(), plain = #True())
 
 // bytes_at returns the byte at 'index', which counts from 0.
-bytes_at : (data : ByteSequence, index : Int) -> Int = @extern("i_p_bytes_at", pure = #True())
+bytes_at : (data : ByteSequence, index : Int) -> Int = @extern("i_n_bytes_at", pure = #True(), plain = #True())
 
 // bytes_slice returns up to 'count' bytes from the index 'start'. Parts outside the sequence are left out.
 bytes_slice : (data : ByteSequence, start : Int, count : Int) -> ByteSequence =
@@ -217,10 +217,10 @@ bytes_join : (parts : Array[ByteSequence]) -> ByteSequence = @extern("i_p_bytes_
 bytes_find : (data : ByteSequence, part : ByteSequence, from : Int) -> Int = @extern("i_p_bytes_find", pure = #True())
 
 // array_length returns the number of elements.
-array_length : [A](items : Array[A]) -> Int = @extern("i_p_array_length", pure = #True())
+array_length : [A](items : Array[A]) -> Int = @extern("i_n_array_length", pure = #True(), plain = #True())
 
 // array_at returns the element at 'index', which counts from 0.
-array_at : [A](items : Array[A], index : Int) -> A = @extern("i_p_array_at", pure = #True())
+array_at : [A](items : Array[A], index : Int) -> A = @extern("i_n_array_at", pure = #True(), plain = #True())
 
 // array_slice returns up to 'count' elements from the index 'start'. Parts outside the array are left out.
 array_slice : [A](items : Array[A], start : Int, count : Int) -> Array[A] = @extern("i_p_array_slice", pure = #True())
@@ -245,10 +245,10 @@ set_values : [A]((..A)) -> Array[A] = @extern("i_p_set_values", pure = #True())
 show : [A](value : A) -> String = @extern("i_p_show", pure = #True())
 
 // order returns -1, 0, or 1, as 'first' orders before, equal to, or after 'second'. Both are data.
-order : (Data, Data) -> Int = @extern("i_p_order", pure = #True())
+order : (Data, Data) -> Int = @extern("i_n_order", pure = #True(), plain = #True())
 
 // hash returns a number that equal values share. The value is data.
-hash : (Data) -> Int = @extern("i_p_hash", pure = #True())
+hash : (Data) -> Int = @extern("i_n_hash", pure = #True(), plain = #True())
 
 // bound returns a function that keeps the services of its caller.
 bound : [A, B, N]((A) <- (..N) -> B) <- (..N) -> (A) -> B = @extern("i_p_bound", pure = #True())

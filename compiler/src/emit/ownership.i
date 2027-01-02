@@ -4,7 +4,7 @@
 // there, and the last use of a slot can have its reference.
 
 (
-	(#Arm, #Arms, #Assign, #Borrowed, #Boxed, #Choose, #Field, #Jump, #Leave, #Look, #Return, #Set, #Slot, #Take, #Test, #Use, Step, Value, change, owner, pieces, root) = compiler/emit/code,
+	(#Arm, #Arms, #Assign, #Borrowed, #Boxed, #Choose, #Field, #Jump, #Leave, #Look, #Raw, #Return, #Set, #Slot, #Take, #Test, #Use, Step, Value, change, owner, pieces, root) = compiler/emit/code,
 	(flags) = compiler/emit/slots,
 	(table) = compiler/tables,
 )
@@ -91,6 +91,7 @@ settle = (steps : Array[Step], slots : Int) -> Array[Step] {
 			|> (x : #Set | #Assign) {
 				x.target
 				|> (#Slot(index = i)) { live.clear(i) }
+				 & (_ : #Raw) { () }
 				 & (place) { note(place) }
 			}
 			 & (x : #Test | #Take) { options.each(missed.find(x.miss), join) }

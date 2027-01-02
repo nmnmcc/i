@@ -108,9 +108,9 @@ with TemporaryDirectory() as temporary:
     assert "i_p_array_set(i_field(i_move(&v[0])," in function("replaced")[1]
     assert "i_get(" in function("variable")[1]
     assert "i_required(" in function("scale")[1]
-    assert "i_use_float(" in function("floats")[1]
+    assert re.search(r"=x\d+\*x\d+;", function("floats")[1])
     assert "i_p_multiply" not in function("floats")[1]
-    assert "i_keep(" not in function("looks")[1] and "i_r_array_at(a0," in function("looks")[1]
+    assert "i_keep(" not in function("looks")[1] and "i_n_array_at(a0," in function("looks")[1]
     assert "i_take(" not in function("digits")[1]
 
     assert "i_shape(" not in code and "i_shapes[]=" in code
@@ -298,6 +298,6 @@ main = () {
     failure = subprocess.run([root / "sites"], cwd=root, env={**os.environ, "I_LEAKS": "1"},
                              capture_output=True, text=True, timeout=30)
     assert failure.returncode == 134 and failure.stderr.startswith("Unhandled error: 8\n"), failure
-    assert re.findall(r"sites.i\((\d+),", failure.stderr) == ["1", "2", "4", "3"], failure.stderr
+    assert re.findall(r"sites.i\((\d+),", failure.stderr) == ["1", "2", "4", "4", "3"], failure.stderr
     assert failure.stderr.endswith("leaks: 0\n"), failure.stderr
 print("Static calls, record layouts, numeric operations, service slots and linked libraries passed")

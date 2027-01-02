@@ -6,8 +6,8 @@
 
 (
 	(#Bindings) = compiler/bindings,
-	(Value, member) = compiler/emit/code,
-	(#Fields, #Frame, #Generator, #Target, Expression, fields) = compiler/emit/storage,
+	(Result, member) = compiler/emit/code,
+	(#Fields, #Frame, #Generator, #Target, Expression, fields, whole) = compiler/emit/storage,
 	(#Fault) = compiler/faults,
 	(#Modules) = compiler/modules,
 	(#Node) = compiler/syntax,
@@ -61,14 +61,14 @@ flatten = (keys : #Node) <- (_ : #Bindings, _ : #Typing, _ : #Fail[#Fault]) -> #
 }
 
 // evaluate writes the arguments once and moves or borrows their fields.
-evaluate = (expression : Expression, f : #Frame, keys : #Node, args : #Arguments) <- (_ : #Generator, _ : #Bindings, _ : #Typing, _ : #Modules, _ : #Fail[#Fault]) -> Array[Value] {
+evaluate = (expression : Expression, f : #Frame, keys : #Node, args : #Arguments) <- (_ : #Generator, _ : #Bindings, _ : #Typing, _ : #Modules, _ : #Fail[#Fault]) -> Array[Result] {
 	values = arrays.map(keys.parts, (item) { expression(f, item, #False()) })
 	args.origins
 	|> (#None()) { values }
 	 & (#Some(origins)) {
 		arrays.map(origins, (origin) {
 			value = arrays.at(values, origin.index)
-			@if(origin.field < 0, value, member(value, origin.field))
+			@if(origin.field < 0, value, member(whole(f, value), origin.field))
 		})
 	 }
 }

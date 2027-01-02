@@ -16,7 +16,7 @@
 	compiler/parameters,
 	(#Node, part) = compiler/syntax,
 	(cell) = compiler/tables,
-	(arrow, atom, combine, constructor, describe, expand, key, keys, named, unknown) = compiler/types,
+	(arrow, atom, combine, constructor, describe, expand, key, keys, named, signatures, unknown) = compiler/types,
 	(without) = compiler/types/normalize,
 	(#Context, #Typing, Infer, add, foundation, inner, known, none, position_names, save, unused) = compiler/typing,
 )
@@ -36,18 +36,6 @@ result = (fn : #Node, c : #Context) <- (_ : #Bindings, _ : #Fail[#Fault]) -> #No
 		arrays.each(fn.needs, (item) { add(c, item) })
 		part(fn, 1)
 	}, unite(result(part(fn, 0), c), result(part(fn, 1), c)))
-}
-
-signatures = (type : #Node) <- (_ : #Bindings, _ : #Fail[#Fault]) -> Array[#Node] {
-	t = expand(type)
-	t.form
-	|> ("both") {
-		a = signatures(part(t, 0))
-		b = signatures(part(t, 1))
-		@if(arrays.is_empty(a) || arrays.is_empty(b), arrays.of(), arrays.append(a, b))
-	}
-	 & ("arrow") { arrays.of(t) }
-	 & (_) { arrays.of() }
 }
 
 missing = (x : #Node, t : #Node) <- (_ : #Bindings, _ : #Fail[#Fault]) -> Never { fail("4.7", x.token.at, "No branch handles " <> describe(t) <> ".") }

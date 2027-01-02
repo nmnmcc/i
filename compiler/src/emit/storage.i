@@ -6,7 +6,7 @@
 
 (
 	(#Bindings) = compiler/bindings,
-	(#Function, #Global, #Set, #Slot, Code, Place, Step, Value) = compiler/emit/code,
+	(#Assign, #Compute, #Function, #Global, #Raw, #Set, #Slot, Code, Kind, Place, Result, Step, Value, give, number) = compiler/emit/code,
 	(#Fault) = compiler/faults,
 	(#Modules) = compiler/modules,
 	(#Selection) = compiler/reachability,
@@ -36,6 +36,10 @@
 	within,
 	missing,
 	temp,
+	store,
+	compute,
+	called,
+	whole,
 )
 
 // A #Buffer collects fragments of one part of a translation unit.
@@ -63,7 +67,8 @@ fields = (keys : #Node) -> #Fields {
 #Shape = (id = Int, index = Int, positions = Int, labels = Array[String], name = String)
 
 // A #Target has an entry for a call through a value and, when possible,
-// an entry that takes up to four statically placed arguments.
+// an entry that takes up to four statically placed arguments. That entry takes arguments of these 'kinds', and its type
+// allows a 'result' of a kind. A 'free' one needs no services, so its callers pass none.
 #Target = (
 	id      = String,
 	any     = String,
@@ -76,6 +81,9 @@ fields = (keys : #Node) -> #Fields {
 	higher  = Bool,
 	native  = String,
 	scalar  = Bool,
+	kinds   = Array[Kind],
+	result  = Kind,
+	free    = Bool,
 )
 
 // A #Variant keeps the closure arguments of a direct call. Only their
@@ -165,7 +173,8 @@ global = (id : Int) <- (g : #Generator) -> Value {
 }
 
 // A #Frame records the steps, locals and captures of a function being written. 'inside' has the functions whose bodies are
-// written as a part of it, because they are called where they stand.
+// written as a part of it, because they are called where they stand. 'result' is the kind of word that the type of the
+// function allows for its result.
 #Frame = (
 	outer     = Option[#Frame],
 	fn        = #Node,
@@ -173,14 +182,15 @@ global = (id : Int) <- (g : #Generator) -> Value {
 	branch    = #Node,
 	callbacks = #Map[Int, #Node],
 	steps     = #State[List[Step]],
-	bindings  = #Table[Int, Value],
-	captures  = #State[List[Value]],
+	bindings  = #Table[Int, Result],
+	captures  = #State[List[Result]],
 	slots     = #State[Int],
+	result    = Kind,
 )
 
 // frame starts the initializer or a nested function.
-frame = (outer : Option[#Frame] = #None(), fn : #Node = none) -> #Frame {
-	#Frame(outer = outer, fn = fn, inside = #Nil(), branch = none, callbacks = maps.empty(), steps = cell(#Nil()), bindings = table(), captures = cell(#Nil()), slots = cell(0))
+frame = (outer : Option[#Frame] = #None(), fn : #Node = none, result : Kind = "value") -> #Frame {
+	#Frame(outer = outer, fn = fn, inside = #Nil(), branch = none, callbacks = maps.empty(), steps = cell(#Nil()), bindings = table(), captures = cell(#Nil()), slots = cell(0), result = result)
 }
 
 // add appends a step to the function.
@@ -207,12 +217,39 @@ reserve = (f : #Frame, count : Int = 1) -> Int {
 missing = "if(i_leaving.why==I_STAYS)i_panic(\"A C function returned no value.\");\n"
 
 // temp stores a result. On failure a common exit drops everything still in the frame.
-temp = (f : #Frame, code : Code, site : String = "", external : Bool = #False()) -> Place {
+temp = (f : #Frame, code : Code, site : String = "", external : Bool = #False(), from : String = @if(external, "?", "")) -> Place {
 	target = #Slot(index = reserve(f))
 	report = @if(external, missing, "") <> @if(site == "", "", "i_trace(" <> site <> ");")
-	add(f, #Set(target = target, code = code, report = report))
+	add(f, #Set(target = target, code = code, report = report, from = from))
 	target
 }
 
+// store puts a result into a place that is empty, or into a variable.
+store = (f : #Frame, target : Place | #Raw, value : Result) -> () {
+	target
+	|> (r : #Raw) { add(f, #Compute(target = r, code = arrays.of(number(value, r.kind)), test = "", report = "")) }
+	 & (place) { add(f, #Assign(target = place, value = give(value))) }
+}
+
+// compute puts a number or a Boolean into a variable of its own. A 'test' is a C function that can fail.
+compute = (f : #Frame, kind : Kind, code : Code, test : String = "", site : String = "") -> Result {
+	target = #Raw(index = reserve(f), kind = kind)
+	add(f, #Compute(target = target, code = code, test = test, report = @if(site == "", "", "i_trace(" <> site <> ");")))
+	target
+}
+
+// called stores the result of a function of i, whose type allows a kind. 'from' is its entry, or "?" if it is not known.
+called = (f : #Frame, code : Code, site : String, from : String = "?", kind : Kind = "value") -> Result {
+	index = reserve(f)
+	target = @if(kind == "value", #Slot(index = index), #Raw(index = index, kind = kind))
+	add(f, #Set(target = target, code = code, report = @if(site == "", "", "i_trace(" <> site <> ");"), from = from))
+	target
+}
+
+// whole makes a value of a result, for code that looks at one.
+whole = (f : #Frame, v : Result) -> Value {
+	v |> (r : #Raw) { temp(f, arrays.of(give(r))) } & (value) { value }
+}
+
 // Expression writes code for an expression. The Boolean indicates a tail position.
-Expression = (#Frame, #Node, Bool) <- (#Generator, #Bindings, #Typing, #Modules, #Fail[#Fault]) -> Value
+Expression = (#Frame, #Node, Bool) <- (#Generator, #Bindings, #Typing, #Modules, #Fail[#Fault]) -> Result

@@ -27,6 +27,7 @@
 	check_alias,
 	expand,
 	structure,
+	signatures,
 	key,
 	extra,
 	base,
@@ -162,6 +163,19 @@ expand = (t : #Node) <- (_ : #Bindings, _ : #Fail[#Fault]) -> #Node {
 structure = (type : #Node) <- (_ : #Bindings, _ : #Fail[#Fault]) -> #Node {
 	t = expand(type)
 	@if(t.form == "named" && constructor(t), definition(t), t)
+}
+
+// signatures lists the function types that the type of a function consists of, or nothing if one part is no function.
+signatures = (type : #Node) <- (_ : #Bindings, _ : #Fail[#Fault]) -> Array[#Node] {
+	t = expand(type)
+	t.form
+	|> ("both") {
+		a = signatures(part(t, 0))
+		b = signatures(part(t, 1))
+		@if(arrays.is_empty(a) || arrays.is_empty(b), arrays.of(), arrays.append(a, b))
+	}
+	 & ("arrow") { arrays.of(t) }
+	 & (_) { arrays.of() }
 }
 
 // key finds a required or optional key. A label takes precedence over the position.

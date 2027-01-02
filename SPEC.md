@@ -950,7 +950,8 @@ acquire : [A, N, M](() <- (..N) -> A, (A) <- (..M, #Fail[Never]) -> ()) <- (..N,
   which nothing waits when it happens MUST also be written to standard error.
 - A task can be cancelled, when another one has failed or its result is not wanted. It then ends as if by a failure that
   no i code can catch: where it waits, and otherwise where a function that can come to call itself, or a loop of the
-  standard library, next calls a function.
+  standard library, next calls a function. An `offer` or a `take` of a queue that is cancelled MUST NOT have offered or
+  taken a value, and one that has done so MUST return.
 - Cancellation MUST NOT end a cleanup (Section 5.5), nor the function given to `uncancellable` of
   `std/concurrency/scopes`. It takes effect when that has returned.
 - A panic of a task ends its scope, or the call that started it, at once, and continues there.
@@ -1040,9 +1041,9 @@ only ASCII letters, digits, `_`, `.`, `+` and `-`, and MUST NOT begin with `-` o
 to find the headers and link options for these libraries. A library applies to the module. For example,
 `@extern("i_pg_open", "libpq", pure = #True())` requests the PostgreSQL client library.
 
-The only optional labeled argument is `pure` (Section 6.4). Its value MUST be the literal call `#True()` or
-`#False()`. The macro accepts no spreads. A macro that produces an external definition uses the same syntax and
-follows the same rules.
+The optional labeled arguments are `pure` (Section 6.4) and `plain` (Section 6.2). Each can occur once, and its value
+MUST be the literal call `#True()` or `#False()`. The macro accepts no spreads. A macro that produces an external
+definition uses the same syntax and follows the same rules.
 
 ### 6.2.  Values
 
@@ -1060,6 +1061,20 @@ once, including when it leaves without a result. It borrows the services for the
 one reference that the caller owns. For instance, `i_keep(n)` above gives a second reference to the same number,
 so the addition can take both. The function MUST preserve the values that another reference can observe.
 In particular it cannot change the items of a shared array or the bytes of a shared `Bytes`.
+
+With `plain = #True()`, numbers and Booleans pass as they are in C. An argument or a result has the C type `int64_t`,
+`double` or `bool` if its type contains only values of `Int`, of `Float` or of `Bool`. Every other argument, including
+one that can be omitted, and every other result is an `I`. The function borrows its arguments for the duration of the
+call, and it receives no services, so its type MUST NOT have needs other than `#Foreign`. A result of type `I` is a
+reference that the caller owns. For example, the following declaration has the definition below it.
+
+```
+hypotenuse : (x : Float, y : Float) -> Float = @extern("example_hypotenuse", pure = #True(), plain = #True())
+```
+
+```c
+double example_hypotenuse(double x, double y) { return hypot(x, y); }
+```
 
 The implementation checks the C prototype when it compiles the accompanying file. The author of the function is
 responsible for the i type of the result and for using each input according to its type.
@@ -1096,7 +1111,9 @@ I example_apply(I fn, I value, Services *services) {
 
 A failure, panic or cancellation leaves the call with a zero result and records the reason in `i_leaving`.
 A C function MUST then release what it owns and return zero as well, unless it handles the reason. Zero is never
-an i value. Returning zero without a reason causes a panic.
+an i value. Returning zero without a reason causes a panic. Zero can be the result of a function that returns
+an `int64_t`, a `double` or a `bool`. The caller of such a function MUST look at the reason itself, and use the result only
+if there is none.
 
 Several tasks can call a C function at the same time, each on a thread of its own, and a task can go on in another thread
 after an i function that C has called returns. A C function MUST therefore protect what its calls share. One that waits

@@ -1,0 +1,16 @@
+(5.0, 5, #True(), 6, -2147483647, (0.5, -0.5))
+(arrays.of(1, 2), arrays.of(1.0, 2.0))
+(#True(), -2147483647, 2147483647, #False(), #True())
+(-9223372036854775808, 9223372036854775807, 0, -6)
+(#False(), #True(), #True(), #True())
+arrays.of("a number", "a number")
+(20, 2, 3.0, -1, 98)
+2305843009213693952
+failed: large
+3 is odd.
+core.to_int: math.nan is not in the range of Int.
+math.shift_left: the number of places must not be negative.
+arrays.at: the index 1 is out of range.
+strings.code_at: the index 0 is out of range.
+The two differ.
+Integer overflow.

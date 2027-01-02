@@ -150,10 +150,14 @@ I i_p_run_option(I others, I body, Services *s) {
     return result;
 }
 
-// Rotate the first option so that a ready first queue cannot starve another ready queue.
+// The first option of a choice is as good as random, so that a ready queue cannot starve another one. Taking turns is not
+// enough: of two tasks that choose alternately, each would always begin with the same option. This is SplitMix64.
 I i_p_rotation(I count, Services *s) {
     static uint64_t turn;
     uint64_t length = (uint64_t) i_to_int(count);
     i_drop(count);
-    return i_int((int64_t) (__atomic_fetch_add(&turn, 1, __ATOMIC_RELAXED) % length));
+    uint64_t x = __atomic_add_fetch(&turn, UINT64_C(0x9E3779B97F4A7C15), __ATOMIC_RELAXED);
+    x = (x ^ x >> 30) * UINT64_C(0xBF58476D1CE4E5B9);
+    x = (x ^ x >> 27) * UINT64_C(0x94D049BB133111EB);
+    return i_int((int64_t) ((x ^ x >> 31) % length));
 }

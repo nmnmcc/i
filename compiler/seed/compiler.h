@@ -166,7 +166,7 @@ struct Node {
     int constructor, global, predicate, point;
     struct Target *target;
     bool invalid, used, reachable, addressed, checking, checked, definitions, generated, row, forward, mentioned,
-        marked, binds, exhaustive;
+        marked, binds, exhaustive, last;
 };
 
 #define part(x, n) ((x)->parts.items[n])

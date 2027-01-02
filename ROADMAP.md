@@ -130,10 +130,10 @@ emitter needs the types inside the bodies. Names are resolved and sources are pa
 
 ### Speed and size
 
-i has to be fast enough, not the fastest. The numbers are medians of at least five runs of release builds on an M5 Pro
-with 15 processors, unless an item names another computer. Those of tasks on several processors come from a virtual
-machine with 16 processors of an EPYC Genoa, where programs that have nothing to do with each other slow each other down
-as well. They have not been measured on the M5 Pro yet.
+Go is the standard: a program should not be slower in i than in Go, least of all with one processor. The numbers are
+medians of at least five runs of release builds on an M5 Pro with 15 processors, unless an item names another computer.
+Those of tasks on several processors come from a virtual machine with 16 processors of an EPYC Genoa, where programs
+that have nothing to do with each other slow each other down as well. They have not been measured on the M5 Pro yet.
 
 - Eight tasks that each compute `fib(33)` take 0.63 s with one processor of the virtual machine, 0.14 s with two, 0.07 s
   with four, and 0.04 to 0.06 s with 16. On the M5 Pro they took 0.28 s with one processor. The runtime on .NET, which
@@ -144,9 +144,20 @@ as well. They have not been measured on the M5 Pro yet.
   take 2.3 times as long as one.
 - Counting for several processors and looking up the processor make the compiler 5% slower than before on the virtual
   machine. Calls, maps and records are not slower.
-- A naive `fib(35)` takes 0.065 s, and 0.019 s in Go. A call passes the services and counts a reference to them.
-- A function that is used as a value takes a reference to each argument, even if it only reads it. So do most C functions.
-  Those that compare values, hash them, or read the length or an element of a sequence borrow their arguments.
+- Compared with Go 1.27.4 on the virtual machine, with one processor each: the best of five runs, in milliseconds. The
+  remaining distance is what the next steps have to remove.
+
+  | | i | Go |
+  |---|---|---|
+  | `fib(40)` | 325 | 530 |
+  | Build a tree of 262,143 nodes, and read it 200 times | 235 | 191 |
+  | Add one to 10,000 integers 2,000 times, with `arrays.map` | 55 | 29 |
+  | Make 100,000 numbers into strings and sort these, 10 times | 500 | 208 |
+  | Add 400,000 keys to a map | 717 | 40 |
+  | Add 400,000 keys to a map and read them | 757 | 48 |
+
+- A function that is used as a value takes a reference to each argument, even if it only reads it. So does a C function,
+  unless it is declared with `plain = #True()`.
 - `arrays.set` copies the array if the same call also uses another part of the record that has the array.
 - The cost of tasks in nanoseconds: `start` starts 10,000 tasks that do nothing and waits for them, `hand over` passes a
   value to another task and back, `share` has five tasks fill a queue that five others empty, and `tree` starts ten tasks
@@ -161,7 +172,6 @@ as well. They have not been measured on the M5 Pro yet.
   Such short tasks gain nothing from more processors. On the virtual machine, the four take 150, 360, 340 and 830 with
   one processor, and 200, 400, 350 and 1,350 with 16.
 
-- Making 100,000 numbers into strings and sorting these takes 26 ms, and 9 ms in Go.
 - A program of one line takes 0.16 s with `i run`, and 0.43 s if nothing of it is in the cache. Its executable has
   138 KB. That of `examples/library`, which includes a web server and SQLite, has 7.9 MB.
 - The first `i check` of a project takes 6 to 10% longer than without the records that make the next ones faster.

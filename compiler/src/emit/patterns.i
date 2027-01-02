@@ -6,11 +6,12 @@
 (
 	(#Bindings, binding) = compiler/bindings,
 	(offset) = compiler/emit/arguments,
-	(#Assign, #Borrowed, #Choose, #Look, #Slot, #Take, #Test, Value, give, member, read) = compiler/emit/code,
+	(#Assign, #Borrowed, #Choose, #Look, #Raw, #Slot, #Take, #Test, Result, Value, give, member, number, read) = compiler/emit/code,
+	compiler/emit/kinds,
 	(literal) = compiler/emit/literals,
 	(test) = compiler/emit/predicates,
 	(plan, service, shape) = compiler/emit/shapes,
-	(#Fields, #Frame, #Generator, Expression, add, fields, global, reserve, temp, within) = compiler/emit/storage,
+	(#Fields, #Frame, #Generator, Expression, add, fields, global, reserve, temp, whole, within) = compiler/emit/storage,
 	(#Fault, fail) = compiler/faults,
 	(#Modules) = compiler/modules,
 	(#Node, part) = compiler/syntax,
@@ -30,20 +31,28 @@ is_global = (id : Int) <- (defs : #Bindings) -> Bool {
 }
 
 // bind records a local value or takes a reference for a global.
-bind = (f : #Frame, id : Int, v : Value) <- (_ : #Bindings, _ : #Generator) -> () {
+bind = (f : #Frame, id : Int, v : Result) <- (_ : #Bindings, _ : #Generator) -> () {
 	@if(is_global(id), {
 		global(id) |> (_ : String) { panic("A constant is not assigned.") } & (place) { add(f, #Assign(target = place, value = give(v))) }
 	}, f.bindings.put(id, v))
 }
 
-services = (f : #Frame, pat : #Node, l : #Fields, subjects : Array[Value], miss : String) <- (_ : #Generator, _ : #Bindings, _ : #Typing, _ : #Fail[#Fault]) -> () {
+// check goes on with the next branch if a value that exists does not have a type.
+check = (f : #Frame, subject : Result, type : #Node, miss : String) <- (_ : #Generator, _ : #Bindings, _ : #Fail[#Fault]) -> () {
+	sure = subject |> (r : #Raw) { kinds.covers(type, r.kind) } & (_) { #False() }
+	@if(sure, (), {
+		v = read(whole(f, subject))
+		add(f, #Test(code = arrays.of(v, "&&!" <> test(type) <> "(", v, ")"), miss = miss))
+	})
+}
+
+services = (f : #Frame, pat : #Node, l : #Fields, subjects : Array[Result], miss : String) <- (_ : #Generator, _ : #Bindings, _ : #Typing, _ : #Fail[#Fault]) -> () {
 	t = inferred(pat)
 	@if(known(t), {
 		_ = arrays.fold(arrays.indexed(pat.parts), 0, (pos : Int, (i, item)) {
 			@if(item.rest != "single", pos, {
 				options.each(key(t, pos, item.label), (type) {
-					v = read(arrays.at(subjects, offset(l, i)))
-					add(f, #Test(code = arrays.of(v, "&&!" <> test(type) <> "(", v, ")"), miss = miss))
+					check(f, arrays.at(subjects, offset(l, i)), type, miss)
 				})
 				@if(item.label == "", pos + 1, pos)
 			})
@@ -63,7 +72,7 @@ services = (f : #Frame, pat : #Node, l : #Fields, subjects : Array[Value], miss 
 
 // items visits the written pattern in source order. An omitted optional
 // argument still has its own slot, filled only when the default runs.
-items = (expression : Expression, f : #Frame, pat : #Node, l : #Fields, subjects : Array[Value], miss : String, certain : Bool) <- (_ : #Generator, _ : #Bindings, _ : #Typing, _ : #Modules, _ : #Fail[#Fault]) -> () {
+items = (expression : Expression, f : #Frame, pat : #Node, l : #Fields, subjects : Array[Result], miss : String, certain : Bool) <- (_ : #Generator, _ : #Bindings, _ : #Typing, _ : #Modules, _ : #Fail[#Fault]) -> () {
 	arrays.each_indexed(pat.parts, (i, item) {
 		@if(item.rest == "others", (), {
 			match(expression, f, item, arrays.at(subjects, offset(l, i)), miss, position_names(item), certain)
@@ -73,7 +82,7 @@ items = (expression : Expression, f : #Frame, pat : #Node, l : #Fields, subjects
 	arrays.each_indexed(pat.parts, (i, item) {
 		options.each(item.fallback, (fallback) {
 			arrays.at(subjects, offset(l, i))
-			|> (_ : String) { () }
+			|> (_ : String | #Raw) { () }
 			 & (target) {
 				steps = within(f, () { add(f, #Assign(target = target, value = give(expression(f, fallback, #False())))) })
 				add(f, #Choose(test = arrays.of("!", read(target)), yes = steps, no = #None()))
@@ -111,25 +120,36 @@ take = (f : #Frame, pat : #Node, l : #Fields, start : Int, value : Value, names 
 
 // match tests a borrowed subject and binds its names. A proof of exhaustiveness
 // removes the final literal, constructor or annotation test.
-match = (expression : Expression, f : #Frame, pat : #Node, subject : Value, miss : String, names : Array[String], certain : Bool) <- (_ : #Generator, _ : #Bindings, _ : #Typing, _ : #Modules, _ : #Fail[#Fault]) -> () {
+match = (expression : Expression, f : #Frame, pat : #Node, subject : Result, miss : String, names : Array[String], certain : Bool) <- (_ : #Generator, _ : #Bindings, _ : #Typing, _ : #Modules, _ : #Fail[#Fault]) -> () {
 	pat.form
 	|> (_ ? pat.rest == "others") { () }
+	 & ("literal" ? certain) { () }
 	 & ("literal") {
-		@if(certain, (), add(f, #Test(code = arrays.of("!i_matches(", read(subject), "," <> literal(pat) <> ")"), miss = miss)))
+		code = subject
+			|> (r : #Raw ? pat.token.kind == r.kind) { arrays.of(number(r, r.kind), "!=", number(literal(pat), r.kind)) }
+			 & (_) { arrays.of("!i_matches(", read(whole(f, subject)), "," <> literal(pat) <> ")") }
+		add(f, #Test(code = code, miss = miss))
 	 }
 	 & ("var") {
 		@if(certain, (), options.each(pat.annotation, (type) {
-			check = test(type)
-			v = read(subject)
-			code = @if(pat.rest == "single", arrays.of(v, "&&!" <> check <> "(", v, ")"), arrays.of(v, "&&!i_every(", v, "," <> check <> ")"))
-			add(f, #Test(code = code, miss = miss))
+			@if(pat.rest == "single", check(f, subject, type, miss), {
+				v = read(whole(f, subject))
+				add(f, #Test(code = arrays.of(v, "&&!i_every(", v, "," <> test(type) <> ")"), miss = miss))
+			})
 		}))
 		@if(strings.starts_with(pat.name, "_") || { is_global(pat.id) && options.is_some(pat.fallback) }, (), bind(f, pat.id, subject))
 	 }
 	 & ("keys") {
 		l = fields(pat)
-		start = reserve(f, arrays.length(l.items))
-		items(expression, f, pat, l, take(f, pat, l, start, subject, names, miss, certain), miss, certain)
+		truth = @if(pat.binding == 0, 0, binding(pat.binding).constructor)
+		subject
+		|> (r : #Raw ? r.kind == "bool" && { truth == 1 || truth == 2 }) {
+			@if(certain, (), add(f, #Test(code = arrays.of(@if(truth == 1, "!", ""), number(r, "bool")), miss = miss)))
+		}
+		 & (_) {
+			start = reserve(f, arrays.length(l.items))
+			items(expression, f, pat, l, take(f, pat, l, start, whole(f, subject), names, miss, certain), miss, certain)
+		 }
 	 }
 	 & (_) { fail("4.8", pat.token.at, "Unsupported pattern.") }
 }
