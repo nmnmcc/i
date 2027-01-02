@@ -164,7 +164,7 @@ ssize_t i_tcp_read(Tcp *tcp, void *bytes, size_t n) {
     return result > 0 ? result : again(tcp->tls, result, &tcp->read_event);
 }
 
-ssize_t i_tcp_write(Tcp *tcp, const void *bytes, size_t n) {
+ssize_t i_tcp_write(Tcp *tcp, void *bytes, size_t n) {
     tcp->write_event = POLLOUT;
     if (!tcp->tls) return send(tcp->fd, bytes, n, 0);
     ERR_clear_error();

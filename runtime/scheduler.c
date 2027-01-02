@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-i-runtime-exception
 // See RUNTIME-EXCEPTION for the additional permission for your programs.
+#include "events.h"
 #include "tasks.h"
 #include <errno.h>
 #include <fcntl.h>
@@ -307,7 +308,7 @@ static void pause_world(World *world) {
         return;
     }
     for (Task *t = waiting; t; t = t->next) {
-        if (t->world != world || t->fds) continue;
+        if (t->world != world || t->outside) continue;
         t->deadlock = true;
         i_wake(t);
         break;
@@ -376,6 +377,11 @@ static int signal_pipe(void) {
         return -1;
     }
     fcntl(pair[0], F_SETFL, O_NONBLOCK);
+    if (!i_events_watch(pair[0], POLLIN, 0)) {
+        close(pair[0]);
+        close(pair[1]);
+        return -1;
+    }
     signal_output = pair[1];
     signal_input = pair[0];
     return signal_input;
@@ -419,7 +425,6 @@ void i_wake(Task *task) {
     if (task->running || task->finished) return;
     if (task->timer) remove_timer(task->clock ? &task->world->timers : &timers, task);
     I_STORE(watching, watching - task->count);
-    task->poll = 0;
     if (task->internal) task->world->active++;
     task->internal = false;
     *task->previous = task->next;
@@ -461,7 +466,6 @@ bool i_continue(void) {
 
 // ---- Processors ----
 
-static uint64_t polls;        // how many times the scheduler has waited for the system
 static bool polling;          // whether a processor does so now
 static int64_t until;         // when it stops if nothing happens
 static int sleeping, serving; // how many processors have no work, and how many tasks run
@@ -642,7 +646,7 @@ static bool park(bool internal, int64_t wake) {
         if (task->world) add_timer(&task->world->timers, task, wake);
     } else if (wake >= 0)
         add_timer(&timers, task, wake);
-    if (polling && until && (task->count || (!task->clock && wake >= 0 && wake < until))) interrupt_poll();
+    if (polling && until && !task->clock && wake >= 0 && wake < until) interrupt_poll();
     task->internal = internal && task->world;
     pass_turn(task);
     if (task->internal) pause_world(task->world);
@@ -671,17 +675,84 @@ I i_delay(int64_t ms, Cell *clock) {
     return ok ? i_unit : 0;
 }
 
-// A blocked call keeps its own descriptors on its stack until it resumes.
-// The scheduler waits for all of them at once, together with the nearest timer.
+// What a blocked call waits for. It is on the stack of its task, and in the list of its descriptor until the call goes on.
+typedef struct Interest {
+    Task *task;
+    struct pollfd *poll;
+    struct Interest *next, **previous;
+} Interest;
+
+// Each descriptor by its number. An event with another serial number is from before the descriptor was watched last, and may
+// be about a file that had the same number.
+typedef struct {
+    Interest *first;
+    uint32_t serial;
+} Descriptor;
+
+static Descriptor *descriptors;
+static int room;
+
+// Asks the system for everything that tasks still wait for on a descriptor.
+static bool attend(int fd) {
+    short events = 0;
+    for (Interest *i = descriptors[fd].first; i; i = i->next)
+        if (!i->poll->revents) events |= i->poll->events;
+    return !events || i_events_watch(fd, events, ++descriptors[fd].serial);
+}
+
+static void take_interest(Interest *own) {
+    int fd = own->poll->fd;
+    if (fd >= room) {
+        int larger = fd < 32 ? 64 : 2 * fd;
+        descriptors = realloc(descriptors, (size_t) larger * sizeof *descriptors);
+        if (!descriptors) abort();
+        memset(descriptors + room, 0, (size_t) (larger - room) * sizeof *descriptors);
+        room = larger;
+        for (int i = 0; i < room; i++)
+            if (descriptors[i].first) descriptors[i].first->previous = &descriptors[i].first;
+    }
+    own->next = descriptors[fd].first;
+    own->previous = &descriptors[fd].first;
+    if (own->next) own->next->previous = &own->next;
+    descriptors[fd].first = own;
+}
+
+static void lose_interest(Interest *own) {
+    *own->previous = own->next;
+    if (own->next) own->next->previous = own->previous;
+}
+
+// For what the system cannot watch, such as a file, or if it has no descriptor left for the list.
+static bool look_repeatedly(struct pollfd *fds, nfds_t count, int64_t end, bool idle) {
+    while (!poll(fds, count, 0)) {
+        int64_t now = i_ticks();
+        if (end >= 0 && now >= end) break;
+        if (!park(idle, end >= 0 && end < now + 10 ? end : now + 10)) return false;
+    }
+    return i_continue();
+}
+
 static bool watch(struct pollfd *fds, nfds_t count, int timeout, bool idle) {
     I_LOCKED;
     Task *task = i_current;
-    for (nfds_t i = 0; i < count; i++) fds[i].revents = 0;
-    task->fds = fds;
-    task->count = count;
-    bool done = park(idle, timeout < 0 ? -1 : i_ticks() + timeout);
-    task->fds = NULL;
+    int64_t end = timeout < 0 ? -1 : i_ticks() + timeout;
+    Interest own[count + 1];
+    nfds_t taken = 0;
+    bool watched = true;
+    for (nfds_t i = 0; i < count; i++) {
+        fds[i].revents = 0;
+        if (fds[i].fd < 0) continue;
+        own[taken] = (Interest) {.task = task, .poll = &fds[i]};
+        take_interest(&own[taken++]);
+        watched = watched && attend(fds[i].fd);
+    }
+    task->outside = fds;
+    task->count = watched ? taken : 0;
+    bool done = watched && park(idle, end);
     task->count = 0;
+    while (taken) lose_interest(&own[--taken]);
+    if (!watched) done = look_repeatedly(fds, count, end, idle);
+    task->outside = false;
     return done;
 }
 
@@ -691,71 +762,60 @@ bool i_poll(struct pollfd *fds, nfds_t count, int timeout) { return watch(fds, c
 // not hold back a virtual clock between two requests.
 bool i_idle(struct pollfd *fd, int timeout) { return watch(fd, 1, timeout, true); }
 
-// The processor gives up the lock while it waits. Meanwhile, tasks can wake others that wait for a descriptor, and these
-// can end. So afterwards, only the tasks that still have the number of this call are looked at.
+static void happen(Event event) {
+    if (event.fd == signal_input) {
+        char bytes[64];
+        while (read(signal_input, bytes, sizeof bytes) == sizeof bytes) {
+        }
+        i_events_watch(signal_input, POLLIN, 0);
+        return;
+    }
+    Descriptor *d = &descriptors[event.fd];
+    if (d->serial != event.serial) return;
+    for (Interest *i = d->first; i; i = i->next) {
+        if (i->poll->revents) continue;
+        i->poll->revents = event.events & (short) (i->poll->events | POLLERR | POLLHUP);
+        if (i->poll->revents) i_wake(i->task);
+    }
+    attend(event.fd);
+}
+
+static unsigned looked; // at which tick
+static int passed;      // how many tasks have got a processor since
+
+// The processor gives up the lock while it waits.
 static void events(int64_t remaining) {
-    int wake = ready ? -1 : signal_pipe();
-    if (interrupted) return;
-    struct pollfd local[32];
-    nfds_t count = watching + (wake >= 0);
-    struct pollfd *fds = count <= 32 ? local : malloc(count * sizeof *fds);
-    if (!fds) abort();
-    nfds_t n = 0;
     int timeout = remaining > INT32_MAX ? INT32_MAX : (int) remaining;
     if (ready)
         timeout = 0;
-    else if (wake < 0 && timeout > 50)
+    else if (signal_pipe() < 0 && timeout > 50)
         timeout = 50; // Check signals even when the process has run out of descriptors.
-    uint64_t number = ++polls;
-    for (Task *t = waiting; n < watching; t = t->next) {
-        if (!t->count) continue;
-        t->poll = number;
-        t->place = n;
-        for (nfds_t i = 0; i < t->count; i++) fds[n++] = t->fds[i];
-    }
-    if (wake >= 0) fds[n++] = (struct pollfd) {.fd = wake, .events = POLLIN};
+    if (interrupted) return;
     if (timeout) i_trim_stacks();
-    int64_t end = !timeout ? 0 : timeout < 0 ? INT64_MAX : i_ticks() + timeout;
-    I_STORE(until, end);
+    I_STORE(until, !timeout ? 0 : i_ticks() + timeout);
     int held = 0;
     if (timeout) {
         I_STORE(polling, true);
         __atomic_fetch_sub(&busy, 1, __ATOMIC_RELEASE);
         held = i_let_go();
     }
-    int result = poll(fds, n, timeout);
+    Event found[128];
+    int count = i_events_wait(found, 128, timeout);
     int error = errno;
     if (timeout) {
-        if (limit > 1) {
-            wait_for_lock();
-        }
+        if (limit > 1) wait_for_lock();
         i_here()->processor->held = held;
         __atomic_fetch_add(&busy, 1, __ATOMIC_RELAXED);
         I_STORE(polling, false);
         waking = false;
     }
-    if (result < 0 && error != EINTR) {
-        fprintf(stderr, "i: poll: %s\n", strerror(error));
+    if (count < 0 && error != EINTR) {
+        fprintf(stderr, "i: The system cannot wait: %s\n", strerror(error));
         abort();
     }
-    if (result > 0) {
-        if (wake >= 0 && (fds[n - 1].revents & POLLIN)) {
-            char bytes[64];
-            ssize_t received = read(wake, bytes, sizeof bytes);
-            (void) received;
-        }
-        for (Task *t = waiting, *next; t; t = next) {
-            next = t->next;
-            if (t->poll != number) continue;
-            bool awake = false;
-            for (nfds_t i = 0; i < t->count; i++) {
-                t->fds[i].revents = fds[t->place + i].revents;
-                if (t->fds[i].revents) awake = true;
-            }
-            if (awake) i_wake(t);
-        }
-    }
-    if (fds != local) free(fds);
+    for (int i = 0; i < count; i++) happen(found[i]);
+    looked = ticks;
+    passed = 0;
 }
 
 static int64_t expire(void) {
@@ -806,7 +866,8 @@ static void work_on(void *argument) {
     while (!ended) {
         if (atomic_exchange(&interrupted, 0)) i_cancel(root);
         int64_t remaining = expire();
-        if (!polling && watching && ready) events(0);
+        // While tasks are ready, look at the system only now and then.
+        if (!polling && watching && ready && (looked != ticks || ++passed == 64)) events(0);
         bool rest = (resting && resting-- && working() > 1) || working() > limit;
         if (ready && !rest) {
             Task *next = ready;
@@ -884,6 +945,10 @@ I i_main_task(I (*start)(void)) {
         close(signal_input);
         signal_output = signal_input = -1;
     }
+    i_events_close();
+    free(descriptors);
+    descriptors = NULL;
+    room = 0;
     root = NULL;
     free(timers.items);
     timers = (Timers) {0};

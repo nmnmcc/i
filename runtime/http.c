@@ -71,6 +71,7 @@ void http_begin(Stream *s) {
     s->connection->deadline = 0;
     if (is_server(s->connection)) {
         s->started = true;
+        s->started_at = i_ticks();
         i_start_task(&s->task, response, s);
     }
     signal_stream(s);
@@ -154,7 +155,7 @@ bool http_flush(Stream *s, bool all) {
     Connection *c = s->connection;
     notify_io(c);
     while (!s->broken && !c->disconnected &&
-           (s->sending || length(&c->output) > (all ? 0 : 256 * 1024) || (all && c->writing))) {
+           (s->sending || unsent(c) > (all ? 0 : 256 * 1024) || (all && c->writing))) {
         if (!wait_for(s)) return false;
     }
     return !s->broken && !c->disconnected;
@@ -295,13 +296,14 @@ static bool send_body(Stream *s, I payload) {
     return !b->length || http_write(s, b->bytes, (size_t) b->length, true, 0);
 }
 
+// A body that is known leaves together with the headers.
 static bool begin_reply(Stream *s, I fields, int64_t size) {
     Connection *c = s->connection;
     bool ok = c->session ? http2_answer(s, fields, size != 0) : http1_answer(s, fields, size);
     if (!ok) return false;
     c->writing = true;
     s->last_write = i_ticks();
-    return http_flush(s, true);
+    return size > 0 || http_flush(s, true);
 }
 
 static bool plain(Stream *s, int status, const char *text) {
@@ -419,24 +421,32 @@ static bool incoming(Connection *c) {
 
 static bool again(void) { return errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR; }
 
+// Other processors can have the lock while the system copies the bytes, which takes longer than all else here.
+static ssize_t transfer(Connection *c, ssize_t (*call)(Tcp *, void *, size_t), void *bytes, size_t size) {
+    int held = i_let_go();
+    ssize_t n = call(&c->tcp, bytes, size);
+    int error = errno;
+    i_take_back(held);
+    errno = error;
+    return n;
+}
+
 static bool drain(Connection *c) {
     if (c->session && !http2_output(c)) return false;
     c->writing = false;
-    Wire *out = &c->output;
-    while (length(out)) {
-        // A TLS retry must send exactly the bytes of the previous attempt,
-        // even if a handler has appended more in the meantime.
-        size_t count = c->retry ? c->retry : length(out);
-        if (count > 65536) count = 65536;
-        ssize_t sent = i_tcp_write(&c->tcp, data(out), count);
-        if (sent < 0 && again()) {
-            c->retry = count;
-            break;
+    while (unsent(c)) {
+        Wire *out = &c->leaving;
+        if (!length(out)) {
+            Wire empty = *out;
+            *out = c->output;
+            c->output = empty;
         }
+        // After a TLS retry, this sends exactly the bytes of the previous attempt, because nothing is added to them.
+        ssize_t sent = transfer(c, i_tcp_write, data(out), length(out) > 65536 ? 65536 : length(out));
+        if (sent < 0 && again()) break;
         if (sent <= 0) return false;
-        c->retry = 0;
         skip(out, (size_t) sent);
-        if (!length(out) && c->session && !http2_output(c)) return false;
+        if (!unsent(c) && c->session && !http2_output(c)) return false;
     }
     return true;
 }
@@ -448,7 +458,7 @@ static int timeout(Connection *c) {
             if (!s->started || s->ended || (!s->websocket && !s->events)) continue;
             int64_t left = c->server->quiet - (time - s->last_write);
             if (left <= 0) {
-                if (!length(&c->output)) {
+                if (!unsent(c)) {
                     if (s->websocket)
                         ws_ping(s);
                     else if (!s->sending) {
@@ -466,28 +476,42 @@ static int timeout(Connection *c) {
     return ms <= 0 ? 0 : ms >= INT_MAX ? -1 : (int) ms;
 }
 
+enum { PATIENCE = 20 }; // milliseconds
+
 static void drive(Connection *c) {
     uint8_t bytes[32768];
     if (c->server && c->server->tls && !i_tls_start(&c->tcp, c->server->tls, NULL, true)) return;
     while (i_continue() && !c->done) {
+        c->notified = false;
         if (c->server) {
             if (!next_request(c)) break;
             if (c->stopping) {
                 for (Stream *s = c->streams; s; s = s->next)
                     if (s->started && (s->events || s->websocket)) i_cancel(&s->task);
             }
-            if ((c->close || c->stopping) && !c->streams && !length(&c->output)) break;
+            if ((c->close || c->stopping) && !c->streams && !unsent(c)) break;
         }
         int ms = timeout(c);
         if (!ms || !drain(c)) break;
-        if ((c->close || c->stopping) && !c->streams && !length(&c->output)) break;
+        if ((c->close || c->stopping) && !c->streams && !unsent(c)) break;
         for (Stream *s = c->streams; s; s = s->next) signal_stream(s);
         Stream *s = c->streams;
         bool read = c->session || !s || s->buffered < 256 * 1024;
         if (!c->session && s && s->complete && c->state != UPGRADED && length(&c->input)) read = false;
-        if (read) {
-            ssize_t n = i_tcp_read(&c->tcp, bytes, sizeof bytes);
+        // Nothing is expected while a request is answered, only the end of the connection. That can wait a moment, which most
+        // answers do not take.
+        int64_t left = read && c->server && !c->session && s && s->complete && c->state != UPGRADED && !s->ended
+                           ? s->started_at + PATIENCE - i_ticks()
+                           : 0;
+        if (left > 0) {
+            read = false;
+            if (ms < 0 || left < ms) ms = (int) left;
+        }
+        if (read && !c->dry) {
+            ssize_t n = transfer(c, i_tcp_read, bytes, sizeof bytes);
             if (n > 0) {
+                // There is nothing more after a part. If something has come since, the system says so at once.
+                c->dry = !c->tcp.tls && (size_t) n < sizeof bytes;
                 append(&c->input, bytes, (size_t) n);
                 if (!incoming(c)) break;
                 if (i_asked && !i_answer()) break;
@@ -498,10 +522,12 @@ static void drive(Connection *c) {
                 break;
             }
         }
-        short events = (read ? c->tcp.read_event : 0) | (length(&c->output) ? c->tcp.write_event : 0);
+        if (c->notified) continue;
+        short events = (read ? c->tcp.read_event : 0) | (unsent(c) ? c->tcp.write_event : 0);
         struct pollfd p = {c->tcp.fd, events, 0};
-        bool idle = c->server && !s && !length(&c->output);
+        bool idle = c->server && !s && !unsent(c);
         if (!(idle ? i_idle(&p, ms) : i_poll(&p, events ? 1 : 0, ms))) break;
+        if (p.revents) c->dry = false;
     }
 }
 
@@ -544,6 +570,7 @@ void http_clear(Connection *c) {
     }
     clear_wire(&c->input);
     clear_wire(&c->output);
+    clear_wire(&c->leaving);
 }
 
 // The listening task owns no handler. Its server keeps the connections linked
@@ -718,7 +745,7 @@ static void send_request(void *arg) {
 static void finish_request(Connection *c, Stream *s) {
     c->reusable = !c->disconnected && !s->websocket && !s->broken && s->complete && !s->buffered &&
                   (!s->started || (s->task.finished && !s->failure.why)) && !s->sending && !c->close &&
-                  !length(&c->input) && !length(&c->output) && !c->retry && !i_current->cancelled &&
+                  !length(&c->input) && !unsent(c) && !i_current->cancelled &&
                   (!c->session || (s->closed && nghttp2_session_check_request_allowed(c->session)));
     s->ended = true;
     if (s->started) {

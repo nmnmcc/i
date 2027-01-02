@@ -123,17 +123,24 @@ have ended for later tasks, except those that a deep recursion has used. When th
 all but 64 to the system. A queue keeps a ready waiter's place until that waiter runs. Cancellation releases
 its place and wakes the successor.
 
-The scheduler polls nonblocking sockets and timers. The PostgreSQL and MySQL clients use this same polling
-interface while waiting for data. One idle processor polls for all. Synchronous foreign code keeps its processor until it
-returns.
+The scheduler waits for nonblocking sockets and timers. The PostgreSQL and MySQL clients use this same
+interface while waiting for data. One idle processor waits for all. [The list of descriptors](events.c) is kept by
+the system, with `epoll` on Linux and `kqueue` on macOS, so an open connection on which nothing happens costs no time.
+A task asks for the next event of a descriptor whenever it waits for one, because the system forgets a descriptor that
+is closed, and C libraries close theirs without a word. What the system cannot watch, such as a file, is looked at
+every 10 ms. While tasks are ready, a processor looks for events after 64 tasks, or after a millisecond.
+Synchronous foreign code keeps its processor until it returns.
+
+The server of HTTP gives up the lock while the system copies bytes. It sends a body that is known together with the
+headers, and looks whether the client is still there only when an answer takes longer than 20 ms.
 
 Each clock keeps a min-heap of deadlines. The earliest deadline comes first and the oldest wait wins a
 tie. A task stores its position so cancellation and I/O can remove its timer without searching the heap.
 A virtual clock advances when all tasks in its world are waiting. If nothing can wake any task, the
 scheduler reports a deadlock and runs the cleanups.
 
-The first blocking wait opens a pipe for interrupts. The scheduler polls its read end alongside the
+The first blocking wait opens a pipe for interrupts. The scheduler watches its read end alongside the
 program's descriptors. The signal handler sets a flag and writes a byte without blocking. This also wakes
-the scheduler if the system delivered the signal to a different thread or immediately before `poll`.
-When no descriptor is available for the pipe, the scheduler limits the requested poll timeout to 50 ms
+the scheduler if the system delivered the signal to a different thread or immediately before the wait.
+When no descriptor is available for the pipe, the scheduler waits for at most 50 ms
 so it can check the flag. The first signal cancels the main task. A second signal ends the process immediately.

@@ -137,8 +137,11 @@ that have nothing to do with each other slow each other down as well. They have 
 
 - Eight tasks that each compute `fib(33)` take 0.63 s with one processor of the virtual machine, 0.14 s with two, 0.07 s
   with four, and 0.04 to 0.06 s with 16. On the M5 Pro they took 0.28 s with one processor. The runtime on .NET, which
-  used all processors, took 0.27 s there, and Go 1.27.4 takes 0.008 s. With one processor, a task that computes while
-  others are ready runs more slowly, because it counts its calls to give them a turn.
+  used all processors, took 0.27 s there, and Go 1.27.4 takes 0.008 s.
+- A server that answers each request with a short text answers 41,800 requests a second of 64 connections with one
+  processor of the virtual machine, and that of Go 1.27.4 answers 40,300. A thousand more connections that do nothing
+  change neither. With more processors, the server of i does not get faster, and that of Go answers about 70,000: one
+  lock guards the scheduler and the connections together.
 - Eight tasks that read the same tree take 1.6 times as long as one, and eight separate programs 1.3 to 2 times. But if a
   function passes the tree on in its last call, which is a jump, every visit counts a reference, and then eight tasks
   take 2.3 times as long as one.

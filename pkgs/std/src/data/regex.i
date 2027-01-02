@@ -6,7 +6,7 @@
 
 (
 	std/collections/arrays,
-	(if, not) = std/core,
+	(if) = std/core,
 	std/data/math,
 	std/data/strings,
 	(raise) = std/failures,
@@ -38,7 +38,7 @@ check = (pattern : String) <- (_ : #Fail[#InvalidPattern]) -> String {
 }
 
 // is_match reports whether the pattern matches anywhere in the text.
-is_match = (text : String, pattern : String) -> Bool { not(arrays.is_empty(found(text, pattern, 1))) }
+is_match : (text : String, pattern : String) -> Bool = @extern("i_p_regex_is_match", pure = #True())
 
 // find returns the first match of the pattern, or '#None' if there is none.
 find = (text : String, pattern : String) -> Option[#Match] { arrays.first(find_all(text, pattern, 1)) }

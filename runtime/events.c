@@ -1,0 +1,71 @@
+// SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-i-runtime-exception
+// See RUNTIME-EXCEPTION for the additional permission for your programs.
+#include "events.h"
+#include <errno.h>
+#include <fcntl.h>
+#include <unistd.h>
+
+static int list = -1;
+
+void i_events_close(void) {
+    if (list >= 0) close(list);
+    list = -1;
+}
+
+#ifdef __linux__
+#include <sys/epoll.h>
+
+// The events have the same numbers as those of 'poll'.
+_Static_assert(EPOLLIN == POLLIN && EPOLLOUT == POLLOUT && EPOLLERR == POLLERR && EPOLLHUP == POLLHUP,
+               "epoll must name events as poll does.");
+
+bool i_events_watch(int fd, short events, uint32_t serial) {
+    if (list < 0 && (list = epoll_create1(EPOLL_CLOEXEC)) < 0) return false;
+    struct epoll_event event = {.events = (uint32_t) events | EPOLLONESHOT,
+                                .data.u64 = (uint64_t) serial << 32 | (uint32_t) fd};
+    // The system forgets a descriptor when it is closed.
+    return !epoll_ctl(list, EPOLL_CTL_MOD, fd, &event) ||
+           (errno == ENOENT && !epoll_ctl(list, EPOLL_CTL_ADD, fd, &event));
+}
+
+int i_events_wait(Event *found, int room, int timeout) {
+    if (list < 0) return poll(NULL, 0, timeout);
+    struct epoll_event events[room];
+    int count = epoll_wait(list, events, room, timeout);
+    for (int i = 0; i < count; i++)
+        found[i] = (Event) {.fd = (int) (uint32_t) events[i].data.u64,
+                            .serial = (uint32_t) (events[i].data.u64 >> 32),
+                            .events = (short) events[i].events};
+    return count;
+}
+
+#else
+#include <sys/event.h>
+#include <sys/time.h>
+
+bool i_events_watch(int fd, short events, uint32_t serial) {
+    if (list < 0) {
+        if ((list = kqueue()) < 0) return false;
+        fcntl(list, F_SETFD, FD_CLOEXEC);
+    }
+    struct kevent changes[2];
+    int count = 0;
+    void *mark = (void *) (uintptr_t) serial;
+    if (events & POLLIN) EV_SET(&changes[count++], fd, EVFILT_READ, EV_ADD | EV_ENABLE | EV_ONESHOT, 0, 0, mark);
+    if (events & POLLOUT) EV_SET(&changes[count++], fd, EVFILT_WRITE, EV_ADD | EV_ENABLE | EV_ONESHOT, 0, 0, mark);
+    return count && !kevent(list, changes, count, NULL, 0, NULL);
+}
+
+int i_events_wait(Event *found, int room, int timeout) {
+    if (list < 0) return poll(NULL, 0, timeout);
+    struct kevent events[room];
+    struct timespec time = {timeout / 1000, timeout % 1000 * 1000000L};
+    int count = kevent(list, NULL, 0, events, room, timeout < 0 ? NULL : &time);
+    for (int i = 0; i < count; i++)
+        found[i] = (Event) {.fd = (int) events[i].ident,
+                            .serial = (uint32_t) (uintptr_t) events[i].udata,
+                            .events = (short) ((events[i].filter == EVFILT_READ ? POLLIN : POLLOUT) |
+                                               (events[i].flags & EV_EOF ? POLLHUP : 0))};
+    return count;
+}
+#endif

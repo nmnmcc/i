@@ -21,7 +21,7 @@ int i_connect(const char *host, int port, int milliseconds);
 void i_tcp_init(Tcp *tcp, int fd);
 void i_tcp_close(Tcp *tcp);
 ssize_t i_tcp_read(Tcp *tcp, void *bytes, size_t n);
-ssize_t i_tcp_write(Tcp *tcp, const void *bytes, size_t n);
+ssize_t i_tcp_write(Tcp *tcp, void *bytes, size_t n);
 bool i_ready(int fd, short events, int ms);
 SSL_CTX *i_tls_server(const char *certificate, const char *key, bool *usable);
 SSL_CTX *i_tls_client(const char *authority);

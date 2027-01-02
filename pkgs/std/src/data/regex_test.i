@@ -23,6 +23,7 @@
 	a_pattern_that_is_not_valid_panics,
 	an_escaped_text_matches_itself,
 	a_pattern_from_outside_is_checked,
+	many_patterns_take_turns,
 )
 
 a_match_has_a_place_and_groups = () {
@@ -98,4 +99,16 @@ a_pattern_from_outside_is_checked = () {
 		testing.raises(() { regex.check("(a)\\1") }),
 		regex.#InvalidPattern(message = "Matching the pattern '(a)\\1' needs backtracking, which can take forever."),
 	)
+}
+
+many_patterns_take_turns = () {
+	arrays.each(arrays.range(0, 3), (_) {
+		arrays.each(arrays.range(0, 200), (i) {
+			testing.equal(regex.is_match(strings.repeat("x", i), "^" <> strings.repeat("x", i) <> "$"), #True())
+			testing.equal(regex.is_match(strings.repeat("x", i), strings.repeat("x", i + 1)), #False())
+		})
+	})
+	long = strings.repeat("a", 2000)
+	testing.equal(regex.is_match(long, long), #True())
+	testing.equal(regex.is_match(long, long <> "b"), #False())
 }

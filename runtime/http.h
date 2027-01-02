@@ -48,7 +48,7 @@ struct Stream {
     bool started, received, complete, broken, ended, head, streaming, events;
     bool websocket, closing, closed, masked;
     I goodbye;
-    int64_t limit, last_write;
+    int64_t limit, last_write, started_at;
     Wire fragments;
     int opcode;
     char accept[32];
@@ -68,10 +68,11 @@ struct Connection {
     Connection *next, **previous;
     Task task, *owner;
     Stream *streams;
-    Wire input, output;
-    size_t retry;
+    Wire input, output, leaving; // the system gets what is leaving, while tasks add to the output
     nghttp2_session *session;
     bool stopping, done, disconnected, close, writing, identified, ended, reusable;
+    bool dry;      // whether the last read has got all that there was
+    bool notified; // whether there is something to do that its task does not know yet
     int64_t remaining;
 
     enum { HEADERS, FIXED, UNTIL_EOF, SIZE, CONTENT, AFTER_CONTENT, TRAILERS, UPGRADED } state;
@@ -110,8 +111,12 @@ static inline I bytes_of(I value) {
 }
 
 static inline void notify_io(Connection *c) {
-    if (i_current != &c->task) i_wake(&c->task);
+    if (i_current == &c->task) return;
+    c->notified = true;
+    i_wake(&c->task);
 }
+
+static inline size_t unsent(Connection *c) { return length(&c->output) + length(&c->leaving); }
 
 static inline void clear_wire(Wire *wire) {
     free(wire->bytes);

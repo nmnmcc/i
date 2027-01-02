@@ -20,10 +20,9 @@ struct Task {
     bool internal;
     size_t timer;
     Cell *clock;
-    struct pollfd *fds;
-    nfds_t count;
-    Processor *on;        // while it runs
-    uint64_t poll, place; // the last call of 'poll' that watches its descriptors, and where they are
+    bool outside;  // whether it waits for something outside of its world
+    nfds_t count;  // how many descriptors it waits for
+    Processor *on; // while it runs
 };
 
 #define i_current (i_here()->processor->task)
