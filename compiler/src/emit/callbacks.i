@@ -8,48 +8,25 @@
 	(#Bindings, binding) = compiler/bindings,
 	(#Frame, #Generator, #Target, #Variant, fresh) = compiler/emit/storage,
 	(#Node, part) = compiler/syntax,
-	compiler/tables,
 )
 
 (
-	last_reads,
+	plain,
 	callback,
 	deferred,
 	function,
 	entry,
 )
 
-// last_reads finds the final references to plain parameters. A branch
-// with a guard can retry. A local closure can outlive its caller. In
-// either case, keep the original references in the frame.
-last_reads = (fn : #Node) -> Option[#Map[Int, ()]] {
+// plain means that a function has one branch that only names its parameters, and makes no functions or services.
+plain = (fn : #Node) -> Bool {
 	branch = part(fn, 0)
 	keys = part(branch, 0)
 	simple = (x : #Node) -> Bool {
 		x.form != "function" && x.form != "foreign" && x.form != "provide" && options.is_none(x.guard) && options.is_none(x.fallback) && arrays.all(x.parts, simple)
 	}
-	plain = arrays.length(fn.parts) == 1 && options.is_none(keys.guard) && arrays.all(keys.parts, (k) { k.form == "var" && k.rest == "single" && options.is_none(k.fallback) })
-	body = part(branch, 1)
-	@if(plain && simple(body), {
-		last = tables.table[Int, ()]()
-		// Walk against evaluation order. Only one arm runs, so a read in
-		// each arm may independently consume the same parameter.
-		before = (x : #Node, later : #Map[Int, ()]) -> #Map[Int, ()] {
-			x.form
-			|> ("var" ? x.binding != 0 && arrays.exists(keys.parts, (k) { k.id == x.binding })) {
-				@if(x.id != 0 && not(maps.contains_key(later, x.binding)), last.put(x.id, ()), ())
-				maps.insert(later, x.binding, ())
-			}
-			 & ("macro" ? x.name == "if" && arrays.length(part(x, 0).parts) == 3) {
-				args = part(x, 0)
-				arms = maps.union(before(part(args, 1), later), before(part(args, 2), later))
-				before(part(args, 0), arms)
-			 }
-			 & (_) { arrays.fold_back(x.parts, later, (live, item) { before(item, live) }) }
-		}
-		_ = before(body, maps.empty())
-		#Some(last.read())
-	}, #None())
+	named = arrays.length(fn.parts) == 1 && options.is_none(keys.guard) && arrays.all(keys.parts, (k) { k.form == "var" && k.rest == "single" && options.is_none(k.fallback) })
+	named && simple(part(branch, 1))
 }
 
 // function follows aliases [3.11] and known arguments. A value supplied

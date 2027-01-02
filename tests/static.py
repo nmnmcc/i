@@ -23,6 +23,7 @@ point = () { (#Pair(second = 2, first = 1), 9223372036854775807, #Some(#False())
 same_point = () { (#Pair(first = 1, second = 2), 9223372036854775807, #Some(#False()), -0.0) }
 variable = (x : #Small | #Large) { x.value }
 fixed = (x : #Pair) { x.first * 10 + x.second }
+replaced = (x : (items = Array[Int], n = Int), i : Int) { n = x.n + 1; (items = arrays.set(x.items, i, n), n = n) }
 scale = (x : Int) <- (s : #Scale) { x * s.factor }
 report = (n : Int) { print(show(n)); n }
 digits = (a : Int, b : Int, c : Int, d : Int = 4) { 1000 * a + 100 * b + 10 * c + d }
@@ -59,6 +60,7 @@ main = () {
     print(show(depth(#Branch(left = #None(), right = #None()))))
     print(show(digits(c = report(3), report(1), b = report(2))))
     print(show(fixed(#Pair(second = 1, first = 2))))
+    print(show(replaced((items = arrays.of(1, 2), n = 4), 1).items))
     print(show((variable(#Small(value = 4)), variable(#Large(tag = "", value = 5)))))
     print(show(four_arguments(1000000, 0, 1, 2)))
     print(show(floats(5.0, 2.0)))
@@ -100,7 +102,8 @@ with TemporaryDirectory() as temporary:
     assert "static const Integer" in code and "static const Set" in code
     fields = re.findall(r"&set\d+\b", function("main")[1])
     assert fields[:3] == [fields[0]] * 3
-    assert "i_field(" in function("fixed")[1]
+    assert "I_FIELD(v[0],0)" in function("fixed")[1]
+    assert "i_p_array_set(i_field(i_move(&v[0])," in function("replaced")[1]
     assert "i_get(" in function("variable")[1]
     assert "i_required(" in function("scale")[1]
     assert "i_use_float(" in function("floats")[1]
@@ -134,6 +137,7 @@ arrays.of(5, 6)
 2
 1234
 21
+arrays.of(1, 5)
 (4, 5)
 1000003
 (10.0, 1.0, #False(), -5.0, 2.5)

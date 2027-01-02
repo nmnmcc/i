@@ -1,0 +1,362 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+// The steps of a function, between the syntax tree and the C text. A step names the places that it uses and says what
+// happens to the reference in each: 'read' only looks at the value, 'keep' takes another reference, and 'move' takes
+// the one that the place has. So a pass can decide about ownership without reading C.
+
+(
+	(flags) = compiler/emit/slots,
+)
+
+(
+	Place,
+	#Temporary(..),
+	#Variable(..),
+	#Captured(..),
+	#Global(..),
+	#Boxed(..),
+	#Field(..),
+	#Borrowed(..),
+	#Self(..),
+	Value,
+	#Use(..),
+	Piece,
+	Code,
+	Step,
+	#Do(..),
+	#Set(..),
+	#Assign(..),
+	#Look(..),
+	#Part(..),
+	#Take(..),
+	#Test(..),
+	#Choose(..),
+	#Label(..),
+	#Return(..),
+	#Jump(..),
+	#Enter(..),
+	#Supply(..),
+	#Leave(..),
+	read,
+	keep,
+	move,
+	named,
+	owner,
+	member,
+	text,
+	root,
+	change,
+	pieces,
+	clear,
+	write,
+)
+
+// A #Temporary is a slot that one expression fills and one other takes.
+#Temporary = (index = Int)
+
+// A #Variable is a slot that can be used many times, because it has a name in the program.
+#Variable = (index = Int)
+
+// A #Captured value belongs to the running function value.
+#Captured = (index = Int)
+
+// A #Global is a top-level value that is made when the program starts.
+#Global = (index = Int)
+
+// A #Boxed value is in a cell, because functions that refer to each other need it before it exists.
+#Boxed = (cell = Place)
+
+// A #Field belongs to a value that stays in its place. A constant can have fields too.
+#Field = (of = Value, index = Int)
+
+// #Self is the running function value.
+#Self = ()
+
+// A #Borrowed value is a part of a value that stays in its place for as long as the part is used.
+#Borrowed = (index = Int, of = Place)
+
+Place = #Temporary | #Variable | #Captured | #Global | #Boxed | #Field | #Borrowed | #Self
+
+// A Value is a C expression that needs no reference, or the place of a value that is counted.
+Value = String | Place
+
+// A #Use says what happens to the reference in a place.
+#Use = (place = Place, mode = "read" | "keep" | "move")
+
+// A Piece is C text or the use of a place.
+Piece = String | #Use
+
+// Code is C text that contains uses of places.
+Code = Array[Piece]
+
+// #Do runs code that always continues with the next step, or fails by itself.
+#Do = (code = Code)
+
+// #Set fills a slot. Without a result the function fails, after it has run 'report'.
+#Set = (target = Place, code = Code, report = String)
+
+// #Assign puts a value into a place that is empty.
+#Assign = (target = Place, value = Piece)
+
+// #Look remembers a borrowed part, to load it just once.
+#Look = (target = #Borrowed)
+
+// #Part fills a slot with a field of a record that is not used any more.
+#Part = (target = Place, from = Piece, index = Int)
+
+// #Take fills slots from 'first' on with the parts of a value, or goes on with the next branch if it has other keys.
+#Take = (plan = String, from = Piece, first = Int, count = Int, miss = String)
+
+// #Test goes on with the next branch of the function if the condition holds.
+#Test = (code = Code, miss = String)
+
+// #Choose runs one of two lists of steps.
+#Choose = (test = Code, yes = Array[Step], no = Option[Array[Step]])
+
+// A #Label starts the next branch, which finds the slots from 'first' on empty.
+#Label = (name = String, first = Int, count = Int)
+
+// #Return ends the function with a result.
+#Return = (value = Piece)
+
+// #Jump calls a function in place of this one.
+#Jump = (site = Int, id = String, self = Piece, values = Array[Piece])
+
+// #Enter begins to change the services. It stores those of before in a slot, unless the function ends with them.
+#Enter = (before = Option[Place])
+
+// #Supply replaces one service.
+#Supply = (service = Int, value = Piece)
+
+// #Leave brings back the services that #Enter has stored.
+#Leave = (before = Place)
+
+// A Step is one action of a function.
+Step = #Do | #Set | #Assign | #Look | #Part | #Take | #Test | #Choose | #Label | #Return | #Jump | #Enter | #Supply | #Leave
+
+use = (v : Value, mode : "read" | "keep" | "move") -> Piece { v |> (code : String) { code } & (place) { #Use(place = place, mode = mode) } }
+
+// read looks at a value.
+read = (v : Value) -> Piece { use(v, "read") }
+
+// keep takes another reference to a value.
+keep = (v : Value) -> Piece { use(v, "keep") }
+
+// move gives a reference away: that of a temporary, or another one to a value that stays in its place.
+move = (v : Value) -> Piece { v |> (_ : #Temporary) { use(v, "move") } & (_) { keep(v) } }
+
+// named lets a value be used more than once.
+named = (v : Value) -> Value { v |> (#Temporary(index = i)) { #Variable(index = i) } & (_) { v } }
+
+// member is a field of a value that stays in its place.
+member = (of : Value, index : Int) -> Value {
+	field = #Field(of = of, index = index)
+	of |> (_ : String) { text(field) } & (_) { field }
+}
+
+// text names a value in C.
+text = (v : Value) -> String {
+	v
+	|> (code : String) { code }
+	 & (slot : #Temporary | #Variable) { "v[" <> show(slot.index) <> "]" }
+	 & (#Captured(index = i)) { "I_CAPTURED(self," <> show(i) <> ")" }
+	 & (#Global(index = i)) { "globals[" <> show(i) <> "]" }
+	 & (#Boxed(cell = place)) { "((Cell*)" <> text(place) <> ")->value" }
+	 & (#Field(of = of, index = i)) { "I_FIELD(" <> text(of) <> "," <> show(i) <> ")" }
+	 & (#Borrowed(index = i, ..)) { "b" <> show(i) }
+	 & (#Self()) { "self" }
+}
+
+// root finds the slot that has to keep its value for as long as a place is used.
+root = (v : Value) -> Option[Int] {
+	v
+	|> (slot : #Temporary | #Variable) { #Some(slot.index) }
+	 & (#Field(of = of, ..)) { root(of) }
+	 & (#Borrowed(of = of, ..)) { root(of) }
+	 & (#Boxed(cell = cell)) { root(cell) }
+	 & (_) { #None() }
+}
+
+// change replaces the uses in a step, but not those in the arms of a choice.
+change = (s : Step, by : (#Use) -> Piece) -> Step {
+	one = (p : Piece) -> Piece { p |> (code : String) { code } & (u : #Use) { by(u) } }
+	all = (code : Code) -> Code { arrays.map(code, one) }
+	s
+	|> (x : #Do) { #Do(code = all(x.code)) }
+	 & (x : #Set) { #Set(..x, code = all(x.code)) }
+	 & (x : #Assign) { #Assign(..x, value = one(x.value)) }
+	 & (x : #Part) { #Part(..x, from = one(x.from)) }
+	 & (x : #Take) { #Take(..x, from = one(x.from)) }
+	 & (x : #Test) { #Test(..x, code = all(x.code)) }
+	 & (x : #Choose) { #Choose(..x, test = all(x.test)) }
+	 & (x : #Return) { #Return(value = one(x.value)) }
+	 & (x : #Jump) { #Jump(..x, self = one(x.self), values = all(x.values)) }
+	 & (x : #Supply) { #Supply(..x, value = one(x.value)) }
+	 & (x) { x }
+}
+
+// pieces lists what a step is made of, but not the arms of a choice.
+pieces = (s : Step) -> Code {
+	s
+	|> (x : #Do | #Set | #Test) { x.code }
+	 & (x : #Assign | #Return | #Supply) { arrays.of(x.value) }
+	 & (x : #Part | #Take) { arrays.of(x.from) }
+	 & (x : #Look) { arrays.of(read(x.target.of)) }
+	 & (x : #Choose) { x.test }
+	 & (x : #Jump) { arrays.append(x.values, arrays.of(x.self)) }
+	 & (_) { arrays.of() }
+}
+
+// clear releases the indicated slots in the same order as i_clear.
+// Explicit addresses let Clang keep individual values in registers.
+clear = (slots : Array[Int]) -> String {
+	strings.concat(arrays.map(arrays.reverse(slots), (i) {
+		v = text(#Variable(index = i))
+		"if(" <> v <> ")i_drop(" <> v <> ");\n"
+	}))
+}
+
+// owner is the slot whose reference moves with a place. A field takes that of its record with it, so that a value which
+// only the record has can change in place. What is in a cell stays there.
+owner = (v : Value) -> Option[Int] {
+	v
+	|> (slot : #Temporary | #Variable) { #Some(slot.index) }
+	 & (#Field(of = of, ..)) { owner(of) }
+	 & (#Borrowed(of = of, ..)) { owner(of) }
+	 & (_) { #None() }
+}
+
+taken = (v : Value) -> String {
+	v
+	|> (#Field(of = of, index = i)) { "i_field(" <> taken(of) <> "," <> show(i) <> ")" }
+	 & (#Borrowed(of = of, ..)) { taken(of) }
+	 & (_) { "i_move(&" <> text(v) <> ")" }
+}
+
+slot = (target : Place) -> Option[Int] { target |> (x : #Temporary | #Variable) { #Some(x.index) } & (_) { #None() } }
+
+// write turns steps into C. The first slots have the arguments when the steps begin. The steps of a program that are
+// outside all functions have -1 arguments.
+write = (steps : Array[Step], arguments : Int, slots : Int, add : (String) -> ()) -> () {
+	// The slots that can have a value at this point, on any path to it. A jump has to clear these.
+	filled = flags(slots)
+	start = () { arrays.each(arrays.range(0, arguments), filled.set) }
+	fill = (target : Place) { options.each(slot(target), filled.set) }
+	piece = (p : Piece) -> () {
+		p
+		|> (code : String) { add(code) }
+		 & (#Use(place = place, mode = mode)) {
+			name = text(place)
+			mode
+			|> ("read") { add(name) }
+			 & ("keep") { add("i_keep(" <> name <> ")") }
+			 & ("move") {
+				options.each(owner(place), filled.clear)
+				add(taken(place))
+			 }
+		 }
+	}
+	all = (code : Code) -> () { arrays.each(code, piece) }
+	// An arm that ends the function leaves no slots to the steps after the choice.
+	arm = (items : Array[Step]) -> () {
+		arrays.each(items, step)
+		arrays.last(items) |> (#Some(_ : #Return | #Jump)) { filled.reset() } & (_) { () }
+	}
+	step = (s : Step) -> () {
+		s
+		|> (#Do(code = code)) { all(code) }
+		 & (#Set(target = target, code = code, report = report)) {
+			name = text(target)
+			add(name <> "=")
+			all(code)
+			add(";\nif(!" <> name <> ")" <> @if(report == "", "goto failed;\n", "{" <> report <> "goto failed;}\n"))
+			fill(target)
+		 }
+		 & (#Assign(target = target, value = value)) {
+			add(text(target) <> "=")
+			piece(value)
+			add(";\n")
+			fill(target)
+		 }
+		 & (#Look(target = target)) { add("I " <> text(target) <> "=" <> text(target.of) <> ";\n") }
+		 & (#Part(target = target, from = from, index = index)) {
+			name = text(target)
+			add(name <> "=i_field(")
+			piece(from)
+			add("," <> show(index) <> ");\nif(!" <> name <> ")goto failed;\n")
+			fill(target)
+		 }
+		 & (#Take(plan = plan, from = from, first = first, count = count, miss = miss)) {
+			add("if(!i_take(&" <> plan <> ",")
+			piece(from)
+			add(",v+" <> show(first) <> "))goto " <> miss <> ";\n")
+			arrays.each(arrays.range(first, first + count), filled.set)
+		 }
+		 & (#Test(code = code, miss = miss)) {
+			add("if(")
+			all(code)
+			add(")goto " <> miss <> ";\n")
+		 }
+		 & (#Choose(test = test, yes = yes, no = no)) {
+			add("if(")
+			all(test)
+			add("){\n")
+			filled.either(() { arm(yes) }, () {
+				options.each(no, (items) {
+					add("}else{\n")
+					arm(items)
+				})
+			})
+			add("}\n")
+		 }
+		 & (#Label(name = name, first = first, count = count)) {
+			filled.reset()
+			start()
+			add("}\n" <> name <> ":;\n")
+			@if(count == 0, (), {
+				n = show(count)
+				add("i_clear(v+" <> show(first) <> "," <> n <> ");memset(v+" <> show(first) <> ",0,sizeof(I)*" <> n <> ");\n")
+			})
+		 }
+		 & (#Return(value = value)) {
+			add("result=")
+			piece(value)
+			add(";goto failed;\n")
+		 }
+		 & (#Jump(site = site, id = id, self = self, values = values)) {
+			@if(site == 0, (), add("sites=(sites<<32)|" <> show(site) <> "u;\n"))
+			add("{I callee=")
+			piece(self)
+			arrays.each_indexed(values, (i, value) {
+				add(",p" <> show(i) <> "=")
+				piece(value)
+			})
+			add(";\n" <> clear(filled.all()) <> "i_drop(self);\n")
+			add("I_TAIL " <> id <> "(callee,p0,p1,p2,p3,s,sites);}\n")
+		 }
+		 & (#Enter(before = before)) {
+			options.each(before, (target) {
+				add(text(target) <> "=(I)i_keep_services(s);\n")
+				fill(target)
+			})
+			add("s=i_writable(s,I_SERVICES);\n")
+		 }
+		 & (#Supply(service = service, value = value)) {
+			add("i_supply(s," <> show(service) <> ",")
+			piece(value)
+			add(");\n")
+		 }
+		 & (#Leave(before = before)) {
+			add("i_drop_services(s);s=(Services*)i_move(&" <> text(before) <> ");\n")
+			options.each(slot(before), filled.clear)
+		 }
+	}
+	start()
+	arrays.each_indexed(steps, (i, s) {
+		// The names of borrowed parts belong to one branch.
+		after = @if(i == 0, #True(), arrays.at(steps, i - 1) |> (_ : #Label) { #True() } & (_) { #False() })
+		branch = arguments >= 0 && after
+		@if(branch, add("{\n"), ())
+		step(s)
+	})
+}

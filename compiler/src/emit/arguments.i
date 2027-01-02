@@ -6,7 +6,8 @@
 
 (
 	(#Bindings) = compiler/bindings,
-	(#Fields, #Frame, #Generator, #Target, #Value, Expression, fields, move, temp) = compiler/emit/storage,
+	(Value, member) = compiler/emit/code,
+	(#Fields, #Frame, #Generator, #Target, Expression, fields) = compiler/emit/storage,
 	(#Fault) = compiler/faults,
 	(#Modules) = compiler/modules,
 	(#Node) = compiler/syntax,
@@ -60,26 +61,15 @@ flatten = (keys : #Node) <- (_ : #Bindings, _ : #Typing, _ : #Fail[#Fault]) -> #
 }
 
 // evaluate writes the arguments once and moves or borrows their fields.
-evaluate = (expression : Expression, f : #Frame, keys : #Node, args : #Arguments) <- (_ : #Generator, _ : #Bindings, _ : #Typing, _ : #Modules, _ : #Fail[#Fault]) -> Array[#Value] {
+evaluate = (expression : Expression, f : #Frame, keys : #Node, args : #Arguments) <- (_ : #Generator, _ : #Bindings, _ : #Typing, _ : #Modules, _ : #Fail[#Fault]) -> Array[Value] {
 	values = arrays.map(keys.parts, (item) { expression(f, item, #False()) })
 	args.origins
 	|> (#None()) { values }
 	 & (#Some(origins)) {
-		moved = tables.table[Int, ()]()
-		result = arrays.map(origins, (origin) {
+		arrays.map(origins, (origin) {
 			value = arrays.at(values, origin.index)
-			@if(origin.field < 0, {
-				moved.put(origin.index, ())
-				value
-			}, {
-				ref = "I_FIELD(" <> value.code <> "," <> show(origin.field) <> ")"
-				@if(value.constant, storage.fixed(ref), temp(f, "i_keep(" <> ref <> ")"))
-			})
+			@if(origin.field < 0, value, member(value, origin.field))
 		})
-		arrays.each_indexed(values, (i, value) {
-			@if(moved.has(i), (), f.code.add("i_drop(" <> move(value) <> ");\n"))
-		})
-		result
 	 }
 }
 

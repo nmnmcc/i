@@ -8,12 +8,13 @@
 	compiler/construction,
 	compiler/emit/calls,
 	compiler/emit/closures,
+	(#Assign, #Boxed, #Choose, #Do, #Global, #Return, #Temporary, Code, Value, keep, move, read) = compiler/emit/code,
 	compiler/emit/entries,
 	(checked, literal) = compiler/emit/literals,
 	compiler/emit/patterns,
 	compiler/emit/records,
 	compiler/emit/services,
-	(#Frame, #Generator, #Value, fixed, move, reserve, slot, stored, temp) = compiler/emit/storage,
+	(#Frame, #Generator, add, reserve, temp, within) = compiler/emit/storage,
 	(#Fault, fail) = compiler/faults,
 	(#Modules) = compiler/modules,
 	(#Node, part) = compiler/syntax,
@@ -26,54 +27,56 @@
 	hit,
 )
 
-operation = (x : #Node, a : String, b : String) <- (pass : #Typing, _ : #Fail[#Fault]) -> String {
+operation = (x : #Node, values : Array[Value]) <- (pass : #Typing, _ : #Fail[#Fault]) -> Code {
 	op = x.name
+	a = move(arrays.at(values, 0))
+	unary = arrays.length(values) == 1
+	b = @if(unary, "", move(arrays.at(values, 1)))
+	call = (name : String) -> Code { arrays.of(name <> "(", a, ",", b, ",s)") }
 	// A frozen data value can contain -math.infinity, which is already
 	// typed when the evaluator writes it.
 	numeric = @if(x.generated && op == "negate", #Some("float"), pass.numeric.find(x.id))
 	equal = op == "==" || op == "!="
 	comparison = equal || strings.starts_with(op, "<") || strings.starts_with(op, ">")
 	numeric
-	|> (_ ? op == "<>") { "i_p_concat(" <> a <> "," <> b <> ",s)" }
+	|> (_ ? op == "<>") { call("i_p_concat") }
 	 & (#Some(kind) ? comparison) {
-		read = "i_use_" <> kind
-		"i_bool(" <> read <> "(" <> a <> ")" <> op <> read <> "(" <> b <> "))"
+		look = "i_use_" <> kind <> "("
+		arrays.of("i_bool(" <> look, a, ")" <> op <> look, b, "))")
 	 }
-	 & (_ ? equal) { "i_p_" <> @if(op == "==", "equal", "not_equal") <> "(" <> a <> "," <> b <> ",s)" }
+	 & (_ ? equal) { call("i_p_" <> @if(op == "==", "equal", "not_equal")) }
 	 & (#Some("float")) {
 		op
-		|> (_ ? b == "") { "i_float(-i_use_float(" <> a <> "))" }
-		 & ("%") { "i_float(fmod(i_use_float(" <> a <> "),i_use_float(" <> b <> ")))" }
-		 & (_) { "i_float(i_use_float(" <> a <> ")" <> op <> "i_use_float(" <> b <> "))" }
+		|> (_ ? unary) { arrays.of("i_float(-i_use_float(", a, "))") }
+		 & ("%") { arrays.of("i_float(fmod(i_use_float(", a, "),i_use_float(", b, ")))") }
+		 & (_) { arrays.of("i_float(i_use_float(", a, ")" <> op <> "i_use_float(", b, "))") }
 	 }
-	 & (#Some("int") ? b == "") { "i_p_subtract(i_int(0)," <> a <> ",s)" }
+	 & (#Some("int") ? unary) { arrays.of("i_p_subtract(i_int(0),", a, ",s)") }
 	 & (#Some("int")) {
 		name = op |> ("+") { "add" } & ("-") { "subtract" } & ("*") { "multiply" } & ("/") { "divide" } & (_) { "remainder" }
-		"i_p_" <> name <> "(" <> a <> "," <> b <> ",s)"
+		call("i_p_" <> name)
 	 }
 	 & (#None()) { fail("4.5", x.token.at, "Cannot determine the numeric type of '" <> op <> "'.") }
 }
 
-conditional = (f : #Frame, condition : #Node, yes : #Node, no : #Node, tail : Bool) <- (_ : #Generator, _ : #Bindings, _ : #Typing, _ : #Modules, _ : #Fail[#Fault]) -> #Value {
-	test = expression(f, condition, #False())
-	result = @if(tail, "", slot(reserve(f)))
+conditional = (f : #Frame, condition : #Node, yes : #Node, no : #Node, tail : Bool) <- (_ : #Generator, _ : #Bindings, _ : #Typing, _ : #Modules, _ : #Fail[#Fault]) -> Value {
+	test = arrays.of(read(expression(f, condition, #False())), "==i_true")
+	result = #Temporary(index = @if(tail, 0, reserve(f)))
 	arm = (x : #Node, constant : String) {
-		value = @if(known(x), expression(f, x, tail), fixed(constant))
-		@if(tail, {
-			@if(known(x), (), f.code.add("result=" <> constant <> ";goto failed;\n"))
-		}, f.code.add(result <> "=" <> move(value) <> ";\n"))
+		value = @if(known(x), expression(f, x, tail), constant)
+		@if(not(tail), add(f, #Assign(target = result, value = move(value))), {
+			@if(known(x), (), add(f, #Return(value = constant)))
+		})
 	}
-	f.code.add("if(" <> test.code <> "==i_true){\n")
-	arm(yes, "i_true")
-	f.code.add("}else{\n")
-	arm(no, "i_false")
-	f.code.add("}\n")
-	stored(result, #Some(f.transfers))
+	first = within(f, () { arm(yes, "i_true") })
+	second = within(f, () { arm(no, "i_false") })
+	add(f, #Choose(test = test, yes = first, no = #Some(second)))
+	@if(tail, "", result)
 }
 
 // hit records the execution of a numbered statement in a coverage build.
 hit = (f : #Frame, x : #Node) -> () {
-	@if(x.point == 0, (), f.code.add("i_coverage[" <> show(x.point - 1) <> "].hit=true;\n"))
+	@if(x.point == 0, (), add(f, #Do(code = arrays.of("i_coverage[" <> show(x.point - 1) <> "].hit=true;\n"))))
 }
 
 // statement emits a binding or an expression used for its effects.
@@ -82,7 +85,7 @@ statement = (f : #Frame, s : #Node) <- (_ : #Generator, _ : #Bindings, _ : #Typi
 	@if(bind, hit(f, s), ())
 	@if(s.form == "define" || construction.local_function(s), (), {
 		value = expression(f, @if(bind, part(s, 1), s), #False())
-		@if(value.constant, f.code.add("(void)" <> value.code <> ";\n"), ())
+		value |> (code : String) { add(f, #Do(code = arrays.of("(void)" <> code <> ";\n"))) } & (_) { () }
 		@if(bind, {
 			target = part(s, 0)
 			patterns.match(expression, f, target, value, "invalid", position_names(target), #True())
@@ -90,8 +93,8 @@ statement = (f : #Frame, s : #Node) <- (_ : #Generator, _ : #Bindings, _ : #Typi
 	})
 }
 
-block = (f : #Frame, x : #Node, tail : Bool) <- (_ : #Generator, _ : #Bindings, _ : #Typing, _ : #Modules, _ : #Fail[#Fault]) -> #Value {
-	at = (i : Int) -> #Value {
+block = (f : #Frame, x : #Node, tail : Bool) <- (_ : #Generator, _ : #Bindings, _ : #Typing, _ : #Modules, _ : #Fail[#Fault]) -> Value {
+	at = (i : Int) -> Value {
 		arrays.get(x.parts, i)
 		|> (#None()) { fail("3.12", x.token.at, "A block must end with an expression.") }
 		 & (#Some(item)) {
@@ -105,37 +108,37 @@ block = (f : #Frame, x : #Node, tail : Bool) <- (_ : #Generator, _ : #Bindings, 
 	at(0)
 }
 
-evaluate = (f : #Frame, x : #Node, tail : Bool) <- (g : #Generator, _ : #Bindings, _ : #Typing, _ : #Modules, _ : #Fail[#Fault]) -> #Value {
+evaluate = (f : #Frame, x : #Node, tail : Bool) <- (g : #Generator, _ : #Bindings, _ : #Typing, _ : #Modules, _ : #Fail[#Fault]) -> Value {
 	x.form
-	|> ("input") { temp(f, "i_compiler_input()") }
-	 & ("literal") { fixed(literal(x)) }
+	|> ("input") { temp(f, arrays.of("i_compiler_input()")) }
+	 & ("literal") { literal(x) }
 	 & (_ : "var" | "get") {
 		@if(x.binding == 0, records.get(expression, f, x), {
-			v = closures.lookup(expression, f, x.binding)
-			@if(v.constant || maps.contains_key(f.last, x.id), v, {
-				source = @if(g.forward.has(x.binding), "((Cell*)" <> v.code <> ")->value", v.code)
-				temp(f, "i_keep(" <> source <> ")")
-			})
+			closures.lookup(expression, f, x.binding)
+			|> (code : String) { code }
+			 & (place ? g.forward.has(x.binding)) { temp(f, arrays.of(keep(#Boxed(cell = place)))) }
+			 // A global without a value yet ends the program here.
+			 & (place : #Global) { temp(f, arrays.of(keep(place))) }
+			 & (place) { place }
 		})
 	 }
 	 & ("keys") { records.make(expression, f, x, 0) }
 	 & ("function") { closures.closure(expression, f, x, #False()) }
 	 & ("foreign") {
 		entries.foreign(binding(x.binding).target, x)
-		fixed(entries.value(entries.target(x)))
+		entries.value(entries.target(x))
 	 }
 	 & ("call") { calls.call(expression, f, x, tail) }
 	 & ("op") {
-		a = expression(f, part(x, 0), #False())
-		b = @if(arrays.length(x.parts) == 2, move(expression(f, part(x, 1), #False())), "")
-		checked(f, x, operation(x, move(a), b))
+		values = arrays.map(x.parts, (item) { expression(f, item, #False()) })
+		checked(f, x, operation(x, values))
 	 }
 	 & (_) { fail("7.2", x.token.at, "Unexpected syntax in the generated program.") }
 }
 
 // expression passes the tail position through blocks, provisions and
 // short-circuit operations. Ordinary results go to the common exit.
-expression = (f : #Frame, x : #Node, tail : Bool) <- (_ : #Generator, _ : #Bindings, _ : #Typing, _ : #Modules, _ : #Fail[#Fault]) -> #Value {
+expression = (f : #Frame, x : #Node, tail : Bool) <- (_ : #Generator, _ : #Bindings, _ : #Typing, _ : #Modules, _ : #Fail[#Fault]) -> Value {
 	hit(f, x)
 	x.form
 	|> ("frozen") { expression(f, part(x, 0), tail) }
@@ -151,7 +154,7 @@ expression = (f : #Frame, x : #Node, tail : Bool) <- (_ : #Generator, _ : #Bindi
 	 }
 	 & (_) {
 		value = evaluate(f, x, tail)
-		@if(tail && value.code != "", f.code.add("result=" <> move(value) <> ";goto failed;\n"), ())
+		@if(tail && value != "", add(f, #Return(value = move(value))), ())
 		value
 	 }
 }

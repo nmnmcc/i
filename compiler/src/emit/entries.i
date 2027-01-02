@@ -64,8 +64,8 @@ target = (original : #Node) <- (g : #Generator, _ : #Bindings, _ : #Typing) -> #
 		direct = l.rest == 0 && arrays.length(l.items) <= 4 && {
 			fn.form != "function" || arrays.all(arrays.skip(fn.parts, 1), (b) { same(keys, part(b, 0)) })
 		}
-		last = @if(direct && fn.form == "function", callbacks.last_reads(fn), #None())
-		scalar = options.is_some(last) && arrays.is_empty(part(fn, 0).needs) && leaf(fn)
+		plain = direct && fn.form == "function" && callbacks.plain(fn)
+		scalar = plain && arrays.is_empty(part(fn, 0).needs) && leaf(fn)
 		t = #Target(
 			id      = id,
 			any     = @if(direct, id <> "_any", id),
@@ -75,10 +75,9 @@ target = (original : #Node) <- (g : #Generator, _ : #Bindings, _ : #Typing) -> #
 			layout  = l,
 			names   = names,
 			packed  = tables.cell(#False()),
-			last    = last,
 			native  = @if(direct && fn.form == "foreign" && fn.binding != 0 && binding(fn.binding).global != 0, fn.name, ""),
 			scalar  = scalar,
-			higher  = options.is_some(last) && fn.binding != 0 && binding(fn.binding).global != 0 && arrays.exists(l.items, callbacks.callback),
+			higher  = plain && fn.binding != 0 && binding(fn.binding).global != 0 && arrays.exists(l.items, callbacks.callback),
 		)
 		g.targets.put(fn.id, t)
 		@if(callbacks.deferred(t), (), {

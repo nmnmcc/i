@@ -4,7 +4,8 @@
 // hexadecimal floats, preserving the binary64 value chosen by i [3.2].
 
 (
-	(#Frame, #Generator, #Value, temp) = compiler/emit/storage,
+	(Code, Place) = compiler/emit/code,
+	(#Frame, #Generator, temp) = compiler/emit/storage,
 	(#Fault) = compiler/faults,
 	(unescape) = compiler/literals,
 	(#Modules) = compiler/modules,
@@ -114,6 +115,6 @@ location = (x : #Node) <- (g : #Generator, _ : #Modules, _ : #Fail[#Fault]) -> S
 }
 
 // checked records the call site only if evaluating the expression fails.
-checked = (f : #Frame, x : #Node, code : String) <- (_ : #Generator, _ : #Modules, _ : #Fail[#Fault]) -> #Value {
+checked = (f : #Frame, x : #Node, code : Code) <- (_ : #Generator, _ : #Modules, _ : #Fail[#Fault]) -> Place {
 	temp(f, code, location(x))
 }

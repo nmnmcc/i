@@ -5,6 +5,7 @@
 
 (
 	(#Bindings, binding, lookup) = compiler/bindings,
+	(text) = compiler/emit/code,
 	(label) = compiler/emit/literals,
 	(#Fields, #Generator, #Shape, fields, fresh, global) = compiler/emit/storage,
 	(#Fault) = compiler/faults,
@@ -94,7 +95,7 @@ define = (s : #Shape) <- (g : #Generator, _ : #Fail[#Fault]) -> () {
 	index = show(s.index)
 	count = s.positions + arrays.length(s.labels)
 	empty = @if(count == 0, ",.empty=(I)&empty" <> index, "")
-	source = g.selection.sources.find(s.id) |> (#Some(id)) { ",.source=" <> global(id).code } & (#None()) { "" }
+	source = g.selection.sources.find(s.id) |> (#Some(id)) { ",.source=" <> text(global(id)) } & (#None()) { "" }
 	labels = @if(arrays.is_empty(s.labels), "", {
 		items = arrays.map(s.labels, (name) {
 			g.labels.put(name, ())

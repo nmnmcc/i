@@ -130,11 +130,12 @@ emitter needs the types inside the bodies. Names are resolved and sources are pa
 i has to be fast enough, not the fastest. The numbers are medians of at least five runs of release builds on an M5 Pro
 with 15 processors.
 
-- Tasks that compute take turns on one processor: eight tasks that each compute `fib(33)` take 0.59 s. The runtime on
+- Tasks that compute take turns on one processor: eight tasks that each compute `fib(33)` take 0.32 s. The runtime on
   .NET, which used all processors, took 0.27 s, and Go 1.27.4 takes 0.008 s.
-- A naive `fib(35)` takes 0.14 s, and 0.019 s in Go. A call passes the services and counts references, and a function
-  takes a reference to a value even if it only reads it. A function that reads a tree took 0.80 s, and 0.15 s when its C
-  was written by hand without these references.
+- A naive `fib(35)` takes 0.065 s, and 0.019 s in Go. A call passes the services and counts references. A function takes
+  a reference to an argument even if it only reads it: a function that reads a tree takes 0.34 s, and 0.15 s when its C
+  is written by hand without these references.
+- `arrays.set` copies the array if the same call also uses another part of the record that has the array.
 - The cost of tasks in nanoseconds: `start` starts 10,000 tasks that do nothing and waits for them, `hand over` passes a
   value to another task and back, `share` has five tasks fill a queue that five others empty, and `tree` starts ten tasks
   that each start ten, down to 100,000.

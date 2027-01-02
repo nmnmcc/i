@@ -8,12 +8,14 @@
 	compiler/checking,
 	(#Coverage) = compiler/coverage,
 	compiler/emit/closures,
+	(#Do, Code, keep, move, write) = compiler/emit/code,
 	compiler/emit/entries,
 	(expression, hit, statement) = compiler/emit/expressions,
 	(label, location) = compiler/emit/literals,
+	(settle) = compiler/emit/ownership,
 	compiler/emit/records,
 	compiler/emit/shapes,
-	(#Frame, #Generator, buffer, create, fields, fixed, frame, global, keep, move) = compiler/emit/storage,
+	(#Frame, #Generator, add, buffer, create, fields, frame, global) = compiler/emit/storage,
 	(#Fault, fail) = compiler/faults,
 	(#Modules) = compiler/modules,
 	(included, select, statements) = compiler/reachability,
@@ -57,11 +59,11 @@ addresses = () <- (g : #Generator, _ : #Bindings, _ : #Typing, _ : #Fail[#Fault]
 				()
 			}, ())
 			address = p.addressed.has(id)
-			@if(b.constructor != 0 && address, g.globals.put(id, fixed(entries.constructor(x))), {
+			@if(b.constructor != 0 && address, g.globals.put(id, entries.constructor(x)), {
 				options.each(b.value, (v) {
 					@if(address && function(v), {
-						g.globals.put(id, fixed(entries.value(entries.target(v))))
-					}, @if(p.constants.has(id), g.globals.put(id, fixed(records.constant(v))), ()))
+						g.globals.put(id, entries.value(entries.target(v)))
+					}, @if(p.constants.has(id), g.globals.put(id, records.constant(v)), ()))
 				})
 			})
 		}, ())
@@ -107,15 +109,15 @@ start = (f : #Frame, evaluation : Option[#Node]) <- (g : #Generator, _ : #Bindin
 	arg = evaluation
 		|> (#Some(fn)) { move(closures.closure(expression, f, fn, #False())) }
 		 & (#None()) { keep(global(p.main)) }
-	out = f.code.add
-	@if(host != "", out("result=" <> host <> "(i_unit," <> arg <> ",0,0,0,(Services*)&initial,0);\n"), {
-		out("result=i_apply1(" <> keep(global(p.run)) <> "," <> arg <> ",(Services*)&initial);\n")
+	out = (code : Code) { add(f, #Do(code = code)) }
+	@if(host != "", out(arrays.of("result=" <> host <> "(i_unit,", arg, ",0,0,0,(Services*)&initial,0);\n")), {
+		out(arrays.of("result=i_apply1(", keep(global(p.run)), ",", arg, ",(Services*)&initial);\n"))
 	})
-	@if(g.evaluation, out("result=i_write_expansion(result);\n"), {
+	@if(g.evaluation, out(arrays.of("result=i_write_expansion(result);\n")), {
 		site = location(binding(p.main).target)
-		@if(site == "", (), out("if(!result)i_trace(" <> site <> ");\n"))
+		@if(site == "", (), out(arrays.of("if(!result)i_trace(" <> site <> ");\n")))
 	})
-	out("goto failed;\ninvalid:i_panic(\"Invalid binding.\");\nfailed:i_clear(v," <> show(f.slots.get()) <> ");i_drop_services(s);return result;\n")
+	out(arrays.of("goto failed;\ninvalid:i_panic(\"Invalid binding.\");\nfailed:i_clear(v," <> show(f.slots.get()) <> ");i_drop_services(s);return result;\n"))
 }
 
 unit = (f : #Frame) <- (g : #Generator, _ : #Modules) -> #Output {
@@ -132,7 +134,8 @@ unit = (f : #Frame) <- (g : #Generator, _ : #Modules) -> #Output {
 	out.add("\nstatic I start(void){\nI v[" <> show(f.slots.get() + 1) <> "]={0},result=0;\nServices *s=NULL;\n")
 	out.add(g.init.text())
 	out.add("\n")
-	out.add(f.code.text())
+	steps = settle(lists.to_array(lists.reverse(f.steps.get())), 0, f.slots.get())
+	write(steps, -1, f.slots.get(), out.add)
 	testing = @if(options.is_some(modules.find("std/$runner")), "true", "false")
 	out.add("\n}\nint main(int argc,char **argv){i_testing=" <> testing <> ";return i_run(argc,argv,start,globals," <> show(count) <> ");}\n")
 	#Output(source = out.text(), externals = lists.to_array(lists.reverse(g.externals.get())))

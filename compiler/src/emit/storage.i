@@ -6,6 +6,7 @@
 
 (
 	(#Bindings) = compiler/bindings,
+	(#Global, #Set, #Temporary, Code, Place, Step, Value) = compiler/emit/code,
 	(#Fault) = compiler/faults,
 	(#Modules) = compiler/modules,
 	(#Selection) = compiler/reachability,
@@ -17,7 +18,6 @@
 
 (
 	#Buffer(..),
-	#Value(..),
 	#Fields(..),
 	#Shape(..),
 	#Target(..),
@@ -26,18 +26,14 @@
 	#Frame(..),
 	Expression,
 	buffer,
-	fixed,
-	stored,
-	move,
-	keep,
 	fields,
 	create,
 	fresh,
 	global,
 	frame,
-	slot,
+	add,
 	reserve,
-	clear,
+	within,
 	missing,
 	temp,
 )
@@ -53,26 +49,6 @@ buffer = () -> #Buffer {
 		text = () { strings.concat(lists.to_array(lists.reverse(items.get()))) },
 	)
 }
-
-// A #Value is either an immutable C expression or the location of an owned value.
-#Value = (code = String, constant = Bool, transfers = Option[#Table[String, ()]])
-
-// fixed makes an expression that needs no ownership operations.
-fixed = (code : String) -> #Value { #Value(code = code, constant = #True(), transfers = #None()) }
-
-// stored names a value in a slot, a capture or a global.
-stored = (code : String, transfers : Option[#Table[String, ()]] = #None()) -> #Value {
-	#Value(code = code, constant = #False(), transfers = transfers)
-}
-
-// move transfers ownership out of a temporary slot and clears the slot.
-move = (v : #Value) -> String {
-	options.each(v.transfers, (slots) { slots.put(v.code, ()) })
-	@if(v.constant, v.code, "i_move(&" <> v.code <> ")")
-}
-
-// keep takes a reference to a borrowed value.
-keep = (v : #Value) -> String { @if(v.constant, v.code, "i_keep(" <> v.code <> ")") }
 
 // A #Fields gives the physical order and the mask for the rest of a set.
 #Fields = (indices = Array[Int], items = Array[#Node], positions = Int, labels = Int, rest = Int)
@@ -97,7 +73,6 @@ fields = (keys : #Node) -> #Fields {
 	layout  = #Fields,
 	names   = Array[String],
 	packed  = #State[Bool],
-	last    = Option[#Map[Int, ()]],
 	higher  = Bool,
 	native  = String,
 	scalar  = Bool,
@@ -118,7 +93,7 @@ fields = (keys : #Node) -> #Fields {
 	constants        = #Buffer,
 	bodies           = #Buffer,
 	init             = #Buffer,
-	globals          = #Table[Int, #Value],
+	globals          = #Table[Int, Value],
 	count            = #State[Int],
 	shapes           = #Table[(Int, Int, Array[String]), #Shape],
 	labels           = #Table[String, ()],
@@ -175,39 +150,47 @@ create = (selection : #Selection, evaluation : Bool) -> #Generator {
 fresh = (prefix : String) <- (g : #Generator) -> String { prefix <> show(g.next()) }
 
 // global reserves a writable slot only when an initializer has to run at startup.
-global = (id : Int) <- (g : #Generator) -> #Value {
+global = (id : Int) <- (g : #Generator) -> Value {
 	g.globals.find(id)
 	|> (#Some(v)) { v }
 	 & (#None()) {
 		index = g.count.get()
-		value = stored("globals[" <> show(index) <> "]")
+		value = #Global(index = index)
 		g.globals.put(id, value)
 		g.count.put(index + 1)
 		value
 	 }
 }
 
-// A #Frame records the code, locals and captures of a function being written.
+// A #Frame records the steps, locals and captures of a function being written.
 #Frame = (
 	outer     = Option[#Frame],
 	fn        = #Node,
 	branch    = #Node,
 	callbacks = #Map[Int, #Node],
-	last      = #Map[Int, ()],
-	code      = #Buffer,
-	bindings  = #Table[Int, #Value],
-	captures  = #State[List[String]],
+	steps     = #State[List[Step]],
+	bindings  = #Table[Int, Value],
+	captures  = #State[List[Value]],
 	slots     = #State[Int],
-	transfers = #Table[String, ()],
 )
 
 // frame starts the initializer or a nested function.
 frame = (outer : Option[#Frame] = #None(), fn : #Node = none) -> #Frame {
-	#Frame(outer = outer, fn = fn, branch = none, callbacks = maps.empty(), last = maps.empty(), code = buffer(), bindings = table(), captures = cell(#Nil()), slots = cell(0), transfers = table())
+	#Frame(outer = outer, fn = fn, branch = none, callbacks = maps.empty(), steps = cell(#Nil()), bindings = table(), captures = cell(#Nil()), slots = cell(0))
 }
 
-// slot names a temporary in the current frame.
-slot = (index : Int) -> String { "v[" <> show(index) <> "]" }
+// add appends a step to the function.
+add = (f : #Frame, step : Step) -> () { f.steps.put(#Cons(step, f.steps.get())) }
+
+// within returns the steps that 'body' adds, instead of appending them to the function.
+within = [N](f : #Frame, body : () <- (..N) -> ()) -> Array[Step] {
+	before = f.steps.get()
+	f.steps.put(#Nil())
+	body()
+	steps = lists.to_array(lists.reverse(f.steps.get()))
+	f.steps.put(before)
+	steps
+}
 
 // reserve allocates a contiguous range of slots.
 reserve = (f : #Frame, count : Int = 1) -> Int {
@@ -216,23 +199,16 @@ reserve = (f : #Frame, count : Int = 1) -> Int {
 	first
 }
 
-// clear releases the indicated slots in the same order as i_clear.
-// Explicit addresses let Clang keep individual values in registers.
-clear = (slots : Array[String]) -> String {
-	strings.concat(arrays.map(arrays.reverse(slots), (v) { "if(" <> v <> ")i_drop(" <> v <> ");\n" }))
-}
-
 // missing reports a broken C binding that returns neither a value nor an error.
 missing = "if(i_leaving.why==I_STAYS)i_panic(\"A C function returned no value.\");\n"
 
 // temp stores a result. On failure a common exit drops everything still in the frame.
-temp = (f : #Frame, code : String, site : String = "", external : Bool = #False()) -> #Value {
-	name = slot(reserve(f))
+temp = (f : #Frame, code : Code, site : String = "", external : Bool = #False()) -> Place {
+	target = #Temporary(index = reserve(f))
 	report = @if(external, missing, "") <> @if(site == "", "", "i_trace(" <> site <> ");")
-	failure = @if(report == "", "goto failed;", "{" <> report <> "goto failed;}")
-	f.code.add(name <> "=" <> code <> ";\nif(!" <> name <> ")" <> failure <> "\n")
-	stored(name, #Some(f.transfers))
+	add(f, #Set(target = target, code = code, report = report))
+	target
 }
 
 // Expression writes code for an expression. The Boolean indicates a tail position.
-Expression = (#Frame, #Node, Bool) <- (#Generator, #Bindings, #Typing, #Modules, #Fail[#Fault]) -> #Value
+Expression = (#Frame, #Node, Bool) <- (#Generator, #Bindings, #Typing, #Modules, #Fail[#Fault]) -> Value

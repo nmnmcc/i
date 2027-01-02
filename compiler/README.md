@@ -111,6 +111,11 @@ The [emitter](src/emission.i) places immutable objects before function bodies. I
 their captures, and transfers ownership of arguments before [tail calls](src/emit/calls.i).
 The output includes the list of external declarations for Clang to check.
 
+The body of a function is first a list of [steps](src/emit/code.i), which name the places that they use. One pass over
+them, from the last to the first, decides about [ownership](src/emit/ownership.i): a part of a value is read where it
+is, and the last use of a slot takes its reference, so that a value with one owner can change in place. Only then do
+the steps become C.
+
 Run `make -j8` to build the compiler and package manager, then `bin/i test compiler` for unit tests.
 The [comparison program](../tests/frontend) compares the front ends of both compilers on whole projects.
 
