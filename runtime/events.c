@@ -12,6 +12,17 @@ void i_events_close(void) {
     list = -1;
 }
 
+int i_own_descriptor(int fd) {
+    if (fd < 0) return -1;
+    int own = fd < 3 ? fcntl(fd, F_DUPFD_CLOEXEC, 3) : fcntl(fd, F_SETFD, FD_CLOEXEC) < 0 ? -1 : fd;
+    if (own != fd) {
+        int error = errno;
+        close(fd);
+        errno = error;
+    }
+    return own;
+}
+
 #ifdef __linux__
 #include <sys/epoll.h>
 
@@ -20,7 +31,7 @@ _Static_assert(EPOLLIN == POLLIN && EPOLLOUT == POLLOUT && EPOLLERR == POLLERR &
                "epoll must name events as poll does.");
 
 bool i_events_watch(int fd, short events, uint32_t serial) {
-    if (list < 0 && (list = epoll_create1(EPOLL_CLOEXEC)) < 0) return false;
+    if (list < 0 && (list = i_own_descriptor(epoll_create1(EPOLL_CLOEXEC))) < 0) return false;
     struct epoll_event event = {.events = (uint32_t) events | EPOLLONESHOT,
                                 .data.u64 = (uint64_t) serial << 32 | (uint32_t) fd};
     // The system forgets a descriptor when it is closed.
@@ -44,10 +55,7 @@ int i_events_wait(Event *found, int room, int timeout) {
 #include <sys/time.h>
 
 bool i_events_watch(int fd, short events, uint32_t serial) {
-    if (list < 0) {
-        if ((list = kqueue()) < 0) return false;
-        fcntl(list, F_SETFD, FD_CLOEXEC);
-    }
+    if (list < 0 && (list = i_own_descriptor(kqueue())) < 0) return false;
     struct kevent changes[2];
     int count = 0;
     void *mark = (void *) (uintptr_t) serial;

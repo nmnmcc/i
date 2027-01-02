@@ -23,4 +23,8 @@ bool i_events_watch(int fd, short events, uint32_t serial);
 int i_events_wait(Event *found, int room, int timeout);
 
 void i_events_close(void);
+
+// Gives a new descriptor of the runtime a number that is not that of a closed standard stream, and keeps it from the
+// programs that a command starts. Closes it and returns -1 if the system has no number left.
+int i_own_descriptor(int fd);
 #endif

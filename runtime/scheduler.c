@@ -340,29 +340,17 @@ static atomic_int interrupted, first_signal;
 static int signal_input = -1;
 static atomic_int signal_output = -1;
 
-// Keep internal descriptors out of the slots of closed standard streams
-// and out of the programs that a command starts.
 int i_pipe(int ends[2]) {
     int pair[2];
     if (pipe(pair)) return -1;
-    for (int i = 0; i < 2; i++) {
-        int fd = pair[i];
-        int result = fd < 3 ? fcntl(fd, F_DUPFD_CLOEXEC, 3) : fcntl(fd, F_SETFD, FD_CLOEXEC);
-        if (result < 0) {
-            int saved = errno;
-            close(pair[0]);
-            close(pair[1]);
-            errno = saved;
-            return -1;
-        }
-        if (fd < 3) {
-            close(fd);
-            pair[i] = result;
-        }
-    }
-    ends[0] = pair[0];
-    ends[1] = pair[1];
-    return 0;
+    ends[0] = i_own_descriptor(pair[0]);
+    ends[1] = i_own_descriptor(pair[1]);
+    if (ends[0] >= 0 && ends[1] >= 0) return 0;
+    int error = errno;
+    for (int i = 0; i < 2; i++)
+        if (ends[i] >= 0) close(ends[i]);
+    errno = error;
+    return -1;
 }
 
 // A signal can arrive after the check of interrupted but before poll.
